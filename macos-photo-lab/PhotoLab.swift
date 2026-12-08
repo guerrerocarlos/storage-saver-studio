@@ -71,6 +71,20 @@ final class Model: ObservableObject {
     private let availabilityQueue=DispatchQueue(label:"PhotoLab.source-availability",qos:.utility)
     private var checkingAvailability=false
     private var pendingCarouselRemovals=Set<UUID>()
+    private struct RemovedPhotoAssets {
+        let thumbnail:FilmstripThumbnail?
+        let original:PreviewCache<RenderKey>.Original?
+        let render:PreviewCache<RenderKey>.Render?
+    }
+    private struct CarouselRemoval {
+        let time:TimeInterval
+        let removal:FilmstripSession<EditState>.Removal
+        let assets:[UUID:RemovedPhotoAssets]
+    }
+    private var carouselUndo:[CarouselRemoval]=[]
+    private var carouselRedo:[CarouselRemoval]=[]
+    private var pendingCarouselRedo=false
+
     private let thumbnailQueue=DispatchQueue(label:"PhotoLab.thumbnails",qos:.utility)
     private var thumbnailWorker:Worker?
     private struct ThumbnailJob {
@@ -353,8 +367,9 @@ final class Model: ObservableObject {
         if !busy,!exporting,!pendingCarouselRemovals.isEmpty {
             let pending=pendingCarouselRemovals
             pendingCarouselRemovals.removeAll()
-            removeCarouselPhotos(pending)
+            removeCarouselPhotos(pending,undoable:true)
         }
+        if !busy,!exporting,pendingCarouselRedo {pendingCarouselRedo=false;redo()}
         guard !checkingAvailability,!busy,!exporting,!filmstrip.entries.isEmpty else{return}
         checkingAvailability=true
         let sources=filmstrip.entries.map{($0.id,$0.source)}
@@ -372,13 +387,43 @@ final class Model: ObservableObject {
     func removeSelectedPhotos() {
         let selected=filmstrip.selectedIDs
         guard !selected.isEmpty else{return}
-        if busy || exporting {pendingCarouselRemovals.formUnion(selected);return}
-        removeCarouselPhotos(selected)
+        if busy || exporting {pendingCarouselRemovals.formUnion(selected);publishHistoryAvailability();return}
+        removeCarouselPhotos(selected,undoable:true)
     }
-    private func removeCarouselPhotos(_ candidates:Set<UUID>) {
+    private func captureCarouselRemoval(_ ids:Set<UUID>,at time:TimeInterval)->CarouselRemoval? {
+        guard let removal=filmstrip.captureRemoval(ids,activeState:editState,activeHistory:history) else{return nil}
+        var assets:[UUID:RemovedPhotoAssets]=[:]
+        // Preserve instant preview reuse for the recently removed photos,
+        // with a bounded compressed-data budget per undo action.
+        var remaining=16*1024*1024
+        let ordered=removal.entries.sorted{a,b in
+            (a.id==removal.active ? 0:1)<(b.id==removal.active ? 0:1)
+        }
+        for entry in ordered {
+            let id=entry.id
+            let original=previewCache.original(id),render=previewCache.latest(id)
+            let cost=(original?.data.count ?? 0)+(render?.data.count ?? 0)
+            let keep=cost<=remaining
+            if keep {remaining-=cost}
+            assets[id]=RemovedPhotoAssets(thumbnail:filmstripThumbnails[id],original:keep ? original:nil,render:keep ? render:nil)
+        }
+        return CarouselRemoval(time:time,removal:removal,assets:assets)
+    }
+    private func removeCarouselPhotos(_ candidates:Set<UUID>,undoable:Bool=false,redoTime:TimeInterval?=nil) {
         guard !busy,!exporting else{return}
         let missing=Set(filmstrip.entries.filter{candidates.contains($0.id)}.map(\.id))
         guard !missing.isEmpty else{return}
+        if undoable {
+            historyBoundary()
+            if redoTime==nil {
+                history.discardRedo()
+                carouselRedo.removeAll();pendingCarouselRedo=false
+            }
+            if let action=captureCarouselRemoval(missing,at:redoTime ?? ProcessInfo.processInfo.systemUptime) {
+                carouselUndo.append(action)
+                if carouselUndo.count>20 {carouselUndo.removeFirst(carouselUndo.count-20)}
+            }
+        }
         let activeRemoved=filmstrip.selectedID.map{missing.contains($0)} ?? false
         let replacement=filmstrip.remove(missing)
         for id in missing {
@@ -398,7 +443,35 @@ final class Model: ObservableObject {
             UserDefaults.standard.removeObject(forKey:"lastRaw")
             if let next=replacement {selectFilmstrip(next)}
         }
+        publishHistoryAvailability()
         persistSettings()
+    }
+    private func restoreCarouselRemoval(_ action:CarouselRemoval)->Bool {
+        let available=Set(action.removal.entries.filter{FileManager.default.fileExists(atPath:$0.source.path)}.map(\.id))
+        let result=filmstrip.restoreRemoval(action.removal,available:available)
+        guard !result.restored.isEmpty else{return false}
+        carouselRedo.append(action)
+        for id in result.restored {
+            let assets=action.assets[id]
+            if let original=assets?.original {previewCache.storeOriginal(original,for:id)}
+            if let render=assets?.render {previewCache.store(render,for:id)}
+            var thumbnail=assets?.thumbnail ?? FilmstripThumbnail()
+            // A response from a removed in-flight job must not complete a
+            // newly restored entry using the old revision.
+            if thumbnail.renderState.phase == .rendering || thumbnail.renderState.phase == .pending {
+                thumbnail.renderState.queue()
+            }
+            thumbnail.renderState.exportActivity=nil
+            filmstripThumbnails[id]=thumbnail
+        }
+        if let preferred=result.preferred {selectFilmstrip(preferred,preserveSelection:true)}
+        for entry in filmstrip.entries where result.restored.contains(entry.id) && entry.id != filmstrip.selectedID && entry.id != result.preferred {
+            if filmstripThumbnails[entry.id]?.original==nil {queueOriginalThumbnail(entry)}
+            if entry.opened {queueBackgroundPreview(entry,state:entry.state)}
+        }
+        publishHistoryAvailability()
+        persistSettings()
+        return true
     }
     func selectAllPhotos() {filmstrip.selectAll()}
     func switchPhoto(_ direction:Int) {
@@ -454,8 +527,10 @@ final class Model: ObservableObject {
     private var historyMonitor:Any?
     private var editState:EditState {EditState(controls:controls,advanced:advanced,profile:activeSavedProfile,editTouched:editTouched,curvesTouched:curvesTouched)}
     private func publishHistoryAvailability() {
-        if canUndo != history.canUndo {canUndo=history.canUndo}
-        if canRedo != history.canRedo {canRedo=history.canRedo}
+        let undo=history.canUndo || !carouselUndo.isEmpty || !pendingCarouselRemovals.isEmpty
+        let redo=history.canRedo || !carouselRedo.isEmpty
+        if canUndo != undo {canUndo=undo}
+        if canRedo != redo {canRedo=redo}
     }
     private func markTouched(_ before:EditState) {
         guard historyEnabled && !applyingHistory else{return}
@@ -464,7 +539,8 @@ final class Model: ObservableObject {
     }
     func historyBoundary() {history.boundary()}
     private func recordEdit(_ before:EditState) {
-        guard historyEnabled && !applyingHistory else{return}
+        guard historyEnabled && !applyingHistory,before != editState else{return}
+        carouselRedo.removeAll();pendingCarouselRedo=false
         history.record(before,after:editState,at:ProcessInfo.processInfo.systemUptime,tracking:NSEvent.pressedMouseButtons & 1 != 0)
         publishHistoryAvailability()
     }
@@ -486,10 +562,27 @@ final class Model: ObservableObject {
         applyingHistory=false;historyRevision+=1;publishHistoryAvailability();persistSettings()
     }
     func undo() {
+        if !pendingCarouselRemovals.isEmpty {
+            pendingCarouselRemovals.removeAll();publishHistoryAvailability();return
+        }
+        pendingCarouselRedo=false
+        while HistoryOrdering.preferCarouselUndo(removal:carouselUndo.last?.time,edit:history.undoTime) {
+            guard let action=carouselUndo.popLast() else{break}
+            if restoreCarouselRemoval(action) {return}
+        }
         if let state=history.undo(current:editState) {restoreEdit(state)}
+        publishHistoryAvailability()
     }
     func redo() {
+        if HistoryOrdering.preferCarouselRedo(removal:carouselRedo.last?.time,edit:history.redoTime) {
+            if busy || exporting {pendingCarouselRedo=true;return}
+            guard let action=carouselRedo.popLast() else{return}
+            removeCarouselPhotos(action.removal.ids,undoable:true,redoTime:action.time)
+            publishHistoryAvailability()
+            return
+        }
         if let state=history.redo(current:editState) {restoreEdit(state)}
+        publishHistoryAvailability()
     }
     func installHistoryMonitor() {
         guard historyMonitor==nil else{return}

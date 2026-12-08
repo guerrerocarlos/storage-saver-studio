@@ -29,7 +29,7 @@ The app opens maximized to the available desktop area on its current screen, lea
    thumbnails from 50 to 256 points (128 by default). Click any thumbnail
    to select it; **⌘←** and **⌘→** switch to the previous and next photo. Shift-click selects a range and **⌘A** selects all photos.
    Press **Delete** or **⌘Delete** to remove selected photos from the carousel
-   without deleting their files. Press **P** to mark the selected photos Picked (white heart) or **X** to mark them Rejected (white X and 50%-dimmed thumbnail). Both marks are unframed at the thumbnail’s bottom left. Press the same key again to clear that mark. Review marks persist across restarts and do not change edits, exported files, or save selection.
+   without deleting their files. **⌘Z** restores a manually removed photo or selection in its previous order, with edits, review marks and recent cached previews; **⌘⇧Z** redoes the removal. Missing-source automatic pruning is not undoable. Press **P** to mark the selected photos Picked (white heart) or **X** to mark them Rejected (white X and 50%-dimmed thumbnail). Both marks are unframed at the thumbnail’s bottom left. Press the same key again to clear that mark. Review marks persist across restarts and do not change edits, exported files, or save selection.
    Adjustments changed on the active photo are synchronized to the other
    selected photos, preserving unrelated settings. **⌘C** copies the active
    photo settings and **⌘V** pastes the full settings to all selected photos.
@@ -89,7 +89,7 @@ The app opens maximized to the available desktop area on its current screen, lea
    The interface remains grayscale apart from the status dot and subtle blue-to-gold Warmth, green-to-magenta Tint, gray-to-coral Saturation and gray-to-teal Vibrance tracks. Individual hue saturation, luminance and rotation tracks update to represent the selected OKLab hue sector; rotation shows its ±60° range. Tonal, detail and encoder controls remain grayscale.
    Sliders have thin gradient tracks, round thumbs and borderless editable numeric labels; their native AppKit interaction is unchanged. Tab navigation remains active but button and slider focus halos are hidden; editable text fields and actual selections retain their visual cues. The bottom-right status dot is green when idle, orange while waiting for adjustments to settle, and red while rendering; the last known output size remains in the preview
    footer. **Undo / Redo** (⌘Z / ⇧⌘Z)
-   remains keyboard-only and restores the previous/next complete editing state, including Basic and
+   remains keyboard-only and restores explicit carousel removals or the previous/next complete editing state, including Basic and
    Advanced settings, graph edits, per-format output configurations and preset selections.
    Continuous drags and scroll adjustments are grouped; a new edit discards
    the redo branch. History is session-local and does not undo file exports

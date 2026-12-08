@@ -112,6 +112,53 @@ struct FilmstripSession<State:Equatable> {
         if selectionAnchor==id {selectionAnchor=selectedID}
     }
 
+    struct Removal {
+        let entries:[Entry]
+        let order:[UUID]
+        let active:UUID?
+        let selection:Set<UUID>
+        let anchor:UUID?
+        var ids:Set<UUID> {Set(entries.map(\.id))}
+    }
+    /// Capture the current active edit and history, not the stale stored copy.
+    func captureRemoval(_ ids:Set<UUID>,activeState:State,activeHistory:EditHistory<State>)->Removal? {
+        var removed=entries.filter{ids.contains($0.id)}
+        guard !removed.isEmpty else{return nil}
+        if let index=removed.firstIndex(where:{$0.id==selectedID}) {
+            removed[index].state=activeState
+            removed[index].history=activeHistory
+            removed[index].history.boundary()
+            removed[index].opened=true
+        }
+        return Removal(entries:removed,order:entries.map(\.id),active:selectedID,selection:selectedIDs,anchor:selectionAnchor)
+    }
+    /// Reinsert only existing, nonduplicated sources relative to surviving
+    /// neighbors. Keep the current active ID until the model switches photos,
+    /// so the surviving photo's latest edit history is saved correctly.
+    @discardableResult mutating func restoreRemoval(_ removal:Removal,available:Set<UUID>)->(restored:Set<UUID>,preferred:UUID?) {
+        var restored=Set<UUID>()
+        var paths=Set(entries.map{$0.source.standardizedFileURL})
+        var byID=Dictionary(uniqueKeysWithValues:entries.map{($0.id,$0)})
+        for entry in removal.entries where available.contains(entry.id) {
+            guard byID[entry.id]==nil,paths.insert(entry.source.standardizedFileURL).inserted else{continue}
+            byID[entry.id]=entry;restored.insert(entry.id)
+        }
+        // Carousel order is append-only apart from removals. Merge the old
+        // ordering with photos added later without replacing their edits.
+        if !restored.isEmpty {
+            let old=Set(removal.order)
+            entries=removal.order.compactMap{byID[$0]}+entries.filter{!old.contains($0.id)}
+        }
+        guard !restored.isEmpty else{return ([],nil)}
+        let present=Set(entries.map(\.id))
+        selectedIDs=removal.selection.intersection(present)
+        if selectedIDs.isEmpty {selectedIDs=restored}
+        let preferred=removal.active.flatMap{present.contains($0) ? $0:nil} ??
+            entries.first(where:{restored.contains($0.id)})?.id
+        selectionAnchor=removal.anchor.flatMap{present.contains($0) ? $0:nil} ?? preferred
+        return (restored,preferred)
+    }
+
     /// Removes references only; if the active source disappears, suggest its nearest surviving neighbor.
     mutating func remove(_ ids:Set<UUID>)->UUID? {
         let activeIndex=entries.firstIndex(where:{$0.id==selectedID})

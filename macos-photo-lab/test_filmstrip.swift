@@ -80,6 +80,38 @@ import Foundation
         precondition(FilmstripSizing.clamped(300)==256)
         precondition(FilmstripSizing.resized(from:128,verticalDrag:-40)==168)
         precondition(FilmstripSizing.resized(from:128,verticalDrag:100)==50)
+        // User removal snapshots include the live active edit/history and
+        // restore the original order without rolling back unrelated additions.
+        var undoSession=FilmstripSession<Int>()
+        let originalIDs=undoSession.append([a,b,c],initialState:0).ids
+        let aa=originalIDs[0],bb=originalIDs[1],cc=originalIDs[2]
+        undoSession.selectOnly(bb)
+        _=undoSession.select(bb,storing:0,history:EditHistory<Int>())
+        undoSession.selectRange(to:cc)
+        _=undoSession.toggleDisposition(.picked)
+        var liveHistory=EditHistory<Int>();liveHistory.record(0,after:42,at:4)
+        let removed=undoSession.captureRemoval([bb,cc],activeState:42,activeHistory:liveHistory)!
+        precondition(removed.active==bb && removed.selection==[bb,cc])
+        precondition(removed.entries.first(where:{$0.id==bb})?.state==42)
+        precondition(undoSession.remove(removed.ids)==aa)
+        let extra=undoSession.append([URL(fileURLWithPath:"/tmp/later.CR3")],initialState:88).ids[0]
+        _=undoSession.select(aa,storing:7,history:EditHistory<Int>())
+        let restored=undoSession.restoreRemoval(removed,available:[bb,cc])
+        precondition(restored.restored==[bb,cc] && restored.preferred==bb)
+        precondition(undoSession.entries.map(\.id)==[aa,bb,cc,extra])
+        precondition(undoSession.selectedIDs==[bb,cc] && undoSession.selectedID==aa)
+        let restoredActive=undoSession.select(bb,storing:99,history:EditHistory<Int>())!
+        precondition(restoredActive.state==42 && restoredActive.disposition == .picked)
+        var restoredHistory=restoredActive.history
+        precondition(restoredHistory.undo(current:42)==0)
+        precondition(undoSession.entries.first(where:{$0.id==aa})?.state==99)
+        // Re-doing the removal must not touch other entries.
+        _=undoSession.remove(removed.ids)
+        precondition(undoSession.entries.map(\.id)==[aa,extra])
+        // Missing or re-dropped sources must not be resurrected as duplicates.
+        let readded=undoSession.append([b],initialState:5).ids[0]
+        let skipped=undoSession.restoreRemoval(removed,available:[bb])
+        precondition(skipped.restored.isEmpty && undoSession.entries.contains(where:{$0.id==readded}))
         print("Filmstrip resize, range selection, synchronized edits, render phases, missing-source removal and individual state verified")
     }
 }
