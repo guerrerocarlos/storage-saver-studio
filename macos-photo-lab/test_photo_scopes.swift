@@ -4,7 +4,7 @@ import ImageIO
 import UniformTypeIdentifiers
 
 @main struct PhotoScopeTests {
-    static func main() {
+    @MainActor static func main() async {
         var stats=ScopeAccumulator()
         stats.sample(red:1,green:0,blue:0,x:0)
         stats.sample(red:0,green:0,blue:1,x:1)
@@ -45,6 +45,28 @@ import UniformTypeIdentifiers
         let waveform=decoded.waveform.dataProvider!.data! as Data
         precondition(waveform[left*4+3]>0 && waveform[right*4+3]>0)
         precondition(ScopeAccumulator.calculate(data:Data())==nil)
-        print("Histogram, spatial luma waveform, RGB parade, vectorscope, shared image decode and pinned panel sizing verified")
+        let store=ScopeStore()
+        let first=ScopeInput(id:UUID(),data:png as Data)
+        let next=ScopeInput(id:UUID(),data:Data())
+        precondition(store.displayed(input:first,hasPhoto:true)==nil)
+        await store.load(first)
+        precondition(store.displayed(input:next,hasPhoto:true)?.sampleCount==32)
+        precondition(store.displayed(input:nil,hasPhoto:true)?.sampleCount==32)
+        await store.load(next)
+        precondition(store.displayed(input:next,hasPhoto:true)?.sampleCount==32)
+        precondition(store.displayed(input:nil,hasPhoto:false)==nil)
+        ctx.setFillColor(red:0,green:1,blue:0,alpha:1);ctx.fill(CGRect(x:0,y:0,width:8,height:4))
+        let greenPNG=NSMutableData()
+        let greenDestination=CGImageDestinationCreateWithData(greenPNG,UTType.png.identifier as CFString,1,nil)!
+        CGImageDestinationAddImage(greenDestination,ctx.makeImage()!,nil)
+        precondition(CGImageDestinationFinalize(greenDestination))
+        let updated=ScopeInput(id:UUID(),data:greenPNG as Data)
+        precondition(store.displayed(input:updated,hasPhoto:true)?.histogram[1][255]==16)
+        await store.load(updated)
+        precondition(store.displayed(input:updated,hasPhoto:true)?.histogram[2][255]==32)
+        precondition(store.displayed(input:nil,hasPhoto:true)?.histogram[2][255]==32)
+        await store.load(first)
+        precondition(store.displayed(input:nil,hasPhoto:true)?.histogram[1][255]==16)
+        print("Histogram, spatial luma waveform, RGB parade, vectorscope, shared image decode, pinned panel sizing and uninterrupted scope updates verified")
     }
 }

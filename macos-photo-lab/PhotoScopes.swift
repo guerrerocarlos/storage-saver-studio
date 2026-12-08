@@ -117,25 +117,39 @@ struct ScopeAnalysis:@unchecked Sendable {
 @MainActor final class ScopeStore:ObservableObject {
     @Published private(set) var cache:[UUID:ScopeAnalysis]=[:]
     @Published private(set) var failedID:UUID?
+    @Published private(set) var latest:ScopeAnalysis?
     private var recent:[UUID]=[]
     func load(_ input:ScopeInput?) async {
-        guard let input=input,cache[input.id]==nil else{return}
+        guard let input=input,!Task.isCancelled else{return}
+        if let cached=cache[input.id] {
+            latest=cached
+            failedID=nil
+            recent.removeAll{$0==input.id};recent.append(input.id)
+            return
+        }
         let task=Task.detached(priority:.utility){ScopeAccumulator.calculate(data:input.data)}
         let result=await withTaskCancellationHandler(operation:{await task.value},onCancel:{task.cancel()})
         guard !Task.isCancelled else{return}
         guard let result=result else{failedID=input.id;return}
         failedID=nil
         cache[input.id]=result
+        latest=result
         recent.removeAll{$0==input.id};recent.append(input.id)
         while recent.count>3 {cache.removeValue(forKey:recent.removeFirst())}
+    }
+    /// Keep the previous plot until the requested preview's analysis is ready.
+    func displayed(input:ScopeInput?,hasPhoto:Bool)->ScopeAnalysis? {
+        guard hasPhoto else{return nil}
+        return input.flatMap{cache[$0.id]} ?? latest
     }
 }
 
 struct PhotoScopePlot:View {
     let mode:PhotoScopeMode
     let input:ScopeInput?
+    let hasPhoto:Bool
     @ObservedObject var store:ScopeStore
-    private var analysis:ScopeAnalysis? {input.flatMap{store.cache[$0.id]}}
+    private var analysis:ScopeAnalysis? {store.displayed(input:input,hasPhoto:hasPhoto)}
     private let targets:[(label:String,r:Double,g:Double,b:Double)]=[
         ("R",1,0,0),("Y",1,1,0),("G",0,1,0),("C",0,1,1),("B",0,0,1),("M",1,0,1)
     ]
@@ -153,8 +167,8 @@ struct PhotoScopePlot:View {
                     case .vectorscope:drawVectorscope(ctx,size)
                     }
                 }.accessibilityLabel(mode.rawValue+" scope")
-                if analysis==nil {
-                    Text(input==nil ? "Drop a photo to view scopes":(input?.id==store.failedID ? "Scope unavailable":"Analyzing preview…"))
+                if !hasPhoto || (analysis==nil && input != nil && input?.id==store.failedID) {
+                    Text(!hasPhoto ? "Drop a photo to view scopes":"Scope unavailable")
                         .font(.caption).foregroundStyle(.secondary)
                         .padding(6).background(.regularMaterial,in:Capsule())
                 }

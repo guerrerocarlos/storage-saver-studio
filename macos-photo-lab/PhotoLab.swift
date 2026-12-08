@@ -1951,7 +1951,7 @@ struct ContentView: View {
             VStack(spacing:0) {
                 scopeHeader
                 if scopeMode != .none {
-                    PhotoScopePlot(mode:scopeMode,input:m.scopeInput,store:scopeStore)
+                    PhotoScopePlot(mode:scopeMode,input:m.scopeInput,hasPhoto:m.filmstrip.selectedID != nil,store:scopeStore)
                         .frame(height:plotHeight)
                         .padding(.horizontal,10).padding(.bottom,8)
                 }
