@@ -18,7 +18,11 @@ import Foundation
         }
         precondition(cache.matching(a,key:2)==nil)
         precondition(cache.latest(a)?.data==Data([1]))
-        cache.store(render(2,3),for:a)
+        var cropped=render(2,3)
+        cropped.comparison = .init(data:Data([8]))
+        cache.store(cropped,for:a)
+        precondition(cache.matching(a,key:2)?.comparison?.data==Data([8]))
+        precondition(cache.latest(b)?.comparison==nil)
         precondition(cache.matching(a,key:1)==nil)
         precondition(cache.matching(a,key:2)?.data==Data([3]))
         precondition(cache.original(a)?.data==Data([9]))

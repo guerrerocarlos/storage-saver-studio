@@ -9,6 +9,10 @@ struct PreviewCache<Key:Equatable> {
         let width:Int
         let height:Int
     }
+    struct Comparison {
+        let id=UUID()
+        let data:Data
+    }
     struct Render {
         let id=UUID()
         let key:Key
@@ -20,6 +24,7 @@ struct PreviewCache<Key:Equatable> {
         let developmentCached:Bool
         let previewMS:Int?
         let encodeMS:Int?
+        var comparison:Comparison?=nil
     }
     private var originals:[UUID:Original]=[:]
     private var renders:[UUID:Render]=[:]

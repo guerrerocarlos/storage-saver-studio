@@ -60,6 +60,9 @@ final class Model: ObservableObject {
     var scopeInput:ScopeInput? {
         guard let id=filmstrip.selectedID else{return nil}
         if showsOriginal {
+            if let comparison=previewCache.latest(id)?.comparison {
+                return .init(id:comparison.id,data:comparison.data)
+            }
             return previewCache.original(id).map{.init(id:$0.id,data:$0.data)}
         }
         if let render=previewCache.latest(id) {
@@ -143,7 +146,8 @@ final class Model: ObservableObject {
                 do {
                     if self.backgroundPreviewWorker==nil {self.backgroundPreviewWorker=try Worker(quality:.utility)}
                     var request:[String:Any]=["op":"filmstrip_preview","path":job.source.path,
-                        "settings":job.state.controls.dictionary,"advanced":job.state.advanced.dictionary,"long_edge":1440]
+                        "settings":job.state.controls.dictionary,"advanced":job.state.advanced.dictionary,"long_edge":1440,
+                        "comparison_options":AdvancedSettings.defaults.dictionary["raw_options"]!]
                     if needsOriginal {request["original_options"]=AdvancedSettings.defaults.dictionary["raw_options"]}
                     let r=try self.backgroundPreviewWorker!.request(request)
                     let data=(r["image"] as? Data)
@@ -415,7 +419,7 @@ final class Model: ObservableObject {
         for entry in ordered {
             let id=entry.id
             let original=previewCache.original(id),render=previewCache.latest(id)
-            let cost=(original?.data.count ?? 0)+(render?.data.count ?? 0)
+            let cost=(original?.data.count ?? 0)+(render?.data.count ?? 0)+(render?.comparison?.data.count ?? 0)
             let keep=cost<=remaining
             if keep {remaining-=cost}
             assets[id]=RemovedPhotoAssets(thumbnail:filmstripThumbnails[id],original:keep ? original:nil,render:keep ? render:nil)
@@ -448,7 +452,7 @@ final class Model: ObservableObject {
         if activeRemoved {
             cancelCropEditor()
             generation+=1;renderDebouncer.cancel();needsRender=false;loaded=false;ready=false
-            photo=nil;originalPhoto=nil;sourceURL=nil;cancelComparison()
+            photo=nil;originalPhoto=nil;comparisonPhoto=nil;sourceURL=nil;cancelComparison()
             rawWidth=0;rawHeight=0;originalBytes=0;outputSizes=[:];sizesExact=false;sizesPending=false
             rawDevelopmentMS=nil;rawDevelopmentCached=false;previewMS=nil;previewEncodeMS=nil;previewFormat=""
             history=EditHistory<EditState>();publishHistoryAvailability()
@@ -988,6 +992,8 @@ final class Model: ObservableObject {
 
     @Published var photo: NSImage?
     @Published private(set) var originalPhoto:NSImage?
+    @Published private(set) var comparisonPhoto:NSImage?
+    var uneditedPreview:NSImage? {comparisonPhoto ?? originalPhoto}
     @Published private(set) var showsOriginal = false
     private var comparisonShortcut=ComparisonShortcut()
     @Published private(set) var hdrDisplayShortcut=HDRDisplayShortcut()
@@ -1127,9 +1133,11 @@ final class Model: ObservableObject {
             developmentMS:(response["development_ms"] as? NSNumber)?.intValue,
             developmentCached:response["development_cached"] as? Bool ?? false,
             previewMS:(response["ms"] as? NSNumber)?.intValue,
-            encodeMS:(response["encode_ms"] as? NSNumber)?.intValue)
+            encodeMS:(response["encode_ms"] as? NSNumber)?.intValue,
+            comparison:(response["comparison_image"] as? Data).map{.init(data:$0)})
     }
     private func showCachedRender(_ render:PreviewCache<RenderKey>.Render,image:NSImage) {
+        comparisonPhoto=render.comparison.flatMap{NSImage(data:$0.data)}
         photo=image
         originalBytes=render.originalBytes
         if let exported=exportTimings.last(where:{$0.key==render.key}) {
@@ -1228,7 +1236,7 @@ final class Model: ObservableObject {
         busy = true; status = NativePipeline.isJPEGSource(url) ? "Decoding JPEG…":"Developing RAW…"; name = url.lastPathComponent
         let cachedThumbnail=filmstrip.selectedID.flatMap{filmstripThumbnails[$0]}
         photo=cachedThumbnail?.preview ?? cachedThumbnail?.exported ?? cachedThumbnail?.original
-        originalPhoto=nil;sourceURL=nil;cancelComparison()
+        originalPhoto=nil;comparisonPhoto=nil;sourceURL=nil;cancelComparison()
         rawWidth=0;rawHeight=0
         outputSizes=[:];originalBytes=0;sizesPending=true;sizesExact=false
         rawDevelopmentMS=nil;rawDevelopmentCached=false;previewMS=nil;previewEncodeMS=nil;previewFormat=""
@@ -1244,7 +1252,7 @@ final class Model: ObservableObject {
                 _=filmstripThumbnails[itemID,default:FilmstripThumbnail()].renderState.complete(revision)
                 return
             }
-            if let latest=previewCache.latest(itemID) {photo=NSImage(data:latest.data);originalBytes=latest.originalBytes}
+            if let latest=previewCache.latest(itemID) {comparisonPhoto=latest.comparison.flatMap{NSImage(data:$0.data)};photo=NSImage(data:latest.data);originalBytes=latest.originalBytes}
             schedule(delay:0)
             return
         }
@@ -1333,14 +1341,17 @@ final class Model: ObservableObject {
         previewQueue.async {
             do {
                 if self.previewWorker==nil {self.previewWorker=try Worker()}
-                let r=try self.previewWorker!.request(["op":"preview","path":source.path,"settings":settings.dictionary,"advanced":advancedSettings.dictionary])
+                let r=try self.previewWorker!.request(["op":"preview","path":source.path,"settings":settings.dictionary,"advanced":advancedSettings.dictionary,
+                    "comparison_options":AdvancedSettings.defaults.dictionary["raw_options"]!])
                 guard let data=r["image"] as? Data, let image=NSImage(data:data) else {
                     throw NSError(domain:"PhotoLab",code:5,userInfo:[NSLocalizedDescriptionKey:"Unreadable preview"])
                 }
                 let thumb=thumbnailImage(data:data)
+                let comparison=(r["comparison_image"] as? Data).flatMap{NSImage(data:$0)}
                 RunLoop.main.perform(inModes:[.common,.eventTracking]) {
                     self.rendering=false
                     if id == self.generation {
+                        self.comparisonPhoto=comparison
                         self.photo=image
                         if let itemID=itemID,let revision=thumbnailRevision,
                            self.filmstripThumbnails[itemID,default:FilmstripThumbnail()].renderState.complete(revision) {
@@ -2553,7 +2564,7 @@ struct ContentView: View {
         }.font(.caption2).foregroundStyle(.secondary).lineLimit(1).minimumScaleFactor(0.75)
     }
     var livePane:some View {
-        let image=m.showsOriginal ? m.originalPhoto : m.photo
+        let image=m.showsOriginal ? m.uneditedPreview : m.photo
         return VStack(spacing:8) {
             ZStack {
                 Color.black
@@ -2569,7 +2580,7 @@ struct ContentView: View {
                         }
                     }
                 } else if let image=image {
-                    let reference=m.showsOriginal || (m.advanced.cropSelection.isIdentity && !m.previewHasCrop) ? (m.originalPhoto ?? image):image
+                    let reference=m.comparisonPhoto != nil || m.previewHasCrop ? (m.photo ?? image):(m.originalPhoto ?? image)
                     ZoomablePreview(image:image,reference:reference,hdr:m.effectiveHDRDisplay && !m.showsOriginal,source:m.filmstrip.selectedID,controller:m.previewZoom)
                         .equatable()
                         .help("Pinch or scroll to zoom; drag or two-finger scroll to pan. Double-click to toggle fit and 1×.")

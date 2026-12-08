@@ -301,6 +301,14 @@ final class Worker {
     private var rawKey=Data(),baseKey=Data(),editKey=Data()
     private var width=0,height=0,edge=0,developMS=0
     private var sampleCrop=CropSettings.identity
+    private struct ComparisonKey:Equatable {
+        let source:URL
+        let crop:CropSettings
+        let options:Data
+        let width:Int
+        let height:Int
+    }
+    private var comparisonCache:(key:ComparisonKey,data:Data)?
     init(quality:QualityOfService = .userInitiated,cpuBudget:Int?=nil)throws {
         baseline=try NativePipeline.loadBaseline()
         let cores=ProcessInfo.processInfo.activeProcessorCount
@@ -330,6 +338,24 @@ final class Worker {
         let (w,h)=NativePipeline.fit(pixels.width,pixels.height,boxWidth:1440,boxHeight:1440)
         return try NativePipeline.neutral(pixels.resized(w,h))
     }
+    /// The neutral comparison must use the same crop geometry and pixel
+    /// dimensions, but never inherit RAW development or styling edits.
+    private func comparison(options:[String:Any],crop:CropSettings,width:Int,height:Int)throws->Data {
+        guard let source=source,let raw=raw else{throw nativeFailure("Open a photo first")}
+        let options=NativePipeline.isJPEGSource(source) ? [:]:options
+        let key=ComparisonKey(source:source,crop:crop,options:try jsonData(options),width:width,height:height)
+        if let cached=comparisonCache,cached.key==key {return cached.data}
+        let sample:NativePixels
+        if rawKey==key.options && sampleCrop==crop {
+            sample=try raw.resized(width,height)
+        } else {
+            let full=try NativePipeline.develop(source,options:options,edge:0).0
+            sample=try NativePipeline.cropSample(full,crop:crop,edge:edge).resized(width,height)
+        }
+        let data=try NativePipeline.neutral(sample)
+        comparisonCache=(key,data)
+        return data
+    }
     private func ensure(_ url:URL,preset:[String:Any],edge:Int,crop:CropSettings = .identity)throws->Bool {
         let options=NativePipeline.isJPEGSource(url) ? [:]:dictionary(preset,"raw_options"),key=try jsonData(options)
         if raw != nil,source==url,rawKey==key,self.edge==edge,sampleCrop==crop.sanitized{return true}
@@ -348,7 +374,7 @@ final class Worker {
         if edited==nil || nextEdit != editKey {edited=try baselinePixels!.styled(preset,stage:1);editKey=nextEdit}
         return edited!
     }
-    private func preview(_ url:URL,preset:[String:Any],edge:Int,originalOptions:[String:Any]?)throws->[String:Any] {
+    private func preview(_ url:URL,preset:[String:Any],edge:Int,originalOptions:[String:Any]?,comparisonOptions:[String:Any]?)throws->[String:Any] {
         let crop=CropSettings(dictionary:dictionary(preset,"crop"))
         let start=now,cached=try ensure(url,preset:preset,edge:edge,crop:crop)
         guard let raw=raw else{throw nativeFailure("RAW missing")}
@@ -368,6 +394,10 @@ final class Worker {
             "development_cached":cached,"sizes":selected==format ? [format:Int64((Double(image.count)*Double(tw*th)/Double(w*h)).rounded())]:[:],
             "preview_format":selected,"original_bytes":try size(url),"width":width,"height":height,"target_width":tw,"target_height":th,"proxy_bytes":image.count]
         if let options=originalOptions {result["original_image"]=try original(options:options)}
+        if !crop.isIdentity,let options=comparisonOptions ?? originalOptions {
+            result["comparison_image"]=try comparison(options:options,crop:crop,width:w,height:h)
+        }
+        result["ms"]=milliseconds(start)
         return result
     }
 
@@ -393,7 +423,7 @@ final class Worker {
             return ["image":try NativePipeline.neutral(style(raw:raw,preset:preset,cache:true),gammaEncode:false)]
         case "preview","filmstrip_preview":
             guard let url=url else{throw nativeFailure("Open a RAW photo first")}
-            return try preview(url,preset:preset,edge:integer(q,"long_edge",1440),originalOptions:q["original_options"] as? [String:Any])
+            return try preview(url,preset:preset,edge:integer(q,"long_edge",1440),originalOptions:q["original_options"] as? [String:Any],comparisonOptions:q["comparison_options"] as? [String:Any])
         case "save_profile":
             var p=preset;p["name"]=q["name"];p["photo_lab_profile_version"]=1;p.removeValue(forKey:"reference_holdout_psnr_db")
             let path=URL(fileURLWithPath:q["destination"] as! String)

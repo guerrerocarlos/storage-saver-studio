@@ -51,7 +51,7 @@ The app opens maximized to the available desktop area on its current screen, lea
    rendering, and green after completion. Exported photos also
    receive an actual export thumbnail. Hover to compare the original. The viewer is always
    single-pane. Hold Space or the Eye button in Tools to compare with the original photo without edits;
-   release to return to the edited preview. Pinch or use the mouse wheel
+   release to return to the edited preview. After a crop is applied, comparison uses the same cropped and rotated framing and zoom as the edited preview; the full uncropped original is retained for the crop editor. Pinch or use the mouse wheel
    (⌘ + two-finger scroll also works) to zoom at the cursor. Drag or
    two-finger scroll to pan. **⌘1** fits the image to the window, **⌘0** shows 1×
    (one preview pixel per display pixel), and **⌘2** through **⌘8** show 2× through 8×.

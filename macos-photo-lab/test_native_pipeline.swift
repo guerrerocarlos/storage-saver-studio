@@ -178,8 +178,25 @@ import Darwin
             precondition(preview["development_cached"] as? Bool==true && preview["preview_format"] as? String=="jpeg_sdr")
             var cropped=jpegAdvanced
             var jpegCrop=CropSettings();jpegCrop.setRect(CGRect(x:0.25,y:0.25,width:0.5,height:0.5));cropped.crop=jpegCrop
-            let cropPreview=try worker.request(["op":"preview","path":jpegSource.path,"advanced":cropped.dictionary,"settings":Controls().dictionary])
+            let cropPreview=try worker.request(["op":"preview","path":jpegSource.path,"advanced":cropped.dictionary,"settings":Controls().dictionary,"comparison_options":[:]])
             precondition(cropPreview["development_cached"] as? Bool==false && cropPreview["target_width"] as? Int==160 && cropPreview["target_height"] as? Int==120)
+            let comparison=cropPreview["comparison_image"] as! Data
+            let compareSource=CGImageSourceCreateWithData(comparison as CFData,nil)!
+            let compareImage=CGImageSourceCreateImageAtIndex(compareSource,0,nil)!
+            precondition(compareImage.width==160 && compareImage.height==120)
+            let expected=try NativePipeline.neutral(NativePipeline.cropSample(decodedJPEG,crop:jpegCrop,edge:1440))
+            precondition(comparison==expected,"Comparison must use the exact unedited region, not just the right aspect")
+            var changed=Controls();changed.exposure=0.5
+            let adjusted=try worker.request(["op":"preview","path":jpegSource.path,"advanced":cropped.dictionary,"settings":changed.dictionary,"comparison_options":[:]])
+            precondition(adjusted["comparison_image"] as? Data==comparison)
+            precondition(adjusted["image"] as? Data != cropPreview["image"] as? Data)
+            var rotated=jpegCrop;rotated.rotateQuarter(1);cropped.crop=rotated
+            let turned=try worker.request(["op":"preview","path":jpegSource.path,"advanced":cropped.dictionary,"settings":changed.dictionary,"comparison_options":[:]])
+            let turnedData=turned["comparison_image"] as! Data
+            let turnedImage=CGImageSourceCreateImageAtIndex(CGImageSourceCreateWithData(turnedData as CFData,nil)!,0,nil)!
+            precondition(turnedImage.width==120 && turnedImage.height==160)
+            let restored=try worker.request(["op":"preview","path":jpegSource.path,"advanced":jpegAdvanced.dictionary,"settings":changed.dictionary,"comparison_options":[:]])
+            precondition(restored["comparison_image"]==nil)
             let output=try worker.request(["op":"export","path":jpegSource.path,"advanced":jpegAdvanced.dictionary,"settings":Controls().dictionary,"destination":tmp.path,"editor_settings":[:]])
             let outputURL=URL(fileURLWithPath:output["file"] as! String)
             precondition(outputURL.resolvingSymlinksInPath() != jpegSource.resolvingSymlinksInPath())
@@ -254,14 +271,21 @@ import Darwin
             var crop=CropSettings()
             crop.setRect(CGRect(x:0.15,y:0.15,width:0.3,height:0.55))
             var croppedOptions=options;croppedOptions["crop"]=crop.dictionary
-            let cropped=try worker.request(["op":"preview","path":path,"advanced":croppedOptions,"settings":edited])
+            let neutralOptions=options["raw_options"]!
+            let cropped=try worker.request(["op":"preview","path":path,"advanced":croppedOptions,"settings":edited,"comparison_options":neutralOptions])
             precondition(cropped["development_cached"] as? Bool==false)
             let sourceWidth=load["width"] as! Int,sourceHeight=load["height"] as! Int
             let (cropWidth,cropHeight)=crop.nativeDimensions(width:sourceWidth,height:sourceHeight)
             let (targetWidth,targetHeight)=NativePipeline.target(cropWidth,cropHeight,options:options["export_options"] as! [String:Any])
             precondition(cropped["target_width"] as? Int==targetWidth && cropped["target_height"] as? Int==targetHeight)
-            let again=try worker.request(["op":"preview","path":path,"advanced":croppedOptions,"settings":settings])
+            let again=try worker.request(["op":"preview","path":path,"advanced":croppedOptions,"settings":settings,"comparison_options":neutralOptions])
             precondition(again["development_cached"] as? Bool==true)
+            let rawComparison=cropped["comparison_image"] as! Data
+            precondition(again["comparison_image"] as? Data==rawComparison)
+            var changedRaw=croppedOptions
+            var rawSettings=options["raw_options"] as! [String:Any];rawSettings["raw_ev"]=0.5;changedRaw["raw_options"]=rawSettings
+            let rawEdited=try worker.request(["op":"preview","path":path,"advanced":changedRaw,"settings":settings,"comparison_options":neutralOptions])
+            precondition(rawEdited["comparison_image"] as? Data==rawComparison,"RAW development edits must not change the original comparison")
             let restored=try worker.request(["op":"preview","path":path,"advanced":options,"settings":settings])
             precondition(restored["development_cached"] as? Bool==false)
             print("Real preview timing: \(second["ms"] ?? "?") ms (encode \(second["encode_ms"] ?? "?") ms), Metal dispatches: \(pl_metal_dispatch_count())")
