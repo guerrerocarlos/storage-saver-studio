@@ -1,13 +1,15 @@
 import Foundation
 
-/// Momentary comparison: the original is visible only while Space is held.
+/// Momentary comparison: Space and the Eye control can be held independently.
 struct ComparisonShortcut {
-    private(set) var showing=false
-    var isPressed:Bool {showing}
+    private var keyboard=false,pointer=false
+    var showing:Bool {keyboard || pointer}
+    var isPressed:Bool {keyboard}
 
-    mutating func keyDown() {showing=true}
-    mutating func keyUp() {showing=false}
-    mutating func cancel() {showing=false}
+    mutating func keyDown() {keyboard=true}
+    mutating func keyUp() {keyboard=false}
+    mutating func pointerChanged(_ pressed:Bool) {pointer=pressed}
+    mutating func cancel() {keyboard=false;pointer=false}
 }
 
 

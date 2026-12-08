@@ -91,6 +91,8 @@ struct AdvancedSettings: Codable, Equatable {
     var minContentBoost:Double?=nil,maxContentBoost:Double?=nil
     var customWidth:Int?=nil,customHeight:Int?=nil
     var neighborInfluence:Double?=nil
+    var crop:CropSettings?=nil
+    var cropSelection:CropSettings {(crop ?? .identity).sanitized}
     var outputFormat:String?=nil
     var outputSlot:Int?=nil
     var outputFavorites:[OutputFavorite]?=nil // legacy A/B data, migrated by family
@@ -174,7 +176,7 @@ struct AdvancedSettings: Codable, Equatable {
         noise==o.noise && median==o.median && rawEV==o.rawEV && rawPreserve==o.rawPreserve &&
         rawMaximum==o.rawMaximum && caRed==o.caRed && caBlue==o.caBlue && autoBright==o.autoBright &&
         hueSaturation==o.hueSaturation && hueLuminance==o.hueLuminance && hueShift==o.hueShift &&
-        sharpen==o.sharpen && smooth==o.smooth
+        sharpen==o.sharpen && smooth==o.smooth && cropSelection==o.cropSelection
     }
     /// The Edit indicator describes actual adjustments, not whether a preset
     /// was modified after selection. HDR and curve changes have separate dots.
@@ -184,6 +186,7 @@ struct AdvancedSettings: Codable, Equatable {
     /// Comparisons of rendered outputs ignore inactive format presets.
     var renderIdentity:AdvancedSettings {
         var a=self;a.formatFavorites=nil;a.outputFavorites=nil;a.outputSlot=nil;a.neighborInfluence=nil
+        a.crop=cropSelection.isIdentity ? nil:cropSelection
         return a
     }
     var dictionary:[String:Any] {
@@ -202,6 +205,7 @@ struct AdvancedSettings: Codable, Equatable {
         if let v=minContentBoost {hdr["min_content_boost"]=v}
         if let v=maxContentBoost {hdr["max_content_boost"]=v}
         d["hdr_options"]=hdr
+        if !cropSelection.isIdentity {d["crop"]=cropSelection.dictionary}
         if let x=activeToneIn,let y=activeToneOut { d["tone_in"]=x;d["tone_out"]=y }
         if let c=activeCoefficients { d["coefficients"]=c }
         if let b=activeBezier {d["tone_bezier"]=b}
@@ -255,6 +259,7 @@ extension AdvancedSettings {
             }
         }
         copyChanged([\.neighborInfluence],from:before,to:after,into:&self)
+        if before.cropSelection != after.cropSelection {crop=after.cropSelection.isIdentity ? nil:after.cropSelection}
         if before.outputFamily != after.outputFamily || (before.outputSelection != after.outputSelection && outputFamily != after.outputFamily) {
             syncFavorites(hdrStrength:hdrStrength)
             OutputFavorite(after).restore(&self)

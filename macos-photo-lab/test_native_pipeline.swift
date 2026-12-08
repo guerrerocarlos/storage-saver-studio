@@ -18,6 +18,23 @@ import Darwin
         let headless=ProcessInfo.processInfo.environment["SSS_HEADLESS_CI"]=="1"
         print("Generating synthetic native image")
         let raw=try NativePixels(pl_test_image(320,240))
+        // Test the actual floating-point native geometry path, not just UI bounds.
+        var cut=CropSettings()
+        cut.setRect(CGRect(x:0.5,y:0,width:0.5,height:1))
+        let cropped=try raw.cropped(cut,width:160,height:240)
+        precondition(cropped.width==160 && cropped.height==240)
+        let cropRGB=try NativePipeline.data(pl_rgb8(cropped.pointer,0))
+        precondition(cropRGB[0]>=125 && cropRGB[(160-1)*3]>=250,"Crop must sample the correct side of the source")
+        cut = .identity;cut.rotateQuarter(1)
+        let rotated=try raw.cropped(cut,width:240,height:320)
+        let rotationRGB=try NativePipeline.data(pl_rgb8(rotated.pointer,0))
+        precondition(rotated.width==240 && rotated.height==320)
+        precondition(rotationRGB[0]<3 && rotationRGB[(319*240)*3]>250,"Clockwise quarter turn must rotate the source gradient downwards")
+        cut.angle=15
+        let (cw,ch)=cut.nativeDimensions(width:raw.width,height:raw.height)
+        let straightened=try raw.cropped(cut,width:cw,height:ch)
+        precondition(straightened.width==cw && straightened.height==ch)
+        print("Native crop, rotation, straighten, and output dimensions verified")
         let baseline=try NativePipeline.loadBaseline()
         let advanced:[String:Any]=["baseline_profile":"default","output_selection":"jpeg_hdr","export_options":["jpeg_quality":50,"heic_quality":50,"heic_bit_depth":10,"heic_chroma":"420"],"hdr_options":["scene_scale":4,"headroom":4,"threshold":0.3,"transition":0.2]]
         let preset=NativePipeline.preset(settings:["hdr":1],advanced:advanced,baseline:baseline)
@@ -80,6 +97,12 @@ import Darwin
             }
             print("Native \(format): \(bytes.count) bytes, decoded 320×240")
         }
+        var savedCrop=CropSettings();savedCrop.setRect(CGRect(x:0.25,y:0.25,width:0.5,height:0.5))
+        let croppedRAW=try raw.cropped(savedCrop,width:160,height:120)
+        let croppedStyled=try croppedRAW.styled(preset,stage:0).styled(preset,stage:1)
+        let (cropJPEG,_)=try NativePipeline.encode(raw:croppedRAW,styled:croppedStyled,preset:preset,format:"jpeg_hdr",allowFallback:false)
+        precondition(cropJPEG.withUnsafeBytes{pl_test_uhdr_decode($0.baseAddress,$0.count,160,120)}==1,
+                     "HDR gain map must remain aligned after crop")
         var eight=preset;var ex=advanced["export_options"] as! [String:Any];ex["heic_bit_depth"]=8;eight["export_options"]=ex
         let (encoded,_)=try NativePipeline.encode(raw:raw,styled:styled,preset:eight,format:"heic_sdr",allowFallback:false)
         precondition(CGImageSourceCreateWithData(encoded as CFData,nil) != nil)

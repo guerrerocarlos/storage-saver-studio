@@ -77,6 +77,17 @@ import Foundation
         before=after;_=after.switchFamily("HEIC",hdrStrength:1);after.heicQuality=70
         destination.applyChanges(from:before,to:after,hdrStrength:1)
         precondition(destination.outputFamily=="HEIC" && destination.heicQuality==70 && destination.smooth==0.5)
+        var cropSettings=AdvancedSettings.defaults
+        var crop=CropSettings();crop.setRect(CGRect(x:0.1,y:0.2,width:0.7,height:0.6));crop.angle=8
+        cropSettings.crop=crop
+        let cropRoundTrip=try JSONDecoder().decode(AdvancedSettings.self,from:JSONEncoder().encode(cropSettings))
+        precondition(cropRoundTrip.cropSelection==crop && cropRoundTrip.hasEditAdjustments(Controls()))
+        precondition(cropSettings.dictionary["crop"] != nil && AdvancedSettings.defaults.dictionary["crop"]==nil)
+        _=cropSettings.switchFamily("HEIC",hdrStrength:1)
+        precondition(cropSettings.cropSelection==crop,"Changing format must preserve image geometry")
+        var target=AdvancedSettings.defaults
+        target.applyChanges(from:.defaults,to:cropSettings,hdrStrength:1)
+        precondition(target.cropSelection==crop)
         print("Per-format settings, legacy migration, panel change classification and persisted round trip verified")
     }
 }

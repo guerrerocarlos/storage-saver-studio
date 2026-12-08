@@ -19,6 +19,7 @@ int pl_width(const PLImage *image);
 int pl_height(const PLImage *image);
 PLImage *pl_develop(const char *path, const char *options, int edge, int *fullWidth, int *fullHeight);
 PLImage *pl_resize(const PLImage *image,int width,int height);
+PLImage *pl_crop_rotate(const PLImage *image,double x,double y,double cropWidth,double cropHeight,double angle,int quarterTurns,int width,int height);
 PLImage *pl_style(const PLImage *image,const char *preset,int stage);
 PLBytes pl_thumbnail(const char *path);
 PLBytes pl_encode(const PLImage *raw,const PLImage *styled,const char *preset,const char *format,const void *icc,size_t iccSize,const void *exif,size_t exifSize);

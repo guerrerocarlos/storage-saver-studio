@@ -56,6 +56,7 @@ final class Model: ObservableObject {
     @Published private(set) var filmstrip=FilmstripSession<EditState>()
     @Published private(set) var filmstripThumbnails:[UUID:FilmstripThumbnail]=[:]
     private var previewCache=PreviewCache<RenderKey>()
+    var previewHasCrop:Bool {filmstrip.selectedID.flatMap{previewCache.latest($0)}?.key.advanced.cropSelection.isIdentity==false}
     var vectorscopeInput:VectorscopeInput? {
         guard let id=filmstrip.selectedID else{return nil}
         if showsOriginal {
@@ -387,6 +388,7 @@ final class Model: ObservableObject {
         }
         if let pending=pendingFilmstripSelection,missing.contains(pending) {pendingFilmstripSelection=nil}
         if activeRemoved {
+            cancelCropEditor()
             generation+=1;renderDebouncer.cancel();needsRender=false;loaded=false;ready=false
             photo=nil;originalPhoto=nil;sourceURL=nil;cancelComparison()
             rawWidth=0;rawHeight=0;originalBytes=0;outputSizes=[:];sizesExact=false;sizesPending=false
@@ -512,6 +514,10 @@ final class Model: ObservableObject {
                    !self.filmstrip.selectedIDs.isEmpty {
                     if let responder=NSApp.keyWindow?.firstResponder as? NSTextView,responder.isEditable{return event}
                     if !event.isARepeat {self.removeSelectedPhotos()}
+                    return nil
+                }
+                if event.keyCode==53,modifiers.isEmpty,self.cropEditing {
+                    if !event.isARepeat {self.cancelCropEditor()}
                     return nil
                 }
                 if event.keyCode==53,modifiers.isEmpty,self.imageFullscreen {
@@ -790,7 +796,7 @@ final class Model: ObservableObject {
 
     func toggleImageFullscreen() {
         if imageFullscreen {exitImageFullscreen();return}
-        guard photo != nil,let window=previewZoom.view?.window,
+        guard !cropEditing,photo != nil,let window=previewZoom.view?.window,
               window===NSApp.keyWindow,window.attachedSheet==nil else{return}
         presentationWindow=window
         presentationEnteredNativeFullscreen = !window.styleMask.contains(.fullScreen)
@@ -821,6 +827,44 @@ final class Model: ObservableObject {
         presentationWindow=nil;imageFullscreen=false
     }
 
+    @Published private(set) var cropEditing=false
+    @Published private(set) var cropEditorImage:NSImage?
+    private var cropEditorToken=UUID()
+    @discardableResult func beginCropEditor()->Bool {
+        guard ready,!exporting,!imageFullscreen,let source=sourceURL,let original=originalPhoto else{return false}
+        cropEditing=true
+        cropEditorImage=original
+        let token=UUID(),settings=controls.dictionary,advancedSettings=advanced.dictionary
+        cropEditorToken=token
+        if advanced.cropSelection.isIdentity,let id=filmstrip.selectedID,
+           previewCache.matching(id,key:timingKey) != nil,let photo=photo {cropEditorImage=photo}
+        previewQueue.async {
+            do {
+                if self.previewWorker==nil {self.previewWorker=try Worker()}
+                let response=try self.previewWorker!.request(["op":"crop_preview","path":source.path,"settings":settings,"advanced":advancedSettings])
+                let image=(response["image"] as? Data).flatMap{NSImage(data:$0)}
+                DispatchQueue.main.async {
+                    guard self.cropEditing,self.cropEditorToken==token,let image=image else{return}
+                    self.cropEditorImage=image
+                }
+            } catch {
+                // Keep the full original available if the edited proxy fails.
+            }
+        }
+        return true
+    }
+    func cancelCropEditor() {
+        guard cropEditing else{return}
+        cropEditorToken=UUID();cropEditing=false;cropEditorImage=nil
+    }
+    func applyCrop(_ value:CropSettings) {
+        guard cropEditing else{return}
+        let normalized=value.sanitized
+        cancelCropEditor()
+        guard normalized != advanced.cropSelection else{return}
+        atomicEdit {advanced.crop=normalized.isIdentity ? nil:normalized}
+    }
+
     @Published var photo: NSImage?
     @Published private(set) var originalPhoto:NSImage?
     @Published private(set) var showsOriginal = false
@@ -833,6 +877,10 @@ final class Model: ObservableObject {
         if showsOriginal != comparisonShortcut.showing {
             showsOriginal=comparisonShortcut.showing
         }
+    }
+    func setEyeHeld(_ held:Bool) {
+        comparisonShortcut.pointerChanged(held && originalPhoto != nil)
+        updateComparison()
     }
     private func cancelComparison() {
         comparisonShortcut.cancel()
@@ -895,9 +943,9 @@ final class Model: ObservableObject {
     var resolutionChoice:Int {advanced.customWidth != nil && advanced.customHeight != nil ? -1:advanced.longEdge}
     var requestedDimensions:(Int,Int) {
         if let w=advanced.customWidth,let h=advanced.customHeight {return (w,h)}
-        let w=rawWidth>0 ? rawWidth:5760,h=rawHeight>0 ? rawHeight:3840
-        let scale=min(1,Double(advanced.longEdge)/Double(max(w,h)))
-        return (max(2,2*Int((Double(w)*scale/2).rounded())),max(2,2*Int((Double(h)*scale/2).rounded())))
+        let rawW=rawWidth>0 ? rawWidth:5760,rawH=rawHeight>0 ? rawHeight:3840
+        let (w,h)=advanced.cropSelection.nativeDimensions(width:rawW,height:rawH)
+        return NativePipeline.fit(w,h,boxWidth:advanced.longEdge,boxHeight:advanced.longEdge)
     }
     func setResolution(_ choice:Int) {
         var next=advanced
@@ -1044,6 +1092,7 @@ final class Model: ObservableObject {
     }
     private func load(_ url: URL) {
         guard !busy else {return}
+        cancelCropEditor()
         renderDebouncer.cancel(); needsRender=false; generation += 1; loaded = false; ready = false
         busy = true; status = "Developing RAW…"; name = url.lastPathComponent
         let cachedThumbnail=filmstrip.selectedID.flatMap{filmstripThumbnails[$0]}
@@ -1207,7 +1256,7 @@ final class Model: ObservableObject {
         return true
     }
     func export(chooseDestination:Bool=false,all:Bool=false) {
-        guard ready && !exporting else{return}
+        guard ready && !exporting && !cropEditing else{return}
         let items=filmstrip.exportItems(activeState:editState,all:all)
         guard !items.isEmpty else{return}
         let requestedPicker=chooseDestination || exportSession.destination==nil
@@ -1601,6 +1650,7 @@ struct ContentView: View {
     @StateObject var m=Model()
     @StateObject private var navigation=SliderNavigation()
     @State private var hueSector=0
+    @State private var cropDraft:CropSettings?
     @State private var baseline: LearnedBaseline?
     @State private var graphRevision=0
     @State private var filmstripDropTargeted=false
@@ -1652,6 +1702,8 @@ struct ContentView: View {
          .tint(Color(white:0.60))
          .accentColor(Color(white:0.60))
          .onChange(of:sidebarMode){_,_ in updateOutputNavigation()}
+         .onChange(of:m.cropEditing){_,active in if !active {cropDraft=nil}}
+         .onChange(of:m.filmstrip.selectedID){_,_ in if m.cropEditing {m.cancelCropEditor();cropDraft=nil}}
          .onChange(of:m.imageFullscreen){_,active in
              navigation.presentationActive=active
              if !active {updateOutputNavigation()}
@@ -1905,6 +1957,27 @@ struct ContentView: View {
                     }
                 }.fixedSize(horizontal:true,vertical:false).focusEffectDisabled()
     }
+    var photoTools:some View {
+        VStack(alignment:.leading,spacing:4) {
+            Text("TOOLS").font(.caption2.weight(.semibold)).foregroundStyle(.secondary)
+            HStack(spacing:5) {
+                Button {
+                    if m.cropEditing {
+                        if let crop=cropDraft {m.applyCrop(crop)}
+                    } else if m.beginCropEditor() {cropDraft=m.advanced.cropSelection}
+                } label:{
+                    Label("Crop",systemImage:"crop")
+                        .font(.system(size:12,weight:.medium))
+                        .padding(.horizontal,8).frame(height:28)
+                        .background(Color.white.opacity(m.cropEditing ? 0.25:0.06),in:Capsule())
+                }.buttonStyle(.plain).focusEffectDisabled()
+                 .disabled(!m.ready || m.exporting)
+                 .help(m.cropEditing ? "Apply crop and straighten":"Crop and straighten image")
+                 .accessibilityAddTraits(m.cropEditing ? .isSelected:[])
+                EyeHoldButton(enabled:m.originalPhoto != nil,onHold:m.setEyeHeld)
+            }
+        }.fixedSize(horizontal:true,vertical:false)
+    }
     var exportControls:some View {
         HStack(spacing:12) {
             Toggle("HDR display",isOn:Binding(get:{m.effectiveHDRDisplay},set:{m.hdrDisplay=$0})).toggleStyle(.switch).controlSize(.small).focusEffectDisabled()
@@ -1922,7 +1995,7 @@ struct ContentView: View {
                     .controlSize(.regular)
                     .focusable(true)
                     .focused($exportFocused)
-                    .disabled(!m.ready || m.exporting)
+                    .disabled(!m.ready || m.exporting || m.cropEditing)
                     .help("Save selected photos (⌘S)")
                 Rectangle().fill(Color.white.opacity(0.20))
                     .frame(width:1,height:16)
@@ -1931,9 +2004,9 @@ struct ContentView: View {
                     Button("Set Save Path…"){m.setSavePath()}
                     Divider()
                     Button("Save All"){m.export(all:true)}
-                        .disabled(!m.ready || m.filmstrip.entries.isEmpty)
+                        .disabled(!m.ready || m.cropEditing || m.filmstrip.entries.isEmpty)
                     Button("Save As…"){m.export(chooseDestination:true)}
-                        .disabled(!m.ready)
+                        .disabled(!m.ready || m.cropEditing)
                 } label:{
                     Image(systemName:"chevron.down")
                         .font(.system(size:10,weight:.semibold))
@@ -2001,6 +2074,8 @@ struct ContentView: View {
                     outputSelectors
                     Divider().frame(height:34)
                     resolutionControls
+                    Divider().frame(height:34)
+                    photoTools
                     Spacer(minLength:8)
                     exportControls
                 }
@@ -2009,6 +2084,8 @@ struct ContentView: View {
                         outputSelectors
                         Divider().frame(height:34)
                         resolutionControls
+                        Divider().frame(height:34)
+                        photoTools
                         Spacer(minLength:0)
                     }
                     HStack {
@@ -2243,8 +2320,15 @@ struct ContentView: View {
         return VStack(spacing:8) {
             ZStack {
                 Color.black
-                if let image=image {
-                    ZoomablePreview(image:image,reference:m.originalPhoto ?? m.photo ?? image,hdr:m.effectiveHDRDisplay && !m.showsOriginal,source:m.filmstrip.selectedID,controller:m.previewZoom)
+                if m.cropEditing,let draft=cropDraft,let full=(m.showsOriginal ? m.originalPhoto:m.cropEditorImage ?? m.originalPhoto) {
+                    CropEditorView(image:full,sourceSize:CGSize(width:max(2,m.rawWidth),height:max(2,m.rawHeight)),
+                        crop:Binding(get:{cropDraft ?? draft},set:{cropDraft=$0}),
+                        onApply:{if let value=cropDraft {m.applyCrop(value)}},
+                        onCancel:{m.cancelCropEditor()})
+                        .padding(8)
+                } else if let image=image {
+                    let reference=m.showsOriginal || (m.advanced.cropSelection.isIdentity && !m.previewHasCrop) ? (m.originalPhoto ?? image):image
+                    ZoomablePreview(image:image,reference:reference,hdr:m.effectiveHDRDisplay && !m.showsOriginal,source:m.filmstrip.selectedID,controller:m.previewZoom)
                         .equatable()
                         .help("Pinch or scroll to zoom; drag or two-finger scroll to pan. Double-click to toggle fit and 1×.")
                         .accessibilityLabel(m.showsOriginal ? "Original RAW preview" : "Edited preview")
@@ -2586,12 +2670,12 @@ struct StorageSaverStudioCommands:Commands {
         CommandGroup(replacing:.saveItem) {
             Button("Save") {model?.export()}
                 .keyboardShortcut("s",modifiers:.command)
-                .disabled(model?.ready != true || model?.exporting == true)
+                .disabled(model?.ready != true || model?.exporting == true || model?.cropEditing == true)
             Button("Save As…") {model?.export(chooseDestination:true)}
                 .keyboardShortcut("s",modifiers:[.command,.shift])
-                .disabled(model?.ready != true || model?.exporting == true)
+                .disabled(model?.ready != true || model?.exporting == true || model?.cropEditing == true)
             Button("Save All") {model?.export(all:true)}
-                .disabled(model?.ready != true || model?.exporting == true || model?.filmstrip.entries.isEmpty != false)
+                .disabled(model?.ready != true || model?.exporting == true || model?.cropEditing == true || model?.filmstrip.entries.isEmpty != false)
             Button("Set Save Path…") {model?.setSavePath()}
                 .disabled(model == nil || model?.exporting == true)
         }

@@ -46,7 +46,7 @@ The app opens maximized to the available desktop area on its current screen, lea
    Thumbnail dots are gray while queued for a new render, red while
    rendering, and green after completion. Exported photos also
    receive an actual export thumbnail. Hover to compare the original. The viewer is always
-   single-pane. Hold Space to compare with the original RAW without edits;
+   single-pane. Hold Space or the Eye button in Tools to compare with the original RAW without edits;
    release to return to the edited preview. Pinch or use the mouse wheel
    (⌘ + two-finger scroll also works) to zoom at the cursor. Drag or
    two-finger scroll to pan. **⌘9** fits the image, **⌘0** shows 1×
@@ -125,7 +125,7 @@ The app opens maximized to the available desktop area on its current screen, lea
    (8-bit or 10-bit SDR, adaptive HDR or 10-bit PQ HDR) using its format/bit-depth dropdown. Quality (Q10–Q100 in tens) is shown when adjustable, and chroma is shown only for JPEG and SDR HEIC. JPEG-only Opt. and Prog. are hidden in HEIC. HDR HEIC uses the bit depth and chroma of the selected Apple encoder variant.
    The HDR segment beside Save swaps the sidebar to HDR settings; its internal
    Enable HDR switch controls HDR output independently of panel visibility.
-   The compact toolbar is ordered Format, Resolution, HDR Display, panel selector, Save; the medium split-action Save pill receives startup keyboard focus; its embedded chevron opens save options. The codec row
+   The compact toolbar is ordered Format, Resolution, Tools, HDR Display, panel selector, Save; the medium split-action Save pill receives startup keyboard focus; its embedded chevron opens save options. The codec row
    exposes actual encoder controls: SDR HEIC (x265) supports all ten
    speed presets, psnr/ssim/grain/fastdecode tuning, optional TU intra depth
    and complexity, 4:2:0/4:2:2/4:4:4 and codec lossless mode. x265's worker pool and LibRaw's OpenMP work are sized to the CPU budget rather than restricted to one worker. JPEG supports
@@ -138,6 +138,7 @@ The app opens maximized to the available desktop area on its current screen, lea
    The displayed proxy is now the actual selected encoded format at that
    quality, not a separate high-quality JPEG. For smaller export dimensions
    it shrinks to fit. Display HDR depends on the display and macOS. Hold H to temporarily display SDR; releasing H restores the prior HDR Display preference, without changing output settings or rendering again.
+   **Crop and straighten:** click Crop in Tools beside Resolution. Drag a new rectangle, resize any edge or corner, or move the crop; choose Free, Original, or common landscape/portrait aspect ratios. Toggle the alignment grid and drag Straighten (±45°), or rotate 90° left/right. Straightening automatically avoids empty corners and reduces the effective native resolution rather than upscaling. Apply (or click Crop again) commits the edit; Cancel/Escape discards the draft, and Reset restores the entire original frame. The editor uses a full-frame edited proxy, with the original available while holding Space or Eye. Cropping changes the actual output geometry for JPEG and HEIC, including HDR gain maps, is undoable and saved in the per-photo settings and portable sidecar/CLI preset. The original RAW is never modified. Save is enabled again after Apply or Cancel.
 5. The live preview footer shows the original filename, file format and bytes on the
    left and the selected output format and bytes on the right; after exporting, click that output text to open the last export folder. The Space comparison hint precedes the original filename on the left; HDR Display is in the top toolbar immediately before the mode selector. Choose resolution
    2K/4K/8K/Native or manually edit width/height (Custom fit box, no upscale,

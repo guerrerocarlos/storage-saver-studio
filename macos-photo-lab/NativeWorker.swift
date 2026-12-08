@@ -29,6 +29,20 @@ final class NativePixels {
         if w==width && h==height{return self}
         return try NativePixels(pl_resize(pointer,Int32(w),Int32(h)))
     }
+    func cropped(_ crop:CropSettings,width w:Int,height h:Int)throws->NativePixels {
+        let c=crop.sanitized
+        if c.isIdentity{return try resized(w,h)}
+        let (nativeW,nativeH)=c.nativeDimensions(width:width,height:height)
+        let scale=min(1,max(Double(w)/Double(nativeW),Double(h)/Double(nativeH)))
+        // Downsample with the existing Lanczos stage before inverse mapping,
+        // preserving detail while avoiding a full-size cropped intermediate.
+        let input:NativePixels
+        if scale<0.85 {
+            let (pw,ph)=NativePipeline.fit(width,height,boxWidth:max(2,Int(ceil(Double(width)*scale))),boxHeight:max(2,Int(ceil(Double(height)*scale))))
+            input=try resized(pw,ph)
+        } else {input=self}
+        return try NativePixels(pl_crop_rotate(input.pointer,c.x,c.y,c.width,c.height,c.angle,Int32(c.quarterTurns),Int32(w),Int32(h)))
+    }
     func styled(_ preset:[String:Any],stage:Int32)throws->NativePixels {
         let json=try jsonString(preset)
         return try NativePixels(json.withCString{pl_style(pointer,$0,stage)})
@@ -68,8 +82,8 @@ enum NativePipeline {
         let p=try NativePixels(url.path.withCString{path in text.withCString{pl_develop(path,$0,Int32(edge),&w,&h)}})
         return(p,Int(w),Int(h))
     }
-    static func neutral(_ p:NativePixels)throws->Data {
-        let rgb=try data(pl_rgb8(p.pointer,1))
+    static func neutral(_ p:NativePixels,gammaEncode:Bool=true)throws->Data {
+        let rgb=try data(pl_rgb8(p.pointer,gammaEncode ? 1:0))
         guard let provider=CGDataProvider(data:rgb as CFData),
               let image=CGImage(width:p.width,height:p.height,bitsPerComponent:8,bitsPerPixel:24,bytesPerRow:p.width*3,space:srgb,bitmapInfo:CGBitmapInfo(rawValue:CGImageAlphaInfo.none.rawValue),provider:provider,decode:nil,shouldInterpolate:true,intent:.defaultIntent) else{throw nativeFailure("Cannot create original proxy")}
         let output=NSMutableData()
@@ -184,7 +198,7 @@ enum NativePipeline {
             p["tone_out"]=p["tone_in"];p["color_coefficients"]=Array(repeating:[0.0,0.0,0.0],count:13)
             p["name"]="photo-lab-default"
         }
-        for key in ["tone_in","tone_out","tone_bezier","tone_strength","color_strength","residual_limit","color_coefficients","raw_options","hdr_options","hue_adjustments","detail_options","export_options","output_selection"] {
+        for key in ["tone_in","tone_out","tone_bezier","tone_strength","color_strength","residual_limit","color_coefficients","raw_options","hdr_options","hue_adjustments","detail_options","export_options","output_selection","crop"] {
             if let value=advanced[key]{p[key]=value}
         }
         if let coefficients=advanced["coefficients"]{p["color_coefficients"]=coefficients}
@@ -257,8 +271,9 @@ final class Worker {
     }
     private func original(options:[String:Any])throws->Data {
         guard let source=source,let raw=raw else{throw nativeFailure("Open a RAW photo first")}
-        let pixels=try jsonData(options)==rawKey ? raw:NativePipeline.develop(source,options:options,edge:edge).0
-        return try NativePipeline.neutral(pixels)
+        let pixels=try jsonData(options)==rawKey ? raw:NativePipeline.develop(source,options:options,edge:1440).0
+        let (w,h)=NativePipeline.fit(pixels.width,pixels.height,boxWidth:1440,boxHeight:1440)
+        return try NativePipeline.neutral(pixels.resized(w,h))
     }
     private func ensure(_ url:URL,preset:[String:Any],edge:Int)throws->Bool {
         let options=dictionary(preset,"raw_options"),key=try jsonData(options)
@@ -279,12 +294,18 @@ final class Worker {
         return edited!
     }
     private func preview(_ url:URL,preset:[String:Any],edge:Int,originalOptions:[String:Any]?)throws->[String:Any] {
-        let start=now,cached=try ensure(url,preset:preset,edge:edge)
+        let crop=CropSettings(dictionary:dictionary(preset,"crop"))
+        let proxyEdge=min(4320,max(edge,Int(ceil(Double(edge)/max(crop.width,crop.height)))))
+        let start=now,cached=try ensure(url,preset:preset,edge:proxyEdge)
         guard let raw=raw else{throw nativeFailure("RAW missing")}
         let styled=try style(raw:raw,preset:preset,cache:true)
-        let output=dictionary(preset,"export_options"),(tw,th)=NativePipeline.target(width,height,options:output)
-        let (w,h)=NativePipeline.fit(styled.width,styled.height,boxWidth:tw,boxHeight:th)
-        let a=try raw.resized(w,h),b=try styled.resized(w,h)
+        let output=dictionary(preset,"export_options")
+        let (fullW,fullH)=crop.nativeDimensions(width:width,height:height)
+        let (tw,th)=NativePipeline.target(fullW,fullH,options:output)
+        let (pw,ph)=NativePipeline.fit(tw,th,boxWidth:edge,boxHeight:edge)
+        let (cropW,cropH)=crop.nativeDimensions(width:styled.width,height:styled.height)
+        let (w,h)=NativePipeline.fit(cropW,cropH,boxWidth:pw,boxHeight:ph)
+        let a=try raw.cropped(crop,width:w,height:h),b=try styled.cropped(crop,width:w,height:h)
         let encodeStart=now,format=preset["output_selection"] as? String ?? "jpeg_hdr"
         let (image,selected)=try NativePipeline.encode(raw:a,styled:b,preset:preset,format:format,allowFallback:true)
         let encodeMS=milliseconds(encodeStart)
@@ -310,6 +331,11 @@ final class Worker {
         case "thumbnail":
             guard let url=url else{throw nativeFailure("Open a RAW photo first")}
             return ["image":try NativePipeline.thumbnail(url,options:dictionary(q,"raw_options"))]
+        case "crop_preview":
+            guard let url=url else{throw nativeFailure("Open a RAW photo first")}
+            _=try ensure(url,preset:preset,edge:1440)
+            guard let raw=raw else{throw nativeFailure("RAW missing")}
+            return ["image":try NativePipeline.neutral(style(raw:raw,preset:preset,cache:true),gammaEncode:false)]
         case "preview","filmstrip_preview":
             guard let url=url else{throw nativeFailure("Open a RAW photo first")}
             return try preview(url,preset:preset,edge:integer(q,"long_edge",1440),originalOptions:q["original_options"] as? [String:Any])
@@ -330,8 +356,10 @@ final class Worker {
         let started=now,source=url.resolvingSymlinksInPath()
         let before=try size(source),format=preset["output_selection"] as? String ?? "jpeg_hdr"
         let (full,fw,fh)=try NativePipeline.develop(source,options:dictionary(preset,"raw_options"),edge:0)
-        let (w,h)=NativePipeline.target(fw,fh,options:dictionary(preset,"export_options"))
-        let a=try full.resized(w,h),b=try style(raw:a,preset:preset,cache:false)
+        let crop=CropSettings(dictionary:dictionary(preset,"crop"))
+        let (cw,ch)=crop.nativeDimensions(width:fw,height:fh)
+        let (w,h)=NativePipeline.target(cw,ch,options:dictionary(preset,"export_options"))
+        let a=try full.cropped(crop,width:w,height:h),b=try style(raw:a,preset:preset,cache:false)
         let development=milliseconds(started)
         let (image,selected)=try NativePipeline.encode(raw:a,styled:b,preset:preset,format:format,metadata:NativePipeline.captureProperties(source),allowFallback:false)
         guard selected==format,try size(source)==before,

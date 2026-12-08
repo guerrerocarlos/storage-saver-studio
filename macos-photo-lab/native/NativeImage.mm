@@ -92,6 +92,32 @@ static PLImage *resizeImage(const PLImage *src,int w,int h){
     if(!metalResize(t,o,wy,true)) rows(h,^(int y){for(int x=0;x<w;x++){RGB v{};for(auto k:wy[y]){auto p=t->pixels[size_t(k.index)*w+x];v.r+=p.r*k.w;v.g+=p.g*k.w;v.b+=p.b*k.w;}o->pixels[size_t(y)*w+x]={clip(v.r),clip(v.g),clip(v.b)};}});return out.release();
 }
 extern "C" PLImage *pl_resize(const PLImage *p,int w,int h){try{if(!p||w<2||h<2)throw std::runtime_error("Invalid dimensions");return resizeImage(p,w,h);}catch(const std::exception&e){lastError=e.what();return nullptr;}}
+// Inverse-map the cropped, straightened output into the source pixels.
+// Quarter turns swap the canvas axes; straighten zooms just enough to keep
+// the entire crop inside the photograph (no black corners).
+extern "C" PLImage *pl_crop_rotate(const PLImage *p,double x,double y,double cw,double ch,double angle,int turns,int w,int h){
+    try{
+        if(!p||w<2||h<2||!std::isfinite(x)||!std::isfinite(y)||!std::isfinite(cw)||!std::isfinite(ch)||!std::isfinite(angle)||
+           x<0||y<0||cw<=0||ch<=0||x+cw>1.000001||y+ch>1.000001||std::abs(angle)>45||turns<0||turns>3)
+            throw std::runtime_error("Invalid crop geometry");
+        auto out=std::make_unique<PLImage>(w,h);auto o=out.get();
+        double ow=turns%2?p->h:p->w,oh=turns%2?p->w:p->h;
+        double radians=angle*M_PI/180.,c=std::abs(cos(radians)),s=std::abs(sin(radians));
+        double scale=std::max({1.,c+s*oh/ow,c+s*ow/oh});
+        double total=(angle+90.*turns)*M_PI/180.,ct=cos(total),st=sin(total);
+        rows(h,^(int j){for(int i=0;i<w;i++){
+            double dx=((x+(i+.5)*cw/w)-.5)*ow/scale,dy=((y+(j+.5)*ch/h)-.5)*oh/scale;
+            double sx=std::clamp(ct*dx+st*dy+p->w*.5-.5,0.,double(p->w-1));
+            double sy=std::clamp(-st*dx+ct*dy+p->h*.5-.5,0.,double(p->h-1));
+            int x0=int(sx),y0=int(sy),x1=std::min(x0+1,p->w-1),y1=std::min(y0+1,p->h-1);
+            float fx=sx-x0,fy=sy-y0;
+            auto a=p->pixels[size_t(y0)*p->w+x0],b=p->pixels[size_t(y0)*p->w+x1],c=p->pixels[size_t(y1)*p->w+x0],d=p->pixels[size_t(y1)*p->w+x1];
+            auto interp=[&](float A,float B,float C,float D){return (A+(B-A)*fx)*(1-fy)+(C+(D-C)*fx)*fy;};
+            o->pixels[size_t(j)*w+i]={interp(a.r,b.r,c.r,d.r),interp(a.g,b.g,c.g,d.g),interp(a.b,b.b,c.b,d.b)};
+        }});
+        return out.release();
+    }catch(const std::exception&e){lastError=e.what();return nullptr;}
+}
 extern "C" PLImage *pl_develop(const char *path,const char *options,int edge,int *fw,int *fh){
     @autoreleasepool{try{
         configureLibRawThreads();NSDictionary *d=json(options);auto rawOwner=std::make_unique<LibRaw>();auto &raw=*rawOwner;checkRaw(raw.open_file(path));auto &p=raw.imgdata.params;
