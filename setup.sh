@@ -6,7 +6,9 @@ if ! command -v brew >/dev/null; then
   exit 1
 fi
 xcode-select -p >/dev/null
-brew install python@3.12 cmake jpeg-turbo libheif pkgconf imagemagick exiftool
+for package in python@3.12 cmake jpeg-turbo libheif pkgconf imagemagick exiftool; do
+  if ! brew list --versions "$package" >/dev/null 2>&1; then brew install "$package"; fi
+done
 "$(brew --prefix python@3.12)/bin/python3.12" -m venv .venv
 .venv/bin/python -m pip install -r requirements.txt
 mkdir -p .deps

@@ -25,3 +25,16 @@ No original photos or private reference images are included.
 
 Apply portable saved presets with `.venv/bin/python macos-photo-lab/apply_saved_profile.py --help`.
 Run worker tests with `.venv/bin/python macos-photo-lab/test_worker.py`.
+
+## Resume the last editing session on another Mac
+
+The optional snapshot in `profiles/handoff/` contains the last saved adjustment values, custom curves, and both output configurations (no RAW/reference paths or images). Install it before opening the app, or quit/reopen after copying:
+
+```sh
+mkdir -p "$HOME/Library/Application Support/SS Photo Lab/Saved Settings"
+cp -Rn profiles/handoff/* "$HOME/Library/Application Support/SS Photo Lab/Saved Settings/"
+```
+
+Open your RAW and choose **Last Mac Editing Session** in Saved Settings. The two built-in profiles are created automatically; the snapshot also includes a compiled portable pipeline preset. Original/reference photos must be supplied separately.
+
+Run all Swift and Python checks (from an interactive macOS session): `./test.sh`.
