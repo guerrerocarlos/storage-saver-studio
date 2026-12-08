@@ -157,7 +157,7 @@ struct PhotoScopePlot:View {
     var body:some View {
         VStack(spacing:3) {
             ZStack {
-                RoundedRectangle(cornerRadius:6).fill(Color.black.opacity(0.34))
+                Color(white:0.035)
                 Canvas {ctx,size in
                     switch mode {
                     case .none:break
@@ -170,7 +170,7 @@ struct PhotoScopePlot:View {
                 if !hasPhoto || (analysis==nil && input != nil && input?.id==store.failedID) {
                     Text(!hasPhoto ? "Drop a photo to view scopes":"Scope unavailable")
                         .font(.caption).foregroundStyle(.secondary)
-                        .padding(6).background(.regularMaterial,in:Capsule())
+                        .padding(6).background(Color(white:0.105),in:Capsule())
                 }
             }
             Text(mode.detail).font(.caption2).foregroundStyle(.secondary)

@@ -1744,7 +1744,7 @@ private struct FilmstripCell:View,Equatable {
          .overlay(alignment:.bottomLeading) {
             if entry.disposition != .unmarked {markBadge.padding(6)}
          }
-         .clipShape(RoundedRectangle(cornerRadius:4))
+         .clipped()
     }
     private var captionView:some View {
         HStack(spacing:4) {
@@ -1781,7 +1781,7 @@ private struct FilmstripCell:View,Equatable {
                 thumbnailView
                 captionView
             }.padding(.horizontal,4).padding(.vertical,6)
-             .background(selected ? Color.white.opacity(active ? 0.22:0.13):Color.clear,in:RoundedRectangle(cornerRadius:7))
+             .background(selected ? Color(white:active ? 0.26:0.19):Color(white:0.115))
         }.buttonStyle(.plain).focusEffectDisabled()
          .onHover{hovering=$0}
          .help(tooltip)
@@ -1838,7 +1838,7 @@ struct ContentView: View {
                 filmstripPanel
             }
         }.frame(minWidth:m.imageFullscreen ? 320:1100,minHeight:m.imageFullscreen ? 140:max(620,filmstripHeight+404))
-         .background(Color.black)
+         .background(Color(white:0.065))
          .background(LaunchMaximized().allowsHitTesting(false))
          .ignoresSafeArea(.container,edges:.top)
          .defaultFocus($exportFocused,true)
@@ -1917,7 +1917,7 @@ struct ContentView: View {
     }
     var filmstripResizeHandle:some View {
         ZStack {
-            Color.black
+            Color(white:0.065)
             Capsule().fill(Color.white.opacity(0.25)).frame(width:36,height:2)
         }.frame(height:8)
          .overlay(alignment:.top){Rectangle().fill(Color.white.opacity(0.12)).frame(height:1).allowsHitTesting(false)}
@@ -1960,7 +1960,7 @@ struct ContentView: View {
             }
         }.frame(height:filmstripHeight+44)
          .frame(maxWidth:.infinity,alignment:.leading)
-         .background(Color.black)
+         .background(Color(white:0.065))
          .background(SliderRowRegion(title:"Filmstrip",registry:navigation.filmstripRegions).allowsHitTesting(false))
          .overlay {Rectangle().strokeBorder(filmstripDropTargeted ? Color.white:Color.clear,lineWidth:2).allowsHitTesting(false)}
          .dropDestination(for:URL.self) {urls,_ in handleFileDrop(urls)} isTargeted:{filmstripDropTargeted=$0}
@@ -1997,7 +1997,7 @@ struct ContentView: View {
     }
     private func editorPanelResizeHandle(width:Double,available:Double)->some View {
         ZStack {
-            Color.black
+            Color(white:0.065)
             Capsule().fill(Color.white.opacity(0.25)).frame(width:2,height:36)
         }.frame(width:EditorPanelSizing.dividerWidth)
          .contentShape(Rectangle())
@@ -2065,7 +2065,7 @@ struct ContentView: View {
                     Spacer(minLength:0)
                 }
             }.frame(maxWidth:.infinity,maxHeight:.infinity,alignment:.top)
-        }.background(Color.black)
+        }.background(Color(white:0.065))
     }
     func curvesPanel(_ learned:LearnedBaseline)->some View {
         let original=learned.forProfile(defaultProfile:m.advanced.isDefault)
@@ -2343,7 +2343,7 @@ struct ContentView: View {
                 }
             }
             if m.advanced.outputSelection=="heic_sdr" {codecSettingsRow}
-        }.padding(.leading,92).padding(.trailing,15).padding(.vertical,7).background(Color.black)
+        }.padding(.leading,92).padding(.trailing,15).padding(.vertical,7).background(Color(white:0.065))
          .onChange(of:m.advanced.outputSelection){_,_ in updateOutputNavigation()}
     }
     // Use a dedicated blank region for window dragging, never the editor controls.
@@ -2605,7 +2605,7 @@ struct ContentView: View {
             .dropDestination(for:URL.self) {urls,_ in handleFileDrop(urls)} isTargeted:{rawDropTargeted=$0}
             if !m.imageFullscreen {
                 previewFileSummary.padding(.horizontal,6).padding(.vertical,3)
-                    .background(Color.black)
+                    .background(Color(white:0.065))
             }
         }.frame(maxWidth:.infinity,maxHeight:.infinity)
     }
@@ -2613,7 +2613,7 @@ struct ContentView: View {
         VStack(alignment:.leading,spacing:10) {
             Label(title,systemImage:icon).font(.caption2.weight(.semibold)).foregroundStyle(.primary)
             content()
-        }.padding(12).background(Color.white.opacity(0.045),in:RoundedRectangle(cornerRadius:10))
+        }.padding(12).background(Color(white:0.105))
     }
 }
 final class GraphTrackingView:NSView {
@@ -2908,7 +2908,7 @@ struct BaselineEditor: View {
                 .lineLimit(1).minimumScaleFactor(0.75).help(readout)
             Spacer(minLength:2)
             if activeSelection != nil {Button("Reset point"){resetSelected()}.focusEffectDisabled()}
-        }.padding(6).background(Color.white.opacity(0.05),in:RoundedRectangle(cornerRadius:6))
+        }.padding(6).background(Color(white:0.105))
     }
     private var restoreRow:some View {
         HStack(spacing:6) {
@@ -2941,7 +2941,7 @@ struct BaselineEditor: View {
         GeometryReader { geo in
             let size=geo.size
             ZStack {
-                RoundedRectangle(cornerRadius:6).fill(Color.black.opacity(0.28))
+                Color(white:0.035)
                 Canvas { ctx,sz in
                     for i in 0...4 {
                         let x=sz.width*Double(i)/4,y=sz.height*Double(i)/4
