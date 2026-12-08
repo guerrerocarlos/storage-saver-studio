@@ -1812,15 +1812,23 @@ struct ContentView: View {
             Toggle("HDR display",isOn:Binding(get:{m.effectiveHDRDisplay},set:{m.hdrDisplay=$0})).toggleStyle(.switch).controlSize(.small)
                 .help("Hold H to temporarily disable HDR display; release to restore the previous setting.")
             panelSelector
-            HStack(spacing:3) {
-                Button("Save"){m.export()}
-                    .buttonStyle(.borderedProminent).buttonBorderShape(.capsule).tint(Color(white:0.48))
+            // One visual pill with independently accessible Save and menu actions.
+            HStack(spacing:0) {
+                Button {m.export()} label:{
+                    Text("Save").font(.system(size:13,weight:.medium))
+                        .padding(.horizontal,14)
+                        .frame(height:28)
+                        .contentShape(Rectangle())
+                }
+                    .buttonStyle(.plain)
                     .controlSize(.regular)
                     .focusable(true)
                     .focused($exportFocused)
                     .disabled(!m.ready || m.exporting)
-                    .fixedSize()
                     .help("Save selected photos (⌘S)")
+                Rectangle().fill(Color.white.opacity(0.20))
+                    .frame(width:1,height:16)
+                    .allowsHitTesting(false)
                 Menu {
                     Button("Set Save Path…"){m.setSavePath()}
                     Divider()
@@ -1831,6 +1839,8 @@ struct ContentView: View {
                 } label:{
                     Image(systemName:"chevron.down")
                         .font(.system(size:10,weight:.semibold))
+                        .frame(width:25,height:28)
+                        .contentShape(Rectangle())
                         .accessibilityLabel("Save options")
                 }
                 .menuStyle(.borderlessButton)
@@ -1840,6 +1850,9 @@ struct ContentView: View {
                 .disabled(m.exporting)
                 .help("Save options")
             }
+            .foregroundStyle(Color.white)
+            .background(Color(white:0.48),in:Capsule())
+            .fixedSize()
         }.fixedSize(horizontal:true,vertical:false)
     }
     var jpegEncodingChecks:some View {
