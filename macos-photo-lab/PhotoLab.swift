@@ -2977,8 +2977,8 @@ struct StorageSaverStudioCommands:Commands {
                 .keyboardShortcut("x",modifiers:.command)
                 .disabled(model?.photo==nil)
             Divider()
-            Button("Fit Image") {model?.previewZoom.select(.fit)}
-                .keyboardShortcut("9",modifiers:.command)
+            Button("Fit to Window") {model?.previewZoom.select(.fit)}
+                .keyboardShortcut("1",modifiers:.command)
                 .disabled(model?.photo==nil)
             Button("Actual Size (1×)") {model?.previewZoom.select(.actual)}
                 .keyboardShortcut("0",modifiers:.command)

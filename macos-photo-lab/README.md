@@ -49,7 +49,7 @@ The app opens maximized to the available desktop area on its current screen, lea
    single-pane. Hold Space or the Eye button in Tools to compare with the original photo without edits;
    release to return to the edited preview. Pinch or use the mouse wheel
    (⌘ + two-finger scroll also works) to zoom at the cursor. Drag or
-   two-finger scroll to pan. **⌘9** fits the image, **⌘0** shows 1×
+   two-finger scroll to pan. **⌘1** fits the image to the window, **⌘0** shows 1×
    (one preview pixel per display pixel), and **⌘2** through **⌘8** show 2× through 8×.
    Double-click toggles between fit and 1×. **⌘X** opens an image-only
    native full-screen view, hiding the toolbar, sidebar, footer and filmstrip.
