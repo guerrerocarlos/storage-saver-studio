@@ -2,7 +2,7 @@ import Foundation
 
 /// A trailing-edge render gate that also runs while AppKit is tracking a slider.
 final class PreviewDebouncer {
-    static let idleDelay:TimeInterval=0.3
+    static let idleDelay:TimeInterval=0.1
     private var timer:Timer?
     func cancel() {
         timer?.invalidate()

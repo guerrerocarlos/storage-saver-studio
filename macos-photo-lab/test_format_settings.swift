@@ -13,6 +13,20 @@ import Foundation
         let strength=restored.switchFamily("HEIC",hdrStrength:jpgStrength)
         precondition(restored.outputSelection=="heic_pq" && restored.heicQuality==20 && restored.heicPreset=="ultrafast" && restored.longEdge==1920 && restored.headroom==2 && strength==0.8)
 
+        var modes=AdvancedSettings.defaults
+        _=modes.switchFamily("HEIC",hdrStrength:1)
+        precondition(modes.heicFormatChoice == .adaptive)
+        modes.heicFormatChoice = .sdr8
+        precondition(modes.outputSelection=="heic_sdr" && modes.heicBitDepth==8 && !modes.outputIsHDR)
+        modes.heicFormatChoice = .pq
+        precondition(modes.outputSelection=="heic_pq" && modes.outputIsHDR && modes.heicBitDepth==8)
+        modes.heicFormatChoice = .sdr10
+        precondition(modes.outputSelection=="heic_sdr" && modes.heicBitDepth==10)
+        modes.heicFormatChoice = .adaptive
+        _=modes.switchFamily("JPEG",hdrStrength:1)
+        _=modes.switchFamily("HEIC",hdrStrength:1)
+        precondition(modes.heicFormatChoice == .adaptive && modes.heicBitDepth==10)
+
         // Legacy A/B slots can be in either order. Current live configuration wins.
         var legacy=AdvancedSettings()
         var jpg=AdvancedSettings();jpg.outputFormat="jpeg_sdr";jpg.jpegQuality=80
@@ -34,6 +48,35 @@ import Foundation
         precondition(curves.editMatches(neutral) && !curves.curvesMatch(neutral))
         var light=Controls();light.hdr=1.5;precondition(light.editMatches(Controls()))
         light.exposure=0.1;precondition(!light.editMatches(Controls()))
+        let base=AdvancedSettings.defaults
+        precondition(!base.hasEditAdjustments(Controls()))
+        var changedLight=Controls();changedLight.exposure=0.1
+        precondition(base.hasEditAdjustments(changedLight))
+        precondition(base.hasEditAdjustments(.learned))
+        var changedAdvanced=base;changedAdvanced.rawEV=0.5
+        precondition(changedAdvanced.hasEditAdjustments(Controls()))
+        precondition(!outputOnly.hasEditAdjustments(Controls()))
+        precondition(!curves.hasEditAdjustments(Controls()))
+        var onlyHDR=Controls();onlyHDR.hdr=1.7
+        precondition(!base.hasEditAdjustments(onlyHDR))
+        let path=URL(fileURLWithPath:"/tmp/My preset")
+        let folder=SettingsFolderNaming.withExtension(path)
+        precondition(folder.lastPathComponent=="My preset.photolab")
+        precondition(SettingsFolderNaming.withExtension(folder)==folder)
+        precondition(SettingsFolderNaming.displayName(folder)=="My preset")
+        precondition(SettingsFolderNaming.displayName(path)=="My preset")
+        var targetControls=Controls();targetControls.exposure = -0.5;targetControls.saturation=0.3
+        var activeControls=Controls();activeControls.exposure=0.8
+        targetControls.applyChanges(from:Controls(),to:activeControls)
+        precondition(targetControls.exposure==0.8 && targetControls.saturation==0.3)
+        var before=AdvancedSettings.defaults
+        var after=before;after.sharpen=0.8;after.hueSaturation[2]=0.4;after.jpegQuality=90
+        var destination=before;destination.smooth=0.5;destination.hueSaturation[4]=0.9
+        destination.applyChanges(from:before,to:after,hdrStrength:1)
+        precondition(destination.sharpen==0.8 && destination.smooth==0.5 && destination.hueSaturation[2]==0.4 && destination.hueSaturation[4]==0.9 && destination.jpegQuality==90)
+        before=after;_=after.switchFamily("HEIC",hdrStrength:1);after.heicQuality=70
+        destination.applyChanges(from:before,to:after,hdrStrength:1)
+        precondition(destination.outputFamily=="HEIC" && destination.heicQuality==70 && destination.smooth==0.5)
         print("Per-format settings, legacy migration, panel change classification and persisted round trip verified")
     }
 }

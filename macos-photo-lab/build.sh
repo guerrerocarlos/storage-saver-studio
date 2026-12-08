@@ -3,7 +3,10 @@ set -euo pipefail
 root="$(cd "$(dirname "$0")/.." && pwd)"
 app="${1:-$HOME/Applications/Photo Lab.app}"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
-printf '%s\n' "$root" > "$app/Contents/Resources/repo-path.txt"
+cp "$root/profiles/manual-look-v1-experimental.json" "$app/Contents/Resources/"
+[[ ! -f "$app/Contents/Resources/repo-path.txt" ]] || unlink "$app/Contents/Resources/repo-path.txt"
+
+source "$root/macos-photo-lab/native/build-native.sh"
 cat > "$app/Contents/Info.plist" <<'PLIST'
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -16,14 +19,18 @@ cat > "$app/Contents/Info.plist" <<'PLIST'
 <key>CFBundleShortVersionString</key><string>1.0</string>
 <key>LSMinimumSystemVersion</key><string>15.0</string>
 <key>NSHighResolutionCapable</key><true/>
+<key>UTExportedTypeDeclarations</key><array><dict>
+<key>UTTypeIdentifier</key><string>com.ssphoto.lab.settings</string>
+<key>UTTypeDescription</key><string>Photo Lab Settings Folder</string>
+<key>UTTypeConformsTo</key><array><string>public.directory</string></array>
+<key>UTTypeTagSpecification</key><dict>
+<key>public.filename-extension</key><array><string>photolab</string></array>
+</dict>
+</dict></array>
 </dict></plist>
 PLIST
-swiftc -parse-as-library -swift-version 5 -O -target "$(uname -m)-apple-macosx15.0" -framework SwiftUI -framework AppKit "$root/macos-photo-lab/PhotoLab.swift" "$root/macos-photo-lab/PhotoSettings.swift" "$root/macos-photo-lab/CurveMath.swift" "$root/macos-photo-lab/EditHistory.swift" "$root/macos-photo-lab/PreviewDebouncer.swift" "$root/macos-photo-lab/SliderHitRegions.swift" "$root/macos-photo-lab/SelectableSlider.swift" "$root/macos-photo-lab/SettingsWriter.swift" -o "$app/Contents/MacOS/PhotoLab"
-# Keep the selected-variant Apple HDR HEIC helper in sync with the worker.
-helper="$root/.deps/benchmark_hdr_heic"
-if [[ ! -x "$helper" || "$root/scripts/benchmark_hdr_heic.swift" -nt "$helper" ]]; then
-    mkdir -p "$(dirname "$helper")"
-    xcrun swiftc -O "$root/scripts/benchmark_hdr_heic.swift" -o "$helper"
-fi
+swiftc -parse-as-library -swift-version 5 -O -target "$(uname -m)-apple-macosx15.0" -framework SwiftUI -framework AppKit "$root/macos-photo-lab/PhotoLab.swift" "$root/macos-photo-lab/ComparisonShortcut.swift" "$root/macos-photo-lab/PreviewZoom.swift" "$root/macos-photo-lab/PreviewCache.swift" "$root/macos-photo-lab/PhotoSettings.swift" "$root/macos-photo-lab/CurveMath.swift" "$root/macos-photo-lab/EditHistory.swift" "$root/macos-photo-lab/FilmstripSession.swift" "$root/macos-photo-lab/ExportSession.swift" "$root/macos-photo-lab/ExportedPhotoImport.swift" "$root/macos-photo-lab/PreviewDebouncer.swift" "$root/macos-photo-lab/SliderHitRegions.swift" "$root/macos-photo-lab/SelectableSlider.swift" "$root/macos-photo-lab/SettingsWriter.swift" "$root/macos-photo-lab/NativeWorker.swift" "${native_flags[@]}" -o "$app/Contents/MacOS/PhotoLab"
+swiftc -parse-as-library -swift-version 5 -O -target "$(uname -m)-apple-macosx15.0" "$root/macos-photo-lab/NativeWorker.swift" "$root/macos-photo-lab/PhotoLabCLI.swift" "${native_flags[@]}" -o "$app/Contents/MacOS/photolab-cli"
+"$root/macos-photo-lab/native/bundle-libraries.sh" "$app" "$root/.deps/build"
 codesign --force --sign - "$app"
 echo "$app"

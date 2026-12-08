@@ -1,0 +1,24 @@
+import Foundation
+
+@main struct ExportSessionTests {
+    static func main() {
+        var session=ExportSession()
+        let a=URL(fileURLWithPath:"/tmp/a.CR3"),b=URL(fileURLWithPath:"/tmp/b.CR3")
+        let folder=URL(fileURLWithPath:"/tmp/export-a"),another=URL(fileURLWithPath:"/tmp/export-b")
+        precondition(session.destination==nil)
+        session.chooseDestination(folder)
+        precondition(session.destination != nil)
+        precondition(session.target(source:a,folder:folder,family:"JPEG")==nil)
+        session.remember(source:a,folder:folder,family:"JPEG",file:folder.appendingPathComponent("a-20261208-123456.jpg"),sidecar:folder.appendingPathComponent("a-20261208-123456.photolab.json"))
+        let saved=session.target(source:a,folder:folder,family:"JPEG")
+        precondition(saved?.file=="a-20261208-123456.jpg")
+        precondition(session.target(source:b,folder:folder,family:"JPEG")==nil)
+        precondition(session.target(source:a,folder:folder,family:"HEIC")==nil)
+        session.chooseDestination(another)
+        precondition(session.target(source:a,folder:another,family:"JPEG")==nil)
+        session.chooseDestination(folder)
+        precondition(session.target(source:a,folder:folder,family:"JPEG")==saved)
+        precondition(ExportSession().destination==nil)
+        print("Session-only destination, exact overwrite pairs, per-source and codec isolation verified")
+    }
+}

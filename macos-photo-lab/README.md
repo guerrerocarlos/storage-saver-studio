@@ -1,5 +1,8 @@
 # Photo Lab — experimental macOS client
 
+For standard installation, use the [Homebrew instructions](../README.md#install-with-homebrew-macos-15).
+The following commands build directly from a development checkout.
+
 Build and install the native SwiftUI/AppKit app on macOS 15+:
 
 ```sh
@@ -8,49 +11,95 @@ open "$HOME/Applications/Photo Lab.app"
 ```
 
 The optional first build argument specifies a different app bundle path.
-The bundle records the local repository path; rebuild if moving the repository.
-It is locally ad-hoc signed and does not need Luminar. Run
-`./setup.sh` from the repository root first to install the project-local
-Python environment and Ultra HDR codec plus Homebrew dependencies.
+The bundle contains its learned baseline and native library dependencies.
+It is locally ad-hoc signed and does not need Luminar or Python. Run
+`./setup.sh` from the repository root first to install LibRaw, libjpeg-turbo,
+libheif and build pinned libultrahdr. The app runs entirely in Swift and C/C++,
+using Core Image for the Apple HDR HEIC variants; it has no interpreter or
+external rendering subprocess.
 See the [photo benchmark record](../docs/PHOTO_BENCHMARK_2023.md) for
 the underlying pipeline. No network requests are made by the app.
 
 ## Use
 
-1. Open a RAW photo. **References → Choose Reference A/B** loads independent
-   comparison images; switch A/B in the image pane. **Single** shows the
-   live result; hold Space to show reference and release to return. **Split**
-   shows both. Reference files load asynchronously, so slow removable
-   drives do not block the main window. References and last RAW are remembered.
-2. **Saved Settings** is a local library. Learned Manual Look is first
-   (the V1 learned transform with calibrated V3 color boosts). **Default Settings**
-   is the second built-in preset: identity curve, zero RGB regression and
-   neutral adjustments, with standard output defaults. Save current
-   settings under a new name, or load a saved item. **Reset All** at the top of the unified adjustments panel restores the unlearned identity tone/zero RGB baseline,
-   every adjustment, per-format output configurations, 4K/Q40 and zero
-   neighbor influence, without deleting saved profiles or references.
+1. Drag one or more camera RAW photos onto the live preview or the
+   horizontally scrollable bottom filmstrip (native scrollbar hidden). Drag its top handle to resize
+   thumbnails from 50 to 256 points (128 by default). Click any thumbnail
+   to select it; **⌘←** and **⌘→** switch to the previous and next photo. Shift-click selects a range and **⌘A** selects all photos.
+   Press **Delete** or **⌘Delete** to remove selected photos from the carousel
+   without deleting their files.
+   Adjustments changed on the active photo are synchronized to the other
+   selected photos, preserving unrelated settings. **⌘C** copies the active
+   photo settings and **⌘V** pastes the full settings to all selected photos.
+   Newly queued
+   photos show the camera's unedited embedded thumbnail (or a neutral RAW
+   development if unavailable). First opening a photo applies the latest
+   active adjustments, then updates the thumbnail with the rendered preview.
+   Revisited photos retain their individual edits and undo/redo history.
+   Completed full-size preview proxies, neutral comparison images and
+   measurements are kept in a compressed session cache per photo. Switching
+   to an unchanged photo displays the cached result immediately, without
+   RAW development or encoding. Changed settings invalidate the matching
+   preview; the next render activates the correct source lazily.
+   Thumbnail dots are gray while queued for a new render, red while
+   rendering, and green after completion. Exported photos also
+   receive an actual export thumbnail. Hover to compare the original. The viewer is always
+   single-pane. Hold Space to compare with the original RAW without edits;
+   release to return to the edited preview. Pinch or use the mouse wheel
+   (⌘ + two-finger scroll also works) to zoom at the cursor. Drag or
+   two-finger scroll to pan. **⌘9** fits the image, **⌘0** shows 1×
+   (one preview pixel per display pixel), and **⌘2** through **⌘8** show 2× through 8×.
+   Double-click toggles between fit and 1×. **⌘X** opens an image-only
+   native full-screen view, hiding the toolbar, sidebar, footer and filmstrip.
+   Press **⌘X** again or Escape to restore the editing interface.
+   Zoom, pan and Space comparison also work in full screen.
+   Zoom and pan remain unchanged
+   during rendering and Space comparison; a new photo starts fitted.
+   Zoom uses the existing preview proxy without changing export settings.
+   The original is
+   cached with default RAW development and neutral SDR display, independent of
+   editing settings. The full filmstrip, active photo, individual settings
+   and exported-file references are remembered across restarts. Thumbnails
+   regenerate from the original RAWs or existing exported files; missing
+   sources are automatically removed from the carousel at startup or during use. No files are deleted. Drop an exported JPEG or HEIC onto either viewer
+   or filmstrip to reopen the original RAW with the matching
+   same-stem .photolab.json settings. New sidecars include the absolute RAW
+   path (local path information); older sidecars resolve against known
+   carousel sources or a RAW beside the export. If the source is missing
+   or ambiguous, Photo Lab asks you to locate it. Imported edits replace
+   only that photo's settings, not the other selected photos.
+   The manifest is stored locally in
+   `~/Library/Application Support/SS Photo Lab/Filmstrip.json` and contains
+   references and settings, not photos. Undo history and the export folder
+   remain session-local.
+2. **Reset All** in the adjustments panel restores the identity tone/zero
+   RGB baseline, every adjustment, per-format output configurations, 4K/Q40
+   and zero neighbor influence. Current editing settings are remembered
+   privately across restarts. There is no separate Save Settings toolbar;
+   **Export** (⌘S) saves both the photo and its reusable settings.
    Every slider's individual reset restores its true default only; resets
-   do not propagate to neighbors. The last selected slider stays outlined;
+   do not propagate to neighbors. The last selected slider has a background highlight without an outline;
    the first click on a different slider selects it without changing its value;
    dragging during that initial click adjusts it normally.
    Horizontal two-finger scrolling selects and adjusts the slider under the
-   pointer, or the last selected slider when not hovering one. It uses the same 300 ms idle delay as every other adjustment. Up/Down
+   pointer, or the last selected slider when not hovering one. It uses the same 100 ms idle delay as every other adjustment. Up/Down
    navigates sliders.
-   The interface, including Export, remains grayscale while rendering.
-   Sliders keep their grayscale appearance. A white line below the live
-   preview grows to full width over ten seconds, jumps to full on successful
-   render completion, holds for 100 ms, then disappears; the reduction percentage beside the right-aligned output bar is replaced by neutral "Rendering..."; the last known file size stays beside Export. **Undo / Redo** (⌘Z / ⇧⌘Z)
-   restores the previous/next complete editing state, including Basic and
+   The interface, including Export, remains grayscale while rendering, except for the status dot at the bottom right.
+   Sliders keep their grayscale appearance. The bottom-right status dot is green when idle, orange while waiting for adjustments to settle, and red while rendering; the last known output size remains in the preview
+   footer. **Undo / Redo** (⌘Z / ⇧⌘Z)
+   remains keyboard-only and restores the previous/next complete editing state, including Basic and
    Advanced settings, graph edits, per-format output configurations and preset selections.
    Continuous drags and scroll adjustments are grouped; a new edit discards
    the redo branch. History is session-local and does not undo file exports
-   or saved-preset creation.
+   or settings sidecar creation.
    Light controls precede Color, then all advanced sections in the same
-   scrollable sidebar. A segmented Curves / HDR / Edit / None selector chooses
+   scrollable sidebar (native scrollbar hidden). A segmented Curves / HDR / Edit / None selector immediately left of Export chooses
    the right panel; None hides it. Curves opens a resizable split with the
    editor initially using half the view. A dot beside HDR indicates HDR output is enabled; Curves and Edit also
-   acquire a dot after their first actual modification. Marks persist across
-   restarts and reset when loading/saving a preset or resetting settings. The grayscale chrome does not alter
+   indicate modified curves and at least one non-default Edit adjustment,
+   respectively. The Edit dot reflects current values even after loading or
+   saving a preset; it clears only when all Edit values are at default.
+   Curve marks persist across restarts and reset when loading/saving a preset or resetting settings. The grayscale chrome does not alter
    preview pixels; RGB graphs use neutral solid/dashed/dotted lines.
 3. Open the inline luminance graph to adjust **Neighbor influence**; the
    control is visible only there, never in the RGB graph/sidebar. Movement
@@ -60,77 +109,88 @@ the underlying pipeline. No network requests are made by the app.
    weight increase. RGB coefficients remain independent. The graph uses
    direct values only; previous Bézier edits are baked to direct samples
    on migration. Editing resets do not propagate.
-4. A dedicated user-initiated preview process caches RAW development at up to
+4. A dedicated user-initiated native preview queue caches RAW development at up to
    1440 pixels and reuses styled pixels for encoder-only changes. Full export
-   and preset compilation use independent lower-priority worker processes
-   and queues, so they do not block subsequent previews. Preference writes
+   and preset compilation use independent lower-priority native engine instances
+   and queues, so they do not block subsequent previews. The filmstrip uses separate low-priority thumbnail and full-size edited-preview workers for queued RAWs; switching photos during export does not change the exported source. Preference writes
    coalesce on a utility queue; unchanged preview images are not reassigned
    to AppKit on each slider update. All slider
-   changes start a render only after 300 uninterrupted milliseconds without another
-   change, including during native slider tracking. The white progress line and
-   Rendering label start only when processing begins;
+   changes start a render only after 100 uninterrupted milliseconds without another
+   change, including during native slider tracking. The status dot is orange during the debounce and turns red when the
+   rendering message starts;
    the previous preview stays visible during the debounce. Changing a RAW option redevelops the original.
    **Format** remembers independent JPEG and HEIC configurations: resolution,
    quality, HDR variant, mapping and encoding settings. Choose JPEG (SDR or Ultra HDR) or HEIC
-   (8-bit or 10-bit SDR, adaptive HDR or PQ HDR). Quality (Q10–Q100 in tens) and chroma are dropdowns beside the format.
-   The top-right HDR segment swaps the sidebar to HDR settings; its internal
+   (8-bit or 10-bit SDR, adaptive HDR or 10-bit PQ HDR) using its format/bit-depth dropdown. Quality (Q10–Q100 in tens) is shown when adjustable, and chroma is shown only for JPEG and SDR HEIC. JPEG-only Opt. and Prog. are hidden in HEIC. HDR HEIC uses the bit depth and chroma of the selected Apple encoder variant.
+   The HDR segment beside Export swaps the sidebar to HDR settings; its internal
    Enable HDR switch controls HDR output independently of panel visibility.
-   The toolbar is ordered Format, Resolution, Output, Export. The codec row
+   The compact toolbar is ordered Format, Resolution, HDR Display, panel selector, Export; Export receives startup keyboard focus. The codec row
    exposes actual encoder controls: SDR HEIC (x265) supports all ten
    speed presets, psnr/ssim/grain/fastdecode tuning, optional TU intra depth
    and complexity, 4:2:0/4:2:2/4:4:4 and codec lossless mode; JPEG supports
-   optimized Huffman tables and progressive scans. Ultra HDR uses
+   optimized Huffman tables and progressive scans (side by side as Opt. and Prog. in Format, with full-name tooltips). Ultra HDR uses
    Realtime/Best quality, and Apple HDR HEIC uses its automatic encoder
    (not x265). These settings are saved per output format. Lossless HEVC
    coding does not guarantee lossless RGB if chroma subsampling or
    color conversion occurs. The SDR HEIC bit-depth selector controls both
-   encoded preview and export. Switching formats, HDR variants, and undo/redo follow the same 300 ms trailing-edge render delay. Legacy A/B output favorites migrate by their actual JPEG/HEIC family, retaining the active settings.
+   encoded preview and export. Switching formats, HDR variants, and undo/redo follow the same 100 ms trailing-edge render delay. Legacy A/B output favorites migrate by their actual JPEG/HEIC family, retaining the active settings.
    The displayed proxy is now the actual selected encoded format at that
    quality, not a separate high-quality JPEG. For smaller export dimensions
    it shrinks to fit. Display HDR depends on the display and macOS.
-5. Original bytes are shown beside the RAW name. Choose resolution
+5. The live preview footer shows the original filename, file format and bytes on the
+   left and the selected output format and bytes on the right; after exporting, click that output text to open the last export folder. The Space comparison hint precedes the original filename on the left; HDR Display is in the top toolbar immediately before the mode selector. Choose resolution
    2K/4K/8K/Native or manually edit width/height (Custom fit box, no upscale,
    aspect preserved, even dimensions). Output size estimates scale the
    selected encoded proxy's bytes by pixel area; exact bytes replace the
    estimate following an export with matching settings. If an HDR HEIC
    cannot be generated at the selected settings, the interface labels
    the SDR fallback and does not fabricate an HDR estimate.
-   The labeled timing pair below the live preview shows total preview / included encode milliseconds for the
+   The bottom-right status message shows only Rendering ... during preview or export; when idle it shows the last measured RAW development time (labeled Develop) (including proxy resizing), total preview / included encode milliseconds for the
    selected proxy; the ≈ size marker indicates estimated bytes before export. Actual end-to-end export milliseconds appear after an
    export of the exact settings. Changing settings clears the displayed
    matching export measurement until that configuration has been exported;
    switching back restores the matching session measurement.
-6. **Export** writes only the currently selected derivative, its preset,
-   and a result receipt in a timestamped unique new folder; other encoder
-   intermediates are private temporary files. Export encodes only the
-   selected output and its required intermediates; it does not generate
-   unrelated formats. The receipt records export milliseconds and RAW
-   development seconds, plus Apple HEIC encoder timing when applicable. The full RAW is developed
-   independently at the selected output resolution. Actual dimensions,
-   decode checks and capture metadata are verified by the benchmark.
-   Finder and Preview open the completed output. Existing files are not
-   overwritten; MASTER and production plans remain untouched.
+6. **Export** or **⌘S** opens a native destination-folder picker on the
+   first save of the app session. Subsequent saves reuse that folder;
+   if all photos are selected with ⌘A, ⌘S exports every selected photo
+   using its own edits or the latest active edits for unopened photos.
+   **⌘⇧S** (Export As) chooses a folder again. Export
+   writes exactly two files directly into the selected folder: for a source
+   `IMG_1234.CR3`, the selected image is `IMG_1234.jpg` or `IMG_1234.heic`,
+   and `IMG_1234.photolab.json` contains the complete editor settings
+   (including both output configurations), portable rendering preset and
+   export receipt. The full RAW is developed independently at the selected
+   output resolution; actual dimensions, decoding and capture metadata are
+   verified by the benchmark. Intermediate files are private temporary
+   files. The first save of each RAW/format in a folder uses a new pair;
+   if either destination file already exists, both new names receive the same
+   timestamp (and a counter for duplicate timestamps), such as
+   `IMG_1234-20261208-123456.jpg` and `IMG_1234-20261208-123456.photolab.json`.
+   Subsequent saves replace only the exact pair created in this session,
+   updating the photo and its sidecar together. Prior unrelated files and
+   the original RAW are never overwritten. A folder-picker export opens
+   Finder and Preview; subsequent saves stay in Photo Lab.
 
-### Apply saved settings to a RAW file
+### Reuse exported settings
 
-The app stores each profile under
-`~/Library/Application Support/SS Photo Lab/Saved Settings/<name-id>/`,
-using the legacy directory name for compatibility with SS Photo Lab. The
-bundle identifier remains `com.ssphoto.lab`, so existing preferences are
-retained as well. Each profile contains
-`settings.json` (editor settings including both format configurations) and
-`PIPELINE_PRESET.json` (the active format and all rendering parameters).
-Choose **Open saved settings folder** from the menu to find it. Apply that
-portable preset without the editor:
+Open a RAW, then drop its `.photolab.json` sidecar onto the viewer or choose
+**File → Load Settings…**. The complete editor state is restored without
+changing the original RAW. Legacy `.photolab` folders and their
+`settings.json` files can also be loaded using this command. Existing
+profiles under `~/Library/Application Support/SS Photo Lab/Saved Settings/`
+are retained for compatibility, including the built-in presets.
+
+Apply the exported sidecar or a legacy portable pipeline preset without
+the editor:
 
 ```sh
-.venv/bin/python macos-photo-lab/apply_saved_profile.py \
-  --preset "/path/to/PIPELINE_PRESET.json" --source "/path/to/photo.CR3" \
+"$HOME/Applications/Photo Lab.app/Contents/MacOS/photolab-cli" \
+  --preset "/path/to/IMG_1234.photolab.json" --source "/path/to/photo.CR3" \
   --out "/path/to/new-output-folder"
 ```
 
-You can pass multiple distinct source filenames after `--source`; results
-are contained in per-photo subfolders. The destination must not exist.
+The CLI accepts multiple distinct source filenames; its legacy output
+layout contains per-photo subfolders. The destination must not exist.
 No saved preset is automatically assigned to SS-PHOTO production.
 
 ## Advanced pipeline controls
@@ -168,9 +228,9 @@ linear half-float HDR, standard sRGB color transforms, metadata preservation,
 aspect ratio and decode checks) remain fixed. This is not a UI for every
 third-party library flag. The app is independent of production SS-PHOTO.
 
-## Verification
+## Historical verification
 
-On Apple M1 Pro, loaded the calibration RAW once, generated two distinct
+The following records describe the pre-native research pipeline, preserved for context. On Apple M1 Pro, loaded the calibration RAW once, generated two distinct
 1440 × 960 HDR proxies in 390 and 395 ms (UI reported 460 ms), and verified
 3840 × 2560 Q40 HDR JPEG plus adaptive and PQ HEIC export. The installed
 client was opened with the manual reference and live render, and the
@@ -184,13 +244,6 @@ actual encoded proxies for all five format variants, and selected-output
 export. Saved profile JSON and exact file bytes verified. The app disables macOS window restoration
 (most settings and last RAW are already saved independently).
 
-Run math checks:
-
-```sh
-.venv/bin/python macos-photo-lab/test_worker.py
-swift macos-photo-lab/test_debounce.swift
-swiftc -parse-as-library macos-photo-lab/CurveMath.swift macos-photo-lab/test_curve.swift -o /tmp/ss-photo-curve-test
-/tmp/ss-photo-curve-test
-```
+Run the native codec, adjustment, export-pair and UI state checks with `./test.sh` from the repository root.
 
 Slider numeric fields accept typed values in their displayed units; Return or leaving the field applies the value. Left/right adjusts the selected slider by ten displayed increments, Shift+left/right by one (0.01 for fractional units). The Curves segment opens the curve and RGB editor.

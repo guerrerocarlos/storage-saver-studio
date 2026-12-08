@@ -5,7 +5,10 @@ import Foundation
         let name="SSPhotoLab-Test-"+UUID().uuidString
         let defaults=UserDefaults(suiteName:name)!
         defer{defaults.removePersistentDomain(forName:name)}
-        let writer=SettingsWriter(defaults:defaults)
+        let directory=FileManager.default.temporaryDirectory.appendingPathComponent(name)
+        defer {try? FileManager.default.removeItem(at:directory)}
+        let manifestURL=directory.appendingPathComponent("Filmstrip.json")
+        let writer=SettingsWriter(defaults:defaults,filmstripURL:manifestURL)
         for i in 0...100 {
             var c=Controls();c.exposure=Double(i)/100
             var a=AdvancedSettings.defaults;a.jpegQuality=Double(i)
@@ -16,6 +19,46 @@ import Foundation
         let a=try JSONDecoder().decode(AdvancedSettings.self,from:defaults.data(forKey:"advanced")!)
         precondition(c.exposure==1 && a.jpegQuality==100 && defaults.bool(forKey:"editTouched"))
         precondition(a.formatFavorites?["JPEG"]?.jpegQuality==100)
-        print("Coalesced settings persistence retained the newest snapshot")
+        var unsavedControls=Controls();unsavedControls.exposure=0.45
+        var unsavedAdvanced=AdvancedSettings.defaults
+        unsavedAdvanced.jpegQuality=80
+        let unsaved=UnsavedSettings(controls:unsavedControls,advanced:unsavedAdvanced,editTouched:true,curvesTouched:false)
+        precondition(unsaved.matches(controls:unsavedControls,advanced:unsavedAdvanced))
+        precondition(!unsaved.matches(controls:Controls(),advanced:.defaults))
+        // Loading a clean preset must not discard the preserved unsaved edits.
+        writer.submit(.init(controls:Controls(),advanced:.defaults,editTouched:false,curvesTouched:false,lastUnsaved:unsaved))
+        writer.flush()
+        let restored=try JSONDecoder().decode(UnsavedSettings.self,from:defaults.data(forKey:"lastUnsavedSettings")!)
+        precondition(restored==unsaved && restored.advanced.formatFavorites?["JPEG"]?.jpegQuality==80)
+        let editor=try JSONSerialization.jsonObject(with:JSONEncoder().encode(unsaved))
+        let sidecar=try JSONSerialization.data(withJSONObject:["photo_lab_sidecar_version":1,"editor_settings":editor])
+        let decoded=try JSONDecoder().decode(PhotoLabSidecar.self,from:sidecar)
+        precondition(decoded.photoLabSidecarVersion==1 && decoded.editorSettings==unsaved)
+        writer.submit(.init(controls:unsavedControls,advanced:unsavedAdvanced,editTouched:false,curvesTouched:false,lastUnsaved:nil))
+        writer.flush()
+        precondition(defaults.data(forKey:"lastUnsavedSettings")==nil)
+        let first=UUID(),second=UUID()
+        let state=PhotoEditState(controls:unsavedControls,advanced:unsavedAdvanced,profile:nil,editTouched:true,curvesTouched:false)
+        let manifest=PersistedFilmstrip(entries:[
+            .init(id:first,source:URL(fileURLWithPath:"/tmp/one.CR3"),state:state,opened:true,exportedURL:URL(fileURLWithPath:"/tmp/one.jpg"),rendered:true),
+            .init(id:second,source:URL(fileURLWithPath:"/Volumes/Offline/two.CR3"),state:state,opened:false,exportedURL:nil,rendered:false)
+        ],selectedID:first)
+        writer.submit(.init(controls:unsavedControls,advanced:unsavedAdvanced,editTouched:true,curvesTouched:false,filmstrip:manifest))
+        writer.flush()
+        let reopened=SettingsWriter(defaults:defaults,filmstripURL:manifestURL)
+        let loaded=try reopened.loadFilmstrip()
+        precondition(loaded==manifest && loaded?.entries.count==2 && loaded?.selectedID==first)
+        // Unavailable paths are preserved rather than silently discarded.
+        precondition(loaded?.entries[1].source.path=="/Volumes/Offline/two.CR3")
+        var newestState=state;newestState.controls.exposure=1
+        let updated=PersistedFilmstrip(entries:[
+            .init(id:first,source:manifest.entries[0].source,state:newestState,opened:true,exportedURL:manifest.entries[0].exportedURL,rendered:true),
+            manifest.entries[1]
+        ],selectedID:second)
+        writer.submit(.init(controls:Controls(),advanced:.defaults,editTouched:false,curvesTouched:false,filmstrip:updated))
+        writer.flush()
+        let latest=try reopened.loadFilmstrip()
+        precondition(latest==updated && latest?.entries[0].state.controls.exposure==1)
+        print("Coalesced settings, Last unsaved, full filmstrip and individual edits round trip verified")
     }
 }

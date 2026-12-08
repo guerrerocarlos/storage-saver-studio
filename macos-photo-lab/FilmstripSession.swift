@@ -1,0 +1,171 @@
+import Foundation
+
+enum FilmstripSizing {
+    static let minimum=50.0
+    static let maximum=256.0
+    static let initial=128.0
+    static func clamped(_ height:Double)->Double {max(minimum,min(maximum,height))}
+    static func resized(from height:Double,verticalDrag:Double)->Double {clamped(height-verticalDrag)}
+}
+
+enum ThumbnailPhase:Equatable {
+    case original,pending,rendering,complete
+}
+struct ThumbnailRenderState {
+    private(set) var revision=0
+    private(set) var phase:ThumbnailPhase = .original
+    private(set) var everRendered=false
+    var exportActivity:ThumbnailPhase?
+    var visiblePhase:ThumbnailPhase {
+        if phase == .rendering || exportActivity == .rendering {return .rendering}
+        if phase == .pending || exportActivity == .pending {return .pending}
+        return phase
+    }
+    @discardableResult mutating func queue()->Int {
+        revision+=1;phase = .pending;return revision
+    }
+    mutating func begin(_ expected:Int) {
+        if revision==expected {phase = .rendering}
+    }
+    @discardableResult mutating func complete(_ expected:Int)->Bool {
+        guard revision==expected else{return false}
+        phase = .complete;everRendered=true;return true
+    }
+    mutating func failed(_ expected:Int) {
+        if revision==expected {phase = .pending}
+    }
+    mutating func restorePreviouslyRendered() {
+        everRendered=true;phase = .complete
+    }
+    mutating func exported() {
+        everRendered=true
+        if phase == .original {phase = .complete}
+        exportActivity=nil
+    }
+}
+
+/// RAW queue; each source retains its own editable state and session history.
+struct FilmstripSession<State:Equatable> {
+    struct Entry:Identifiable {
+        let id:UUID
+        let source:URL
+        var state:State
+        var opened=false
+        var history=EditHistory<State>()
+    }
+    private(set) var entries:[Entry]=[]
+    private(set) var selectedID:UUID?
+    private(set) var selectedIDs:Set<UUID>=[]
+    private var selectionAnchor:UUID?
+
+    mutating func restoreEntries(_ restored:[Entry]) {
+        var ids=Set<UUID>(),paths=Set<URL>()
+        entries=restored.filter{ids.insert($0.id).inserted && paths.insert($0.source.standardizedFileURL).inserted}
+        selectedID=nil;selectedIDs=[];selectionAnchor=nil
+    }
+
+    /// Keep drop order, deduplicate identical file paths, and return the IDs
+    /// in the order supplied (including already queued files).
+    mutating func append(_ urls:[URL],initialState:State)->(ids:[UUID],added:[Entry]) {
+        var ids:[UUID]=[],added:[Entry]=[]
+        for url in urls {
+            let source=url.standardizedFileURL
+            if let existing=entries.first(where:{$0.source==source}) {
+                if !ids.contains(existing.id) {ids.append(existing.id)}
+            } else {
+                let entry=Entry(id:UUID(),source:source,state:initialState)
+                entries.append(entry);added.append(entry);ids.append(entry.id)
+            }
+        }
+        return (ids,added)
+    }
+
+    /// Explicitly imported settings must not be overwritten by first-open inheritance.
+    mutating func applyImportedState(_ state:State,to id:UUID,at time:TimeInterval) {
+        guard let index=entries.firstIndex(where:{$0.id==id}) else{return}
+        if entries[index].opened {
+            entries[index].history.record(entries[index].state,after:state,at:time,tracking:false)
+            entries[index].history.boundary()
+        }
+        entries[index].state=state
+        entries[index].opened=true
+    }
+
+    /// Remove a legacy queue record only after its actual RAW was recovered.
+    mutating func removeInactive(_ id:UUID) {
+        guard id != selectedID else{return}
+        entries.removeAll{$0.id==id}
+        selectedIDs.remove(id)
+        if selectionAnchor==id {selectionAnchor=selectedID}
+    }
+
+    /// Removes references only; if the active source disappears, suggest its nearest surviving neighbor.
+    mutating func remove(_ ids:Set<UUID>)->UUID? {
+        let activeIndex=entries.firstIndex(where:{$0.id==selectedID})
+        let activeRemoved=selectedID.map{ids.contains($0)} ?? false
+        let nextIndex=activeIndex.map{index in entries.prefix(index).filter{!ids.contains($0.id)}.count}
+        entries.removeAll{ids.contains($0.id)}
+        selectedIDs.subtract(ids)
+        if activeRemoved {selectedID=nil}
+        if let anchor=selectionAnchor,ids.contains(anchor) {selectionAnchor=selectedID}
+        guard activeRemoved,!entries.isEmpty else{return nil}
+        return entries[min(nextIndex ?? 0,entries.count-1)].id
+    }
+
+    mutating func selectOnly(_ id:UUID) {
+        if entries.contains(where:{$0.id==id}) {selectedIDs=[id];selectionAnchor=id}
+    }
+    mutating func selectAll() {selectedIDs=Set(entries.map(\.id))}
+    func neighbor(from id:UUID?,direction:Int)->UUID? {
+        guard !entries.isEmpty,direction != 0 else{return nil}
+        guard let index=entries.firstIndex(where:{$0.id==id}) else{return entries.first?.id}
+        let next=index+(direction<0 ? -1:1)
+        return entries.indices.contains(next) ? entries[next].id:nil
+    }
+    mutating func selectRange(to id:UUID) {
+        guard let end=entries.firstIndex(where:{$0.id==id}) else{return}
+        let anchor=selectionAnchor ?? selectedID ?? id
+        guard let start=entries.firstIndex(where:{$0.id==anchor}) else{selectOnly(id);return}
+        selectionAnchor=anchor
+        selectedIDs=Set(entries[min(start,end)...max(start,end)].map(\.id))
+    }
+    /// Apply a synchronized edit to every selected photo except the active one.
+    /// A previously unopened target inherits the active state before the edit.
+    mutating func updateSelectedOthers(inheriting state:State,at time:TimeInterval,tracking:Bool,
+                                       transform:(State)->State)->[Entry] {
+        var changed:[Entry]=[]
+        for i in entries.indices where selectedIDs.contains(entries[i].id) && entries[i].id != selectedID {
+            let before=entries[i].opened ? entries[i].state:state
+            let after=transform(before)
+            guard after != before || !entries[i].opened else{continue}
+            entries[i].opened=true
+            entries[i].state=after
+            entries[i].history.record(before,after:after,at:time,tracking:tracking)
+            changed.append(entries[i])
+        }
+        return changed
+    }
+    /// Active edits are current; previously opened photos retain their own
+    /// state. Unopened photos use the latest active adjustments.
+    func exportItems(activeState:State)->[(entry:Entry,state:State)] {
+        entries.filter{selectedIDs.contains($0.id)}.map {
+            ($0, $0.id==selectedID || !$0.opened ? activeState:$0.state)
+        }
+    }
+
+    mutating func select(_ id:UUID,storing state:State,history:EditHistory<State>)->Entry? {
+        guard id != selectedID,let target=entries.firstIndex(where:{$0.id==id}) else{return nil}
+        if let previous=entries.firstIndex(where:{$0.id==selectedID}) {
+            entries[previous].state=state
+            var savedHistory=history
+            savedHistory.boundary()
+            entries[previous].history=savedHistory
+        }
+        if !entries[target].opened {
+            entries[target].state=state
+            entries[target].opened=true
+        }
+        selectedID=id
+        return entries[target]
+    }
+}

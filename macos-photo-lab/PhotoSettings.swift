@@ -1,5 +1,16 @@
 import Foundation
 
+enum SettingsFolderNaming {
+    static let suffix="photolab"
+    static func withExtension(_ folder:URL)->URL {
+        folder.pathExtension.lowercased()==suffix ? folder:folder.appendingPathExtension(suffix)
+    }
+    static func displayName(_ folder:URL)->String {
+        let normalized=withExtension(folder)
+        return normalized.deletingPathExtension().lastPathComponent.trimmingCharacters(in:.whitespacesAndNewlines)
+    }
+}
+
 struct Controls: Equatable, Codable {
     var saturation = 0.0, vibrance = 0.0, exposure = 0.0, contrast = 0.0
     var highlights = 0.0, shadows = 0.0, warmth = 0.0, tint = 0.0, hdr = 1.0
@@ -45,6 +56,13 @@ struct OutputFavorite:Codable,Equatable {
     }
 }
 
+enum HEICFormatChoice:String,CaseIterable {
+    case sdr8="8-bit SDR"
+    case sdr10="10-bit SDR"
+    case adaptive="Adaptive HDR"
+    case pq="10-bit PQ HDR"
+}
+
 struct AdvancedSettings: Codable, Equatable {
     var toneStrength=1.0, colorStrength=1.0, residualLimit=0.18
     var toneIn: [Double]? = nil, toneOut: [Double]? = nil, coefficients: [[Double]]? = nil
@@ -80,6 +98,25 @@ struct AdvancedSettings: Codable, Equatable {
     var outputSelection:String {outputFormat ?? "jpeg_hdr"}
     var outputFamily:String {outputSelection.hasPrefix("heic") ? "HEIC":"JPEG"}
     var outputIsHDR:Bool {outputSelection != "jpeg_sdr" && outputSelection != "heic_sdr"}
+    // HDR depth is dictated by the actual Apple encoder variant, not an
+    // independent bit-depth setting. SDR depth is independently selectable.
+    var heicFormatChoice:HEICFormatChoice {
+        get {
+            switch outputSelection {
+            case "heic_sdr":return heicBitDepth==8 ? .sdr8:.sdr10
+            case "heic_pq":return .pq
+            default:return .adaptive
+            }
+        }
+        set {
+            switch newValue {
+            case .sdr8:outputFormat="heic_sdr";heicBitDepth=8
+            case .sdr10:outputFormat="heic_sdr";heicBitDepth=10
+            case .adaptive:outputFormat="heic_adaptive"
+            case .pq:outputFormat="heic_pq"
+            }
+        }
+    }
     mutating func syncFavorites(hdrStrength:Double?=nil) {
         var formats=formatFavorites ?? [:]
         if formats.isEmpty {
@@ -139,6 +176,11 @@ struct AdvancedSettings: Codable, Equatable {
         hueSaturation==o.hueSaturation && hueLuminance==o.hueLuminance && hueShift==o.hueShift &&
         sharpen==o.sharpen && smooth==o.smooth
     }
+    /// The Edit indicator describes actual adjustments, not whether a preset
+    /// was modified after selection. HDR and curve changes have separate dots.
+    func hasEditAdjustments(_ controls:Controls)->Bool {
+        !controls.editMatches(Controls()) || !editMatches(.defaults)
+    }
     /// Comparisons of rendered outputs ignore inactive format presets.
     var renderIdentity:AdvancedSettings {
         var a=self;a.formatFavorites=nil;a.outputFavorites=nil;a.outputSlot=nil;a.neighborInfluence=nil
@@ -168,5 +210,63 @@ struct AdvancedSettings: Codable, Equatable {
             ex["target_width"]=w;ex["target_height"]=h;d["export_options"]=ex
         }
         return d
+    }
+}
+
+
+// Multi-photo editing copies only changed controls, preserving unrelated
+// adjustments on each destination photo. A full paste is handled separately.
+private func copyChanged<Root,Value:Equatable>(_ paths:[WritableKeyPath<Root,Value>],from before:Root,to after:Root,into target:inout Root) {
+    for path in paths where before[keyPath:path] != after[keyPath:path] {
+        target[keyPath:path]=after[keyPath:path]
+    }
+}
+extension Controls {
+    mutating func applyChanges(from before:Controls,to after:Controls) {
+        copyChanged([\.saturation,\.vibrance,\.exposure,\.contrast,\.highlights,\.shadows,\.warmth,\.tint,\.hdr],from:before,to:after,into:&self)
+    }
+}
+extension AdvancedSettings {
+    mutating func applyChanges(from before:AdvancedSettings,to after:AdvancedSettings,hdrStrength:Double) {
+        copyChanged([\.toneStrength,\.colorStrength,\.residualLimit,\.noise,\.median,\.rawEV,\.rawPreserve,\.rawMaximum,\.caRed,\.caBlue,\.sharpen,\.smooth],from:before,to:after,into:&self)
+        copyChanged([\.wb],from:before,to:after,into:&self)
+        copyChanged([\.demosaic,\.highlightMode,\.fbdd],from:before,to:after,into:&self)
+        copyChanged([\.autoBright],from:before,to:after,into:&self)
+        // Each hue slider changes one sector at a time, not the whole array.
+        for path in [\AdvancedSettings.hueSaturation,\.hueLuminance,\.hueShift] {
+            let old=before[keyPath:path],new=after[keyPath:path]
+            if old != new {
+                if old.count==new.count && self[keyPath:path].count==new.count {
+                    for i in new.indices where old[i] != new[i] {self[keyPath:path][i]=new[i]}
+                } else {self[keyPath:path]=new}
+            }
+        }
+        // Curve changes apply the same active curve/matrix, not a mix of
+        // coefficients from unrelated baselines.
+        if before.activeProfile != after.activeProfile || before.activeToneIn != after.activeToneIn ||
+            before.activeToneOut != after.activeToneOut || before.activeCoefficients != after.activeCoefficients ||
+            before.activeBezier != after.activeBezier {
+            baselineProfile=after.baselineProfile
+            if after.isDefault {
+                defaultToneIn=after.defaultToneIn;defaultToneOut=after.defaultToneOut
+                defaultCoefficients=after.defaultCoefficients;defaultToneBezier=after.defaultToneBezier
+            } else {
+                toneIn=after.toneIn;toneOut=after.toneOut;coefficients=after.coefficients;toneBezier=after.toneBezier
+            }
+        }
+        copyChanged([\.neighborInfluence],from:before,to:after,into:&self)
+        if before.outputFamily != after.outputFamily || (before.outputSelection != after.outputSelection && outputFamily != after.outputFamily) {
+            syncFavorites(hdrStrength:hdrStrength)
+            OutputFavorite(after).restore(&self)
+        } else {
+            copyChanged([\.headroom,\.sceneScale,\.threshold,\.transition,\.mapScale,\.mapQuality,\.mapGamma,\.displayNits,\.jpegQuality,\.heicQuality],from:before,to:after,into:&self)
+            copyChanged([\.longEdge,\.jpegSubsampling,\.encoderPreset],from:before,to:after,into:&self)
+            copyChanged([\.heicChroma],from:before,to:after,into:&self)
+            copyChanged([\.customWidth,\.customHeight,\.heicBitDepth,\.heicTU,\.heicComplexity],from:before,to:after,into:&self)
+            copyChanged([\.heicPreset,\.heicTune,\.outputFormat],from:before,to:after,into:&self)
+            copyChanged([\.heicLossless,\.jpegOptimize,\.jpegProgressive],from:before,to:after,into:&self)
+            copyChanged([\.minContentBoost,\.maxContentBoost],from:before,to:after,into:&self)
+            copyChanged([\.multiChannel],from:before,to:after,into:&self)
+        }
     }
 }

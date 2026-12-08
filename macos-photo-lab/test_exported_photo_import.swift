@@ -1,0 +1,42 @@
+import Foundation
+
+@main struct ExportedPhotoImportTests {
+    static func main() throws {
+        let fm=FileManager.default
+        let dir=fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try fm.createDirectory(at:dir,withIntermediateDirectories:true)
+        defer {try? fm.removeItem(at:dir)}
+        let a=dir.appendingPathComponent("a"),b=dir.appendingPathComponent("b")
+        try fm.createDirectory(at:a,withIntermediateDirectories:true)
+        try fm.createDirectory(at:b,withIntermediateDirectories:true)
+        let raw=a.appendingPathComponent("photo.CR3"),other=b.appendingPathComponent("photo.CR3")
+        try Data([1]).write(to:raw);try Data([2]).write(to:other)
+        let image=dir.appendingPathComponent("photo-20261208-123456.HEIC")
+        let sidecar=ExportedPhotoImport.sidecarURL(for:image)
+        precondition(sidecar.lastPathComponent=="photo-20261208-123456.photolab.json")
+        precondition(ExportedPhotoImport.isExport(image))
+        var controls=Controls();controls.exposure=0.5
+        let settings=UnsavedSettings(controls:controls,advanced:.defaults,editTouched:true,curvesTouched:false)
+        var json:[String:Any]=["photo_lab_sidecar_version":1,"source_file":raw.lastPathComponent,
+            "editor_settings":try JSONSerialization.jsonObject(with:JSONEncoder().encode(settings))]
+        func write() throws {try JSONSerialization.data(withJSONObject:json).write(to:sidecar)}
+        try write()
+        let legacy=try ExportedPhotoImport(image:image)
+        precondition(legacy.resolve(known:[raw],associated:[])==raw.standardizedFileURL)
+        precondition(legacy.resolve(known:[raw,other],associated:[])==nil)
+        precondition(legacy.resolve(known:[raw,other],associated:[other])==other.standardizedFileURL)
+        precondition(legacy.state.controls.exposure==0.5)
+        json["source_path"]=raw.path;try write()
+        let modern=try ExportedPhotoImport(image:image)
+        precondition(modern.resolve(known:[],associated:[])==raw.standardizedFileURL)
+        try fm.removeItem(at:raw)
+        precondition(modern.resolve(known:[other],associated:[])==other.standardizedFileURL)
+        var filmstrip=FilmstripSession<PhotoEditState>()
+        var initial=legacy.state;initial.controls.exposure=0
+        let id=filmstrip.append([other],initialState:initial).ids[0]
+        filmstrip.applyImportedState(legacy.state,to:id,at:0)
+        let selected=filmstrip.select(id,storing:initial,history:EditHistory<PhotoEditState>())
+        precondition(selected?.state.controls.exposure==0.5)
+        print("Export sidecar naming, legacy and recorded RAW resolution, ambiguity, moved source and first-open saved edits verified")
+    }
+}

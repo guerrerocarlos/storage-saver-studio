@@ -1,5 +1,8 @@
 # 2023 RAW / JPEG benchmark
 
+> Historical research record: the Python benchmark scripts and worker described here were replaced by the native Swift/C++ engine. Their original implementations remain in Git history; Photo Lab no longer uses or requires Python.
+
+
 Completed 2026-12-07 on the MacBook, one photo worker while GoPro Player and the separate RTX job continued. 32 file candidates sampled by size quantiles and camera categories; 31 decoded and verified, one JPEG could not be identified (retained untouched in MASTER). Total elapsed 187.4 s, generated sample output ~2.16 GB. This small stratified sample deliberately includes extremes and is **not a population-weighted prediction**.
 
 ## JPEG output at native aspect ratio, capped to 8K
@@ -705,3 +708,19 @@ still processing (export completed in 6,487 ms). These are example measured
 test times, not guarantees for every image/codec; full-resolution export
 and previews still share the physical CPU and storage. Production defaults
 are unchanged.
+
+## Native engine migration (2026-12)
+
+Photo Lab's runtime, setup, CLI and tests now use Swift and a native C++ bridge.
+LibRaw develops linear 16-bit sRGB; the native pipeline implements Lanczos
+resizing, the existing learned tone/RGB model, relative light and OKLab color
+adjustments, detail filtering and RAW-derived HDR. libjpeg-turbo, libheif/x265
+and the pinned libultrahdr 2.0.2 encode the selected derivative; Core Image
+writes adaptive and PQ HEIC from the gain-map JPEG. Native queues retain the
+per-source RAW, baseline and edited caches without a worker process.
+
+Native smoke tests validate the five selectable codec variants, 8/10-bit SDR
+HEIC encoding, HDR headroom, output dimensions, adjustment changes, and
+collision-safe paired exports. A real camera RAW and an existing editor
+sidecar were used locally to verify development and an Ultra HDR JPEG export.
+No original photos or private test outputs are included in the repository.

@@ -114,9 +114,8 @@ struct LearnedBaseline: Decodable, Identifiable {
         defaultProfile ? LearnedBaseline(toneIn:toneIn,toneOut:toneIn,coefficients:Array(repeating:[0.0,0.0,0.0],count:13)) : self
     }
     static func load() throws -> LearnedBaseline {
-        guard let url=Bundle.main.url(forResource:"repo-path",withExtension:"txt") else { throw CocoaError(.fileNoSuchFile) }
-        let root=try String(contentsOf:url,encoding:.utf8).trimmingCharacters(in:.whitespacesAndNewlines)
-        let data=try Data(contentsOf:URL(fileURLWithPath:root+"/profiles/manual-look-v1-experimental.json"))
+        guard let url=Bundle.main.url(forResource:"manual-look-v1-experimental",withExtension:"json") else { throw CocoaError(.fileNoSuchFile) }
+        let data=try Data(contentsOf:url)
         return try JSONDecoder().decode(Self.self,from:data)
     }
 }

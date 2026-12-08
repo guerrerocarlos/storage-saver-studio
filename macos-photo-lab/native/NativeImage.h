@@ -1,0 +1,24 @@
+#ifndef PHOTO_LAB_NATIVE_IMAGE_H
+#define PHOTO_LAB_NATIVE_IMAGE_H
+#include <stddef.h>
+#ifdef __cplusplus
+extern "C" {
+#endif
+typedef struct PLImage PLImage;
+typedef struct { void *data; size_t size; } PLBytes;
+const char *pl_error(void);
+void pl_free_bytes(PLBytes bytes);
+void pl_release(PLImage *image);
+int pl_width(const PLImage *image);
+int pl_height(const PLImage *image);
+PLImage *pl_develop(const char *path, const char *options, int edge, int *fullWidth, int *fullHeight);
+PLImage *pl_resize(const PLImage *image,int width,int height);
+PLImage *pl_style(const PLImage *image,const char *preset,int stage);
+PLBytes pl_thumbnail(const char *path);
+PLBytes pl_encode(const PLImage *raw,const PLImage *styled,const char *preset,const char *format,const void *icc,size_t iccSize,const void *exif,size_t exifSize);
+PLBytes pl_rgb8(const PLImage *image,int gammaEncode);
+PLImage *pl_test_image(int width,int height);
+#ifdef __cplusplus
+}
+#endif
+#endif

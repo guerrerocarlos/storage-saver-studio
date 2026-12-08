@@ -1,10 +1,13 @@
 #!/bin/bash
 set -euo pipefail
 cd "$(dirname "$0")"
-.venv/bin/python macos-photo-lab/test_worker.py
-cd macos-photo-lab
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
+PHOTO_LAB_NATIVE_BUILD_DIR="$tmp/native"
+source macos-photo-lab/native/build-native.sh
+cd macos-photo-lab
+swiftc -parse-as-library -swift-version 5 -O -target "$(uname -m)-apple-macosx15.0" NativeWorker.swift PhotoSettings.swift CurveMath.swift test_native_pipeline.swift "${native_flags[@]}" -o "$tmp/native_pipeline"
+PHOTO_LAB_PROFILE="$root/profiles/manual-look-v1-experimental.json" "$tmp/native_pipeline"
 run() {
   local name="$1"; shift
   swiftc -parse-as-library "$@" "test_${name}.swift" -o "$tmp/$name"
@@ -12,6 +15,12 @@ run() {
 }
 run curve CurveMath.swift
 run history EditHistory.swift
+run filmstrip FilmstripSession.swift EditHistory.swift
+run export_session ExportSession.swift
+run exported_photo_import ExportedPhotoImport.swift SettingsWriter.swift PhotoSettings.swift CurveMath.swift FilmstripSession.swift EditHistory.swift
+run comparison_shortcut ComparisonShortcut.swift
+run preview_zoom PreviewZoom.swift
+run preview_cache PreviewCache.swift
 run debounce PreviewDebouncer.swift
 run format_settings PhotoSettings.swift CurveMath.swift
 run settings_writer SettingsWriter.swift PhotoSettings.swift CurveMath.swift

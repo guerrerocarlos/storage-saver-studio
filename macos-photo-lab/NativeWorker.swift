@@ -1,0 +1,347 @@
+import Foundation
+import CoreGraphics
+import CoreImage
+import ImageIO
+import UniformTypeIdentifiers
+import Metal
+
+private func nativeFailure(_ message:String)->NSError {
+    NSError(domain:"PhotoLab.Native",code:1,userInfo:[NSLocalizedDescriptionKey:message])
+}
+private func bridgeFailure()->NSError {nativeFailure(String(cString:pl_error()))}
+private func jsonData(_ value:[String:Any]) throws ->Data {
+    try JSONSerialization.data(withJSONObject:value,options:[.sortedKeys])
+}
+private func jsonString(_ value:[String:Any]) throws ->String {String(decoding:try jsonData(value),as:UTF8.self)}
+private func number(_ d:[String:Any],_ k:String,_ fallback:Double)->Double {(d[k] as? NSNumber)?.doubleValue ?? fallback}
+private func integer(_ d:[String:Any],_ k:String,_ fallback:Int)->Int {(d[k] as? NSNumber)?.intValue ?? fallback}
+private func dictionary(_ d:[String:Any],_ k:String)->[String:Any] {d[k] as? [String:Any] ?? [:]}
+private func milliseconds(_ start:TimeInterval)->Int {Int(((ProcessInfo.processInfo.systemUptime-start)*1000).rounded())}
+private var now:TimeInterval {ProcessInfo.processInfo.systemUptime}
+
+final class NativePixels {
+    let pointer:OpaquePointer
+    init(_ pointer:OpaquePointer?) throws {guard let pointer=pointer else{throw bridgeFailure()};self.pointer=pointer}
+    deinit {pl_release(pointer)}
+    var width:Int {Int(pl_width(pointer))}
+    var height:Int {Int(pl_height(pointer))}
+    func resized(_ w:Int,_ h:Int)throws->NativePixels {
+        if w==width && h==height{return self}
+        return try NativePixels(pl_resize(pointer,Int32(w),Int32(h)))
+    }
+    func styled(_ preset:[String:Any],stage:Int32)throws->NativePixels {
+        let json=try jsonString(preset)
+        return try NativePixels(json.withCString{pl_style(pointer,$0,stage)})
+    }
+}
+
+enum NativePipeline {
+    static let srgb=CGColorSpace(name:CGColorSpace.sRGB)!
+    static let linear=CGColorSpace(name:CGColorSpace.extendedLinearSRGB)!
+    static let icc=CGColorSpace(name:CGColorSpace.sRGB)!.copyICCData()! as Data
+    static func data(_ b:PLBytes)throws->Data {
+        guard let p=b.data,b.size>0 else {throw bridgeFailure()}
+        defer {pl_free_bytes(b)}
+        return Data(bytes:p,count:b.size)
+    }
+    static func fit(_ w:Int,_ h:Int,boxWidth:Int,boxHeight:Int)->(Int,Int) {
+        let scale=min(1,Double(boxWidth)/Double(w),Double(boxHeight)/Double(h))
+        func even(_ n:Double,_ cap:Int)->Int {max(2,min(2*Int((n/2).rounded(.toNearestOrEven)),cap/2*2))}
+        return (even(Double(w)*scale,min(w,boxWidth)),even(Double(h)*scale,min(h,boxHeight)))
+    }
+    static func target(_ w:Int,_ h:Int,options:[String:Any])->(Int,Int) {
+        let edge=integer(options,"long_edge",3840)
+        return fit(w,h,boxWidth:integer(options,"target_width",edge),boxHeight:integer(options,"target_height",edge))
+    }
+    static func develop(_ url:URL,options:[String:Any],edge:Int)throws->(NativePixels,Int,Int) {
+        let text=try jsonString(options)
+        var w:Int32=0,h:Int32=0
+        let p=try NativePixels(url.path.withCString{path in text.withCString{pl_develop(path,$0,Int32(edge),&w,&h)}})
+        return(p,Int(w),Int(h))
+    }
+    static func neutral(_ p:NativePixels)throws->Data {
+        let rgb=try data(pl_rgb8(p.pointer,1))
+        guard let provider=CGDataProvider(data:rgb as CFData),
+              let image=CGImage(width:p.width,height:p.height,bitsPerComponent:8,bitsPerPixel:24,bytesPerRow:p.width*3,space:srgb,bitmapInfo:CGBitmapInfo(rawValue:CGImageAlphaInfo.none.rawValue),provider:provider,decode:nil,shouldInterpolate:true,intent:.defaultIntent) else{throw nativeFailure("Cannot create original proxy")}
+        let output=NSMutableData()
+        guard let dest=CGImageDestinationCreateWithData(output,UTType.png.identifier as CFString,1,nil) else{throw nativeFailure("Cannot encode original")}
+        CGImageDestinationAddImage(dest,image,nil)
+        guard CGImageDestinationFinalize(dest) else{throw nativeFailure("Cannot encode original")}
+        return output as Data
+    }
+    static func thumbnail(_ url:URL,options:[String:Any])throws->Data {
+        if let embedded=try? data(url.path.withCString{pl_thumbnail($0)}),
+           let src=CGImageSourceCreateWithData(embedded as CFData,nil),
+           let im=CGImageSourceCreateThumbnailAtIndex(src,0,[kCGImageSourceCreateThumbnailFromImageAlways:true,kCGImageSourceCreateThumbnailWithTransform:true,kCGImageSourceThumbnailMaxPixelSize:384] as CFDictionary) {
+            let out=NSMutableData()
+            if let dest=CGImageDestinationCreateWithData(out,UTType.png.identifier as CFString,1,nil) {
+                CGImageDestinationAddImage(dest,im,nil)
+                if CGImageDestinationFinalize(dest){return out as Data}
+            }
+        }
+        return try neutral(develop(url,options:options,edge:384).0)
+    }
+    static func captureProperties(_ url:URL)->[String:Any] {
+        guard let src=CGImageSourceCreateWithURL(url as CFURL,nil),
+              let original=CGImageSourceCopyPropertiesAtIndex(src,0,nil) as? [String:Any] else{return [:]}
+        var metadata:[String:Any]=[kCGImagePropertyOrientation as String:1]
+        let groups:[(CFString,[String])]=[
+            (kCGImagePropertyTIFFDictionary,["Make","Model","Artist","Copyright","DateTime"]),
+            (kCGImagePropertyExifDictionary,["DateTimeOriginal","DateTimeDigitized","SubsecTimeOriginal","SubsecTimeDigitized","LensModel","LensMake","FocalLength","FNumber","ExposureTime","ISOSpeedRatings","ISOSpeed","SensitivityType","RecommendedExposureIndex","StandardOutputSensitivity","ExposureBiasValue","OffsetTime","OffsetTimeOriginal","OffsetTimeDigitized"])]
+        for (key,names) in groups {
+            if let values=original[key as String] as? [String:Any] {
+                var selected=values.filter{names.contains($0.key)}
+                if key==kCGImagePropertyExifDictionary,selected["ISOSpeedRatings"]==nil,let iso=selected["ISOSpeed"] as? NSNumber {selected["ISOSpeedRatings"]=[iso]}
+                metadata[key as String]=selected
+            }
+        }
+        if let gps=original[kCGImagePropertyGPSDictionary as String] {metadata[kCGImagePropertyGPSDictionary as String]=gps}
+        return metadata
+    }
+    /// Serialize just the capture metadata into an EXIF APP1 segment for the
+    /// native JPEG and HEIF encoders; do not copy the RAW's orientation/size.
+    static func exif(_ properties:[String:Any])->Data {
+        guard !properties.isEmpty,let provider=CGDataProvider(data:Data([0,0,0]) as CFData),
+              let im=CGImage(width:1,height:1,bitsPerComponent:8,bitsPerPixel:24,bytesPerRow:3,space:srgb,bitmapInfo:CGBitmapInfo(rawValue:0),provider:provider,decode:nil,shouldInterpolate:false,intent:.defaultIntent) else{return Data()}
+        let out=NSMutableData()
+        guard let dest=CGImageDestinationCreateWithData(out,UTType.jpeg.identifier as CFString,1,nil) else{return Data()}
+        CGImageDestinationAddImage(dest,im,properties as CFDictionary)
+        guard CGImageDestinationFinalize(dest) else{return Data()}
+        let b=[UInt8](out as Data);var i=2
+        while i+4<b.count,b[i]==255,b[i+1] != 218 {
+            let n=Int(b[i+2])*256+Int(b[i+3])
+            guard n>=2,i+2+n<=b.count else{break}
+            if b[i+1]==225,n>=8,Array(b[i+4..<i+10])==[69,120,105,102,0,0] {return Data(b[i+4..<i+2+n])}
+            i+=2+n
+        }
+        return Data()
+    }
+    static func encode(raw:NativePixels,styled:NativePixels,preset:[String:Any],format:String,metadata:[String:Any]=[:],allowFallback:Bool)throws->(Data,String) {
+        guard ["jpeg_sdr","jpeg_hdr","heic_sdr","heic_adaptive","heic_pq"].contains(format) else{throw nativeFailure("Invalid output format")}
+        let text=try jsonString(preset),exif=exif(metadata)
+        let base=try data(text.withCString{p in format.withCString{f in icc.withUnsafeBytes{ic in exif.withUnsafeBytes{ex in
+            pl_encode(raw.pointer,styled.pointer,p,f,ic.baseAddress,ic.count,ex.baseAddress,ex.count)
+        }}}})
+        guard format=="heic_adaptive" || format=="heic_pq" else{return (base,format)}
+        do {
+            return (try hdrHEIC(base,format:format,quality:number(dictionary(preset,"export_options"),"heic_quality",40)/100,metadata:metadata),format)
+        } catch {
+            guard allowFallback else{throw error}
+            let plain=try data(text.withCString{p in icc.withUnsafeBytes{ic in
+                pl_encode(raw.pointer,styled.pointer,p,"jpeg_sdr",ic.baseAddress,ic.count,nil,0)
+            }})
+            return (plain,"jpeg_sdr_fallback")
+        }
+    }
+    static func hdrHEIC(_ jpeg:Data,format:String,quality:Double,metadata:[String:Any])throws->Data {
+        guard var sdr=CIImage(data:jpeg,options:[.expandToHDR:false]),
+              var hdr=CIImage(data:jpeg,options:[.expandToHDR:true]),
+              let pq=CGColorSpace(name:CGColorSpace.itur_2100_PQ) else{throw nativeFailure("Cannot decode Ultra HDR renditions")}
+        if !metadata.isEmpty {sdr=sdr.settingProperties(metadata);hdr=hdr.settingProperties(metadata)}
+        let ctx=MTLCreateSystemDefaultDevice().map{CIContext(mtlDevice:$0,options:[.workingColorSpace:linear])} ?? CIContext(options:[.workingColorSpace:linear])
+        func peak(_ image:CIImage)->Float {
+            let scale=min(1,640/image.extent.width),small=image.transformed(by:CGAffineTransform(scaleX:scale,y:scale)),rect=small.extent.integral
+            let w=Int(rect.width),h=Int(rect.height)
+            var bits=[UInt16](repeating:0,count:w*h*4)
+            bits.withUnsafeMutableBytes{ctx.render(small,toBitmap:$0.baseAddress!,rowBytes:w*8,bounds:rect,format:.RGBAh,colorSpace:linear)}
+            var maxValue:Float=0
+            for i in stride(from:0,to:bits.count,by:4){for c in 0..<3 {maxValue=max(maxValue,Float(Float16(bitPattern:bits[i+c])))}}
+            return maxValue
+        }
+        guard peak(hdr)>1 else{throw nativeFailure("Image has no brighter-than-white HDR highlights")}
+        let compression=CIImageRepresentationOption(rawValue:kCGImageDestinationLossyCompressionQuality as String)
+        let target=FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString+".heic")
+        defer {try? FileManager.default.removeItem(at:target)}
+        if format=="heic_adaptive" {
+            try ctx.writeHEIFRepresentation(of:sdr,to:target,format:.RGBA8,colorSpace:srgb,options:[compression:quality,.hdrImage:hdr])
+            guard CIImage(contentsOf:target,options:[.auxiliaryHDRGainMap:true]) != nil else{throw nativeFailure("Adaptive HEIC lacks gain map")}
+        } else {
+            try ctx.writeHEIF10Representation(of:hdr,to:target,colorSpace:pq,options:[compression:quality])
+        }
+        guard let expanded=CIImage(contentsOf:target,options:[.expandToHDR:true]),expanded.extent==hdr.extent,peak(expanded)>1 else{throw nativeFailure("HEIC did not retain HDR")}
+        return try Data(contentsOf:target)
+    }
+
+    static func preset(settings:[String:Any],advanced:[String:Any],baseline:[String:Any])->[String:Any] {
+        var p=baseline
+        p["name"]="photo-lab-custom"
+        p["slider_approximation"]=["saturation_response":number(settings,"saturation",0)/0.16,"vibrance_response":number(settings,"vibrance",0)/0.26]
+        p["live_light"]=Dictionary(uniqueKeysWithValues:["exposure","contrast","highlights","shadows","warmth","tint"].map{($0,number(settings,$0,0))})
+        p["hdr_strength"]=number(settings,"hdr",1)
+        if advanced["baseline_profile"] as? String=="default" {
+            p["tone_out"]=p["tone_in"];p["color_coefficients"]=Array(repeating:[0.0,0.0,0.0],count:13)
+            p["name"]="photo-lab-default"
+        }
+        for key in ["tone_in","tone_out","tone_bezier","tone_strength","color_strength","residual_limit","color_coefficients","raw_options","hdr_options","hue_adjustments","detail_options","export_options","output_selection"] {
+            if let value=advanced[key]{p[key]=value}
+        }
+        if let coefficients=advanced["coefficients"]{p["color_coefficients"]=coefficients}
+        return p
+    }
+    static func loadBaseline()throws->[String:Any] {
+        let packaged=URL(fileURLWithPath:CommandLine.arguments[0]).deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("Resources/manual-look-v1-experimental.json")
+        let url=Bundle.main.url(forResource:"manual-look-v1-experimental",withExtension:"json") ?? ProcessInfo.processInfo.environment["PHOTO_LAB_PROFILE"].map{URL(fileURLWithPath:$0)} ?? packaged
+        guard let value=try JSONSerialization.jsonObject(with:Data(contentsOf:url)) as? [String:Any] else{throw nativeFailure("Invalid learned baseline")}
+        return value
+    }
+}
+
+/// One instance per existing dedicated serial preview/export/thumbnail queue.
+/// No subprocesses, JSON-lines transport, or interpreter.
+final class Worker {
+    private let baseline:[String:Any]
+    private var source:URL?
+    private var raw:NativePixels?
+    private var baselinePixels:NativePixels?
+    private var edited:NativePixels?
+    private var rawKey=Data(),baseKey=Data(),editKey=Data()
+    private var width=0,height=0,edge=0,developMS=0
+    init(quality:QualityOfService = .userInitiated)throws {baseline=try NativePipeline.loadBaseline()}
+    private func size(_ url:URL)throws->Int64 {try FileManager.default.attributesOfItem(atPath:url.path)[.size] as? Int64 ?? 0}
+    private func load(_ url:URL,options:[String:Any],edge:Int)throws {
+        let start=now
+        let (pixels,w,h)=try NativePipeline.develop(url,options:options,edge:edge)
+        source=url;raw=pixels;width=w;height=h;self.edge=edge
+        rawKey=try jsonData(options);baseKey=Data();editKey=Data();baselinePixels=nil;edited=nil
+        developMS=milliseconds(start)
+    }
+    private func original(options:[String:Any])throws->Data {
+        guard let source=source,let raw=raw else{throw nativeFailure("Open a RAW photo first")}
+        let pixels=try jsonData(options)==rawKey ? raw:NativePipeline.develop(source,options:options,edge:edge).0
+        return try NativePipeline.neutral(pixels)
+    }
+    private func ensure(_ url:URL,preset:[String:Any],edge:Int)throws->Bool {
+        let options=dictionary(preset,"raw_options"),key=try jsonData(options)
+        if raw != nil,source==url,rawKey==key,self.edge==edge{return true}
+        try load(url,options:options,edge:edge)
+        return false
+    }
+    private func style(raw:NativePixels,preset:[String:Any],cache:Bool)throws->NativePixels {
+        let baseNames=["tone_in","tone_out","tone_bezier","color_coefficients","tone_strength","color_strength","residual_limit","chroma_refinement"]
+        let editNames=["live_light","slider_approximation","hue_adjustments","detail_options"]
+        if !cache{return try raw.styled(preset,stage:0).styled(preset,stage:1)}
+        let nextBase=try jsonData(preset.filter{baseNames.contains($0.key)})
+        if baselinePixels==nil || nextBase != baseKey {
+            baselinePixels=try raw.styled(preset,stage:0);baseKey=nextBase;edited=nil
+        }
+        let nextEdit=try jsonData(preset.filter{editNames.contains($0.key)})
+        if edited==nil || nextEdit != editKey {edited=try baselinePixels!.styled(preset,stage:1);editKey=nextEdit}
+        return edited!
+    }
+    private func preview(_ url:URL,preset:[String:Any],edge:Int,originalOptions:[String:Any]?)throws->[String:Any] {
+        let start=now,cached=try ensure(url,preset:preset,edge:edge)
+        guard let raw=raw else{throw nativeFailure("RAW missing")}
+        let styled=try style(raw:raw,preset:preset,cache:true)
+        let output=dictionary(preset,"export_options"),(tw,th)=NativePipeline.target(width,height,options:output)
+        let (w,h)=NativePipeline.fit(styled.width,styled.height,boxWidth:tw,boxHeight:th)
+        let a=try raw.resized(w,h),b=try styled.resized(w,h)
+        let encodeStart=now,format=preset["output_selection"] as? String ?? "jpeg_hdr"
+        let (image,selected)=try NativePipeline.encode(raw:a,styled:b,preset:preset,format:format,allowFallback:true)
+        let encodeMS=milliseconds(encodeStart)
+        var result:[String:Any]=["image":image,"ms":milliseconds(start),"encode_ms":encodeMS,"development_ms":developMS,
+            "development_cached":cached,"sizes":selected==format ? [format:Int64((Double(image.count)*Double(tw*th)/Double(w*h)).rounded())]:[:],
+            "preview_format":selected,"original_bytes":try size(url),"width":width,"height":height,"target_width":tw,"target_height":th,"proxy_bytes":image.count]
+        if let options=originalOptions {result["original_image"]=try original(options:options)}
+        return result
+    }
+
+    func request(_ q:[String:Any])throws->[String:Any] {
+        let op=q["op"] as? String ?? "",advanced=dictionary(q,"advanced")
+        let url=(q["path"] as? String).map{URL(fileURLWithPath:$0).standardizedFileURL} ?? source
+        let preset=NativePipeline.preset(settings:dictionary(q,"settings"),advanced:advanced,baseline:baseline)
+        switch op {
+        case "load":
+            guard let url=url else{throw nativeFailure("Open a RAW photo first")}
+            try load(url,options:dictionary(advanced,"raw_options"),edge:1440)
+            var r:[String:Any]=["width":width,"height":height,"original_bytes":try size(url),"development_ms":developMS]
+            if let options=q["original_options"] as? [String:Any]{r["original_image"]=try original(options:options)}
+            return r
+        case "thumbnail":
+            guard let url=url else{throw nativeFailure("Open a RAW photo first")}
+            return ["image":try NativePipeline.thumbnail(url,options:dictionary(q,"raw_options"))]
+        case "preview","filmstrip_preview":
+            guard let url=url else{throw nativeFailure("Open a RAW photo first")}
+            return try preview(url,preset:preset,edge:integer(q,"long_edge",1440),originalOptions:q["original_options"] as? [String:Any])
+        case "save_profile":
+            var p=preset;p["name"]=q["name"];p["photo_lab_profile_version"]=1;p.removeValue(forKey:"reference_holdout_psnr_db")
+            let path=URL(fileURLWithPath:q["destination"] as! String)
+            try JSONSerialization.data(withJSONObject:p,options:[.prettyPrinted,.sortedKeys]).write(to:path,options:.withoutOverwriting)
+            return ["preset":path.path]
+        case "export":
+            guard let url=url else{throw nativeFailure("Open a RAW photo first")}
+            return try export(url,preset:preset,folder:URL(fileURLWithPath:q["destination"] as! String),editor:q["editor_settings"] ?? NSNull(),overwrite:q["overwrite"] as? [String:String])
+        default:throw nativeFailure("Unknown native image operation: "+op)
+        }
+    }
+
+    func export(_ url:URL,preset:[String:Any],folder:URL,editor:Any,overwrite:[String:String]?=nil)throws->[String:Any] {
+        let started=now,source=url.resolvingSymlinksInPath()
+        let before=try size(source),format=preset["output_selection"] as? String ?? "jpeg_hdr"
+        let (full,fw,fh)=try NativePipeline.develop(source,options:dictionary(preset,"raw_options"),edge:0)
+        let (w,h)=NativePipeline.target(fw,fh,options:dictionary(preset,"export_options"))
+        let a=try full.resized(w,h),b=try style(raw:a,preset:preset,cache:false)
+        let development=milliseconds(started)
+        let (image,selected)=try NativePipeline.encode(raw:a,styled:b,preset:preset,format:format,metadata:NativePipeline.captureProperties(source),allowFallback:false)
+        guard selected==format,try size(source)==before,
+              let decoded=CGImageSourceCreateWithData(image as CFData,nil),
+              let props=CGImageSourceCopyPropertiesAtIndex(decoded,0,nil) as? [String:Any],
+              (props[kCGImagePropertyPixelWidth as String] as? NSNumber)?.intValue==w,
+              (props[kCGImagePropertyPixelHeight as String] as? NSNumber)?.intValue==h else{throw nativeFailure("Output validation failed")}
+        let ext=format.hasPrefix("heic") ? ".heic":".jpg"
+        let stem=source.deletingPathExtension().lastPathComponent
+        let result=try ExportPairWriter.publish(source:source,folder:folder,stem:stem,ext:ext,image:image,overwrite:overwrite) {file in
+            let receipt:[String:Any]=["source":source.lastPathComponent,"width":w,"height":h,"raw_bytes":before,"development_seconds":Double(development)/1000,"selected_format":format,"selected_file":file,"selected_bytes":image.count,"export_ms":milliseconds(started)]
+            let document:[String:Any]=["photo_lab_sidecar_version":1,"source_file":source.lastPathComponent,"source_path":source.path,"output_file":file,"editor_settings":editor,"pipeline_preset":preset,"export_result":receipt]
+            return try JSONSerialization.data(withJSONObject:document,options:[.prettyPrinted,.sortedKeys])
+        }
+        return ["file":result.0.path,"sidecar":result.1.path,"folder":folder.path,"sizes":[format:Int64(image.count)],"export_ms":milliseconds(started),"development_ms":development,"original_bytes":before,"target_width":w,"target_height":h]
+    }
+}
+
+enum ExportPairWriter {
+    static func publish(source:URL,folder:URL,stem:String,ext:String,image:Data,overwrite:[String:String]?,sidecar:(String)throws->Data)throws->(URL,URL) {
+        let fm=FileManager.default,folder=folder.resolvingSymlinksInPath()
+        guard (try folder.resourceValues(forKeys:[.isDirectoryKey])).isDirectory==true else{throw nativeFailure("Choose an existing destination folder")}
+        func pair(_ name:String)->(URL,URL){(folder.appendingPathComponent(name+ext),folder.appendingPathComponent(name+".photolab.json"))}
+        func exists(_ url:URL)->Bool {fm.fileExists(atPath:url.path) || (try? fm.destinationOfSymbolicLink(atPath:url.path)) != nil}
+        if let overwrite=overwrite {
+            guard let name=overwrite["file"],let settings=overwrite["sidecar"],name==URL(fileURLWithPath:name).lastPathComponent,name.hasSuffix(ext) else{throw nativeFailure("Invalid overwrite target")}
+            let base=String(name.dropLast(ext.count))
+            guard base==stem || base.hasPrefix(stem+"-"),settings==base+".photolab.json" else{throw nativeFailure("Invalid overwrite pair")}
+            let urls=pair(base)
+            let targets=[urls.0,urls.1]
+            guard targets.allSatisfy({$0.resolvingSymlinksInPath() != source}) else{throw nativeFailure("Cannot overwrite original RAW")}
+            var backups:[Data?]=[]
+            for target in targets {
+                if exists(target) {
+                    let r=try target.resourceValues(forKeys:[.isRegularFileKey,.isSymbolicLinkKey])
+                    guard r.isRegularFile==true,r.isSymbolicLink != true else{throw nativeFailure("Cannot overwrite non-regular file")}
+                    backups.append(try Data(contentsOf:target))
+                }else{backups.append(nil)}
+            }
+            let settingsData=try sidecar(urls.0.lastPathComponent)
+            var written=0
+            do {
+                try image.write(to:urls.0,options:.atomic);written=1
+                try settingsData.write(to:urls.1,options:.atomic);written=2
+            } catch {
+                for i in 0..<written {if let previous=backups[i]{try previous.write(to:targets[i],options:.atomic)}else{try fm.removeItem(at:targets[i])}}
+                throw error
+            }
+            return urls
+        }
+        let formatter=DateFormatter();formatter.locale=Locale(identifier:"en_US_POSIX");formatter.dateFormat="yyyyMMdd-HHmmss"
+        let timestamp=formatter.string(from:Date())
+        var index=0
+        while true {
+            let name=index==0 ? stem : stem+"-"+timestamp+(index==1 ? "":"-"+String(index))
+            let urls=pair(name);index+=1
+            if exists(urls.0)||exists(urls.1){continue}
+            let settings=try sidecar(urls.0.lastPathComponent)
+            do {try image.write(to:urls.0,options:.withoutOverwriting)}
+            catch {if exists(urls.0){continue};throw error}
+            do {try settings.write(to:urls.1,options:.withoutOverwriting);return urls}
+            catch {try fm.removeItem(at:urls.0);if exists(urls.1){continue};throw error}
+        }
+    }
+}

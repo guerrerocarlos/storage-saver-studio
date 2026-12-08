@@ -1,5 +1,7 @@
 import SwiftUI
 import AppKit
+import UniformTypeIdentifiers
+import ImageIO
 
 struct SavedSettings:Codable,Identifiable,Equatable {
     let id:UUID
@@ -19,63 +21,407 @@ struct SavedSettings:Codable,Identifiable,Equatable {
     }
     var folderName:String {
         let cleaned=name.unicodeScalars.map{CharacterSet.alphanumerics.contains($0) || $0==" " || $0=="-" ? String($0):"_"}.joined()
-        return String(cleaned.prefix(70))+"-"+String(id.uuidString.prefix(8))
+        return String(cleaned.prefix(70))+"-"+String(id.uuidString.prefix(8))+"."+SettingsFolderNaming.suffix
     }
 }
 
-final class Worker {
-    let process = Process(), input = Pipe(), output = Pipe()
-    private var pending = Data()
-    init(quality:QualityOfService = .userInitiated) throws {
-        guard let url = Bundle.main.url(forResource: "repo-path", withExtension: "txt") else {
-            throw NSError(domain: "PhotoLab", code: 1, userInfo: [NSLocalizedDescriptionKey: "Missing repository path. Rebuild the app."])
-        }
-        let root = try String(contentsOf: url, encoding: .utf8).trimmingCharacters(in: .whitespacesAndNewlines)
-        process.executableURL = URL(fileURLWithPath: root).appendingPathComponent(".venv/bin/python")
-        process.arguments = ["-u", root + "/macos-photo-lab/worker.py"]
-        var environment = ProcessInfo.processInfo.environment
-        environment["PATH"] = "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
-        environment["SS_PHOTO_LAB_WORKER_ROLE"]=quality == .utility ? "background":"preview"
-        if quality == .utility {
-            environment["OMP_NUM_THREADS"]="1"
-            environment["OPENBLAS_NUM_THREADS"]="1"
-            environment["VECLIB_MAXIMUM_THREADS"]="1"
-        }
-        process.environment = environment
-        process.qualityOfService=quality
-        process.standardInput = input
-        process.standardOutput = output
-        process.standardError = FileHandle.standardError
-        try process.run()
-    }
-    deinit { if process.isRunning { process.terminate() } }
-    func request(_ q: [String: Any]) throws -> [String: Any] {
-        guard process.isRunning else { throw NSError(domain: "PhotoLab", code: 2, userInfo: [NSLocalizedDescriptionKey: "RAW worker exited. Reopen Photo Lab."]) }
-        var data = try JSONSerialization.data(withJSONObject: q); data.append(10)
-        try input.fileHandleForWriting.write(contentsOf: data)
-        while pending.firstIndex(of: 10) == nil {
-            let chunk = output.fileHandleForReading.availableData
-            if chunk.isEmpty { throw NSError(domain:"PhotoLab", code: 3, userInfo:[NSLocalizedDescriptionKey:"RAW worker stopped unexpectedly."]) }
-            pending.append(chunk)
-        }
-        let end = pending.firstIndex(of: 10)!
-        let line = pending.prefix(upTo: end)
-        pending.removeSubrange(...end)
-        let result = try JSONSerialization.jsonObject(with: Data(line)) as? [String: Any] ?? [:]
-        if result["ok"] as? Bool != true {
-            throw NSError(domain:"PhotoLab", code:4, userInfo:[NSLocalizedDescriptionKey:result["error"] as? String ?? "Invalid worker response"])
-        }
-        return result
-    }
+private func thumbnailImage(_ source:CGImageSource?)->NSImage? {
+    guard let source=source,
+          let image=CGImageSourceCreateThumbnailAtIndex(source,0,[
+            kCGImageSourceCreateThumbnailFromImageAlways:true,
+            kCGImageSourceCreateThumbnailWithTransform:true,
+            kCGImageSourceThumbnailMaxPixelSize:384,
+            kCGImageSourceShouldCacheImmediately:true
+          ] as CFDictionary) else{return nil}
+    return NSImage(cgImage:image,size:NSSize(width:image.width,height:image.height))
+}
+private func thumbnailImage(data:Data)->NSImage? {
+    thumbnailImage(CGImageSourceCreateWithData(data as CFData,nil))
+}
+private func thumbnailImage(url:URL)->NSImage? {
+    thumbnailImage(CGImageSourceCreateWithURL(url as CFURL,nil))
 }
 
 final class Model: ObservableObject {
-    struct EditState:Equatable {
-        var controls:Controls
-        var advanced:AdvancedSettings
-        var profile:UUID?
-        var editTouched:Bool
-        var curvesTouched:Bool
+    typealias EditState=PhotoEditState
+    let previewZoom=PreviewZoomController()
+    struct FilmstripThumbnail {
+        var original:NSImage?
+        var preview:NSImage?
+        var exported:NSImage?
+        var exportedURL:URL?
+        var renderState=ThumbnailRenderState()
+        var rendered:Bool {renderState.everRendered}
+    }
+    @Published private(set) var filmstrip=FilmstripSession<EditState>()
+    @Published private(set) var filmstripThumbnails:[UUID:FilmstripThumbnail]=[:]
+    private var previewCache=PreviewCache<RenderKey>()
+    private var pendingFilmstripSelection:UUID?
+    private let availabilityQueue=DispatchQueue(label:"PhotoLab.source-availability",qos:.utility)
+    private var checkingAvailability=false
+    private var pendingCarouselRemovals=Set<UUID>()
+    private let thumbnailQueue=DispatchQueue(label:"PhotoLab.thumbnails",qos:.utility)
+    private var thumbnailWorker:Worker?
+    private struct ThumbnailJob {
+        let id:UUID
+        let source:URL
+        let state:EditState
+        let revision:Int
+    }
+    private let backgroundPreviewQueue=DispatchQueue(label:"PhotoLab.filmstrip-preview",qos:.utility)
+    private var backgroundPreviewWorker:Worker?
+    private var backgroundJobs:[UUID:ThumbnailJob]=[:]
+    private var backgroundOrder:[UUID]=[]
+    private var backgroundRendering=false
+    private var backgroundReady=false
+    private let backgroundDebouncer=PreviewDebouncer()
+
+    private func queueBackgroundPreview(_ entry:FilmstripSession<EditState>.Entry,state:EditState) {
+        let id=entry.id
+        if previewCache.matching(id,key:renderKey(source:entry.source,state:state)) != nil,
+           previewCache.original(id) != nil {
+            cancelBackgroundPreview(id)
+            let revision=filmstripThumbnails[id,default:FilmstripThumbnail()].renderState.queue()
+            _=filmstripThumbnails[id,default:FilmstripThumbnail()].renderState.complete(revision)
+            return
+        }
+        let revision=filmstripThumbnails[id,default:FilmstripThumbnail()].renderState.queue()
+        if backgroundJobs[id]==nil {backgroundOrder.append(id)}
+        backgroundJobs[id]=ThumbnailJob(id:id,source:entry.source,state:state,revision:revision)
+        backgroundReady=false
+        backgroundDebouncer.schedule {[weak self] in
+            self?.backgroundReady=true
+            self?.startBackgroundPreview()
+        }
+    }
+    private func cancelBackgroundPreview(_ id:UUID) {
+        backgroundJobs.removeValue(forKey:id)
+        backgroundOrder.removeAll{$0==id}
+        // A new live-load revision invalidates any background response.
+    }
+    private func startBackgroundPreview() {
+        guard backgroundReady && !backgroundRendering else{return}
+        while !backgroundOrder.isEmpty {
+            let id=backgroundOrder.removeFirst()
+            guard let job=backgroundJobs.removeValue(forKey:id),id != filmstrip.selectedID else{continue}
+            guard filmstripThumbnails[id]?.renderState.revision==job.revision else{continue}
+            backgroundRendering=true
+            filmstripThumbnails[id,default:FilmstripThumbnail()].renderState.begin(job.revision)
+            let needsOriginal=previewCache.original(id)==nil
+            let key=renderKey(source:job.source,state:job.state)
+            backgroundPreviewQueue.async {
+                do {
+                    if self.backgroundPreviewWorker==nil {self.backgroundPreviewWorker=try Worker(quality:.utility)}
+                    var request:[String:Any]=["op":"filmstrip_preview","path":job.source.path,
+                        "settings":job.state.controls.dictionary,"advanced":job.state.advanced.dictionary,"long_edge":1440]
+                    if needsOriginal {request["original_options"]=AdvancedSettings.defaults.dictionary["raw_options"]}
+                    let r=try self.backgroundPreviewWorker!.request(request)
+                    let data=(r["image"] as? Data)
+                    let thumb=data.flatMap{thumbnailImage(data:$0)}
+                    let original=(r["original_image"] as? Data)
+                    let originalThumb=original.flatMap{thumbnailImage(data:$0)}
+                    DispatchQueue.main.async {
+                        if self.filmstrip.entries.contains(where:{$0.id==id}),let data=data,let thumb=thumb,self.filmstripThumbnails[id,default:FilmstripThumbnail()].renderState.complete(job.revision) {
+                            self.previewCache.store(Self.cachedRender(key:key,data:data,response:r),for:id)
+                            if let original=original {
+                                self.previewCache.storeOriginal(.init(data:original,width:r["width"] as? Int ?? 0,height:r["height"] as? Int ?? 0),for:id)
+                                if let originalThumb=originalThumb {self.filmstripThumbnails[id,default:FilmstripThumbnail()].original=originalThumb}
+                            }
+                            self.filmstripThumbnails[id,default:FilmstripThumbnail()].preview=thumb
+                            self.persistSettings()
+                        } else if thumb==nil,self.filmstrip.entries.contains(where:{$0.id==id}) {
+                            self.filmstripThumbnails[id,default:FilmstripThumbnail()].renderState.failed(job.revision)
+                        }
+                        self.backgroundRendering=false
+                        self.startBackgroundPreview()
+                    }
+                } catch {
+                    self.backgroundPreviewWorker=nil
+                    DispatchQueue.main.async {
+                        if self.filmstrip.entries.contains(where:{$0.id==id}) {self.filmstripThumbnails[id,default:FilmstripThumbnail()].renderState.failed(job.revision)}
+                        self.backgroundRendering=false
+                        self.startBackgroundPreview()
+                    }
+                }
+            }
+            return
+        }
+    }
+    private func syncSelectedEdits(before:EditState,after:EditState,replace:Bool=false) {
+        guard historyEnabled,filmstrip.selectedIDs.count>1,replace || before != after else{return}
+        let changed=filmstrip.updateSelectedOthers(inheriting:before,at:ProcessInfo.processInfo.systemUptime,
+            tracking:NSEvent.pressedMouseButtons & 1 != 0) {target in
+            if replace {return after}
+            var next=target
+            next.controls.applyChanges(from:before.controls,to:after.controls)
+            next.advanced.applyChanges(from:before.advanced,to:after.advanced,hdrStrength:target.controls.hdr)
+            if before.advanced.outputFamily != after.advanced.outputFamily {next.controls.hdr=after.controls.hdr}
+            next.advanced.syncFavorites(hdrStrength:next.controls.hdr)
+            if !next.controls.editMatches(target.controls) || !next.advanced.editMatches(target.advanced) {next.editTouched=true}
+            if !next.advanced.curvesMatch(target.advanced) {next.curvesTouched=true}
+            return next
+        }
+        for entry in changed {queueBackgroundPreview(entry,state:entry.state)}
+    }
+    private static let settingsPasteboardType=NSPasteboard.PasteboardType("com.ssphoto.lab.settings-json")
+    var canPastePhotoSettings:Bool {NSPasteboard.general.data(forType:Self.settingsPasteboardType) != nil}
+    func copyPhotoSettings() {
+        let snapshot=UnsavedSettings(controls:controls,advanced:advanced,editTouched:editTouched,curvesTouched:curvesTouched)
+        guard let data=try? JSONEncoder().encode(snapshot) else{return}
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setData(data,forType:Self.settingsPasteboardType)
+    }
+    func pastePhotoSettings() {
+        guard let data=NSPasteboard.general.data(forType:Self.settingsPasteboardType),
+              var snapshot=try? JSONDecoder().decode(UnsavedSettings.self,from:data) else{return}
+        snapshot.advanced.migrateCurves()
+        snapshot.advanced.syncFavorites(hdrStrength:snapshot.controls.hdr)
+        atomicEdit(replaceSelected:true) {
+            controls=snapshot.controls;advanced=snapshot.advanced
+            activeSavedProfile=UnsavedSettings.selectionID
+            editTouched=snapshot.editTouched;curvesTouched=snapshot.curvesTouched
+            UserDefaults.standard.set(UnsavedSettings.selectionID.uuidString,forKey:"savedProfileID")
+        }
+        historyRevision+=1
+    }
+    private func queueOriginalThumbnail(_ entry:FilmstripSession<EditState>.Entry) {
+        let defaults=AdvancedSettings.defaults.dictionary["raw_options"] as! [String:Any]
+        thumbnailQueue.async {
+            do {
+                if self.thumbnailWorker==nil {self.thumbnailWorker=try Worker(quality:.utility)}
+                let r=try self.thumbnailWorker!.request(["op":"thumbnail","path":entry.source.path,"raw_options":defaults])
+                let picture=(r["image"] as? Data).flatMap{NSImage(data:$0)}
+                DispatchQueue.main.async {
+                    if self.filmstrip.entries.contains(where:{$0.id==entry.id}),self.filmstripThumbnails[entry.id]?.original==nil,let picture=picture {
+                        self.filmstripThumbnails[entry.id,default:FilmstripThumbnail()].original=picture
+                    }
+                }
+            } catch {self.thumbnailWorker=nil}
+        }
+    }
+    private func queueStoredExportThumbnail(id:UUID,url:URL) {
+        thumbnailQueue.async {
+            let picture=thumbnailImage(url:url)
+            DispatchQueue.main.async {
+                if self.filmstripThumbnails[id]?.exportedURL==url,let picture=picture {
+                    self.filmstripThumbnails[id,default:FilmstripThumbnail()].exported=picture
+                }
+            }
+        }
+    }
+    func queueRawFiles(_ urls:[URL])->Bool {
+        guard !urls.isEmpty else{return false}
+        if urls.contains(where:ExportedPhotoImport.isExport) {return reopenExports(urls)}
+        let result=filmstrip.append(urls,initialState:editState)
+        guard let first=result.ids.first else{return false}
+        selectFilmstrip(first)
+        for entry in result.added where entry.id != filmstrip.selectedID {queueOriginalThumbnail(entry)}
+        persistSettings()
+        return true
+    }
+    private func reopenExports(_ urls:[URL])->Bool {
+        let known=filmstrip.entries.map(\.source)+urls.filter{!ExportedPhotoImport.isExport($0)}
+        let associated=filmstrip.entries.compactMap {entry -> (URL,URL)? in
+            guard let exported=filmstripThumbnails[entry.id]?.exportedURL else{return nil}
+            return (exported.standardizedFileURL,entry.source)
+        }
+        profileQueue.async {
+            var resolved:[(source:URL,imported:ExportedPhotoImport?)]=[]
+            var missing:[ExportedPhotoImport]=[]
+            var failures:[String]=[]
+            for url in urls {
+                if !ExportedPhotoImport.isExport(url) {resolved.append((url,nil));continue}
+                do {
+                    let imported=try ExportedPhotoImport(image:url)
+                    let linked=associated.filter{$0.0==imported.image}.map{$0.1}
+                    if let source=imported.resolve(known:known,associated:linked) {resolved.append((source,imported))}
+                    else {missing.append(imported)}
+                } catch {failures.append(url.lastPathComponent+": "+error.localizedDescription)}
+            }
+            DispatchQueue.main.async {
+                for imported in missing {
+                    let panel=NSOpenPanel()
+                    panel.title="Locate Original RAW"
+                    panel.message="Locate "+imported.sourceName+" for "+imported.image.lastPathComponent
+                    panel.canChooseFiles=true;panel.canChooseDirectories=false;panel.allowsMultipleSelection=false
+                    panel.directoryURL=imported.image.deletingLastPathComponent()
+                    if panel.runModal() == .OK,let source=panel.url {
+                        if imported.matchesSource(source) {resolved.append((source,imported))}
+                        else {failures.append("Expected "+imported.sourceName+"; the selected file was not used.")}
+                    }
+                }
+                self.applyReopenedExports(resolved)
+                if !failures.isEmpty {self.error=failures.joined(separator:"\n")}
+            }
+        }
+        return true
+    }
+    private func applyReopenedExports(_ items:[(source:URL,imported:ExportedPhotoImport?)]) {
+        guard !items.isEmpty else{return}
+        // If a RAW is loading, defer the whole import rather than modifying its
+        // settings mid-development. The next main-queue check is inexpensive.
+        if busy {
+            DispatchQueue.main.asyncAfter(deadline:.now()+0.2) {self.applyReopenedExports(items)}
+            return
+        }
+        let result=filmstrip.append(items.map(\.source),initialState:editState)
+        guard let first=result.ids.first else{return}
+        filmstrip.selectOnly(first)
+        for item in items {
+            guard let imported=item.imported,
+                  let entry=filmstrip.entries.first(where:{$0.source==item.source.standardizedFileURL}) else{continue}
+            let state=imported.state,id=entry.id
+            if id==filmstrip.selectedID {
+                let before=editState
+                restoreEdit(state)
+                historyBoundary();recordEdit(before);historyBoundary()
+            }
+            filmstrip.applyImportedState(state,to:id,at:ProcessInfo.processInfo.systemUptime)
+            filmstripThumbnails[id,default:FilmstripThumbnail()].exportedURL=imported.image
+            filmstripThumbnails[id,default:FilmstripThumbnail()].renderState.restorePreviouslyRendered()
+            filmstripThumbnails[id,default:FilmstripThumbnail()].preview=nil
+            filmstripThumbnails[id,default:FilmstripThumbnail()].exported=nil
+            queueStoredExportThumbnail(id:id,url:imported.image)
+            if id != filmstrip.selectedID {queueBackgroundPreview(entry,state:state)}
+            else {schedule(delay:0)}
+        }
+        selectFilmstrip(first)
+        // Older builds may have incorrectly queued the exported image as RAW.
+        // Remove that duplicate reference, never the original or exported file.
+        for item in items {
+            guard let imported=item.imported,
+                  let legacy=filmstrip.entries.first(where:{$0.source==imported.image}),
+                  legacy.id != filmstrip.selectedID else{continue}
+            cancelBackgroundPreview(legacy.id)
+            filmstrip.removeInactive(legacy.id)
+            filmstripThumbnails.removeValue(forKey:legacy.id)
+        }
+        for entry in result.added where entry.id != filmstrip.selectedID {queueOriginalThumbnail(entry)}
+        if let selected=items.first(where:{$0.source.standardizedFileURL==filmstrip.entries.first(where:{$0.id==first})?.source})?.imported {
+            lastJPEG=selected.image;lastOutput=selected.image.deletingLastPathComponent()
+        }
+        persistSettings()
+    }
+    private func restoreFilmstrip(_ saved:PersistedFilmstrip,requestedURL:URL?) {
+        let availableRecords=saved.entries.filter{$0.source.isFileURL && FileManager.default.fileExists(atPath:$0.source.path)}
+        let entries=availableRecords.map {record in
+            var state=record.state
+            state.advanced.migrateCurves()
+            state.advanced.syncFavorites(hdrStrength:state.controls.hdr)
+            return FilmstripSession<EditState>.Entry(id:record.id,source:record.source.standardizedFileURL,
+                state:state,opened:record.opened)
+        }
+        filmstrip.restoreEntries(entries)
+        for record in availableRecords {
+            var thumbnail=FilmstripThumbnail()
+            if record.rendered {thumbnail.renderState.restorePreviouslyRendered()}
+            thumbnail.exportedURL=record.exportedURL
+            filmstripThumbnails[record.id]=thumbnail
+            if let url=record.exportedURL,FileManager.default.fileExists(atPath:url.path) {
+                queueStoredExportThumbnail(id:record.id,url:url)
+            }
+        }
+        let available=filmstrip.entries
+        if let requestedURL=requestedURL {_=queueRawFiles([requestedURL])}
+        else if let preferred=available.first(where:{$0.id==saved.selectedID}) ?? available.first {
+            selectFilmstrip(preferred.id)
+        }
+        else {UserDefaults.standard.removeObject(forKey:"lastRaw")}
+        for entry in available where entry.id != filmstrip.selectedID {
+            queueOriginalThumbnail(entry)
+            if entry.opened {queueBackgroundPreview(entry,state:entry.state)}
+        }
+    }
+    /// Check source references off the main queue; no files are deleted.
+    func checkMissingPhotos() {
+        if !busy,!exporting,!pendingCarouselRemovals.isEmpty {
+            let pending=pendingCarouselRemovals
+            pendingCarouselRemovals.removeAll()
+            removeCarouselPhotos(pending)
+        }
+        guard !checkingAvailability,!busy,!exporting,!filmstrip.entries.isEmpty else{return}
+        checkingAvailability=true
+        let sources=filmstrip.entries.map{($0.id,$0.source)}
+        availabilityQueue.async {
+            let missing=Set(sources.filter{!FileManager.default.fileExists(atPath:$0.1.path)}.map{$0.0})
+            DispatchQueue.main.async {
+                self.checkingAvailability=false
+                self.removeCarouselPhotos(missing)
+            }
+        }
+    }
+    func removeSelectedPhotos() {
+        let selected=filmstrip.selectedIDs
+        guard !selected.isEmpty else{return}
+        if busy || exporting {pendingCarouselRemovals.formUnion(selected);return}
+        removeCarouselPhotos(selected)
+    }
+    private func removeCarouselPhotos(_ candidates:Set<UUID>) {
+        guard !busy,!exporting else{return}
+        let missing=Set(filmstrip.entries.filter{candidates.contains($0.id)}.map(\.id))
+        guard !missing.isEmpty else{return}
+        let activeRemoved=filmstrip.selectedID.map{missing.contains($0)} ?? false
+        let replacement=filmstrip.remove(missing)
+        for id in missing {
+            cancelBackgroundPreview(id)
+            previewCache.remove(id)
+            filmstripThumbnails.removeValue(forKey:id)
+        }
+        if let pending=pendingFilmstripSelection,missing.contains(pending) {pendingFilmstripSelection=nil}
+        if activeRemoved {
+            generation+=1;renderDebouncer.cancel();needsRender=false;loaded=false;ready=false
+            photo=nil;originalPhoto=nil;sourceURL=nil;cancelComparison()
+            rawWidth=0;rawHeight=0;originalBytes=0;outputSizes=[:];sizesExact=false;sizesPending=false
+            rawDevelopmentMS=nil;rawDevelopmentCached=false;previewMS=nil;previewEncodeMS=nil;previewFormat=""
+            history=EditHistory<EditState>();publishHistoryAvailability()
+            name="No RAW selected";status="Drop file here"
+            UserDefaults.standard.removeObject(forKey:"lastRaw")
+            if let next=replacement {selectFilmstrip(next)}
+        }
+        persistSettings()
+    }
+    func selectAllPhotos() {filmstrip.selectAll()}
+    func switchPhoto(_ direction:Int) {
+        if let next=filmstrip.neighbor(from:pendingFilmstripSelection ?? filmstrip.selectedID,direction:direction) {
+            selectFilmstrip(next)
+        }
+    }
+    func selectFilmstrip(_ id:UUID,preserveSelection:Bool=false,range:Bool=false) {
+        guard let entry=filmstrip.entries.first(where:{$0.id==id}) else{return}
+        if !FileManager.default.fileExists(atPath:entry.source.path) {removeCarouselPhotos([id]);return}
+        if !preserveSelection {
+            if range {filmstrip.selectRange(to:id)} else {filmstrip.selectOnly(id)}
+        }
+        if busy {
+            pendingFilmstripSelection=id == filmstrip.selectedID ? nil:id
+            return
+        }
+        pendingFilmstripSelection=nil
+        if id==filmstrip.selectedID {
+            if !ready,let entry=filmstrip.entries.first(where:{$0.id==id}) {load(entry.source)}
+            return
+        }
+        let previous=filmstrip.selectedID
+        let before=editState
+        guard let entry=filmstrip.select(id,storing:before,history:history) else{return}
+        if let previous=previous,let old=filmstrip.entries.first(where:{$0.id==previous}),
+           filmstripThumbnails[previous]?.renderState.phase != .complete {
+            queueBackgroundPreview(old,state:before)
+        }
+        cancelBackgroundPreview(id)
+        loaded=false;renderDebouncer.cancel();needsRender=false
+        history=entry.history
+        if previous != nil || entry.state != before {restoreEdit(entry.state)}
+        else {publishHistoryAvailability()}
+        load(entry.source)
+        persistSettings()
+    }
+    private func selectPendingFilmstrip()->Bool {
+        guard let id=pendingFilmstripSelection else{return false}
+        pendingFilmstripSelection=nil
+        guard id != filmstrip.selectedID else{return false}
+        selectFilmstrip(id,preserveSelection:true)
+        return true
     }
     private var history=EditHistory<EditState>()
     @Published private(set) var canUndo=false
@@ -102,11 +448,13 @@ final class Model: ObservableObject {
         history.record(before,after:editState,at:ProcessInfo.processInfo.systemUptime,tracking:NSEvent.pressedMouseButtons & 1 != 0)
         publishHistoryAvailability()
     }
-    private func atomicEdit(_ action:()->Void) {
+    private func atomicEdit(replaceSelected:Bool=false,_ action:()->Void) {
         let before=editState
         historyBoundary();applyingHistory=true
         action()
-        applyingHistory=false;recordEdit(before);historyBoundary();persistSettings()
+        applyingHistory=false;recordEdit(before);historyBoundary()
+        syncSelectedEdits(before:before,after:editState,replace:replaceSelected)
+        persistSettings()
     }
     private func restoreEdit(_ state:EditState) {
         applyingHistory=true
@@ -130,6 +478,39 @@ final class Model: ObservableObject {
             if event.type == .leftMouseDown || (event.type == .scrollWheel && event.phase == .began) {self.historyBoundary();return event}
             if event.type == .keyDown {
                 let modifiers=event.modifierFlags.intersection([.command,.shift,.option,.control])
+                if modifiers == .command,(event.keyCode==123 || event.keyCode==124),!self.filmstrip.entries.isEmpty {
+                    if let responder=NSApp.keyWindow?.firstResponder as? NSTextView,responder.isEditable{return event}
+                    self.switchPhoto(event.keyCode==123 ? -1:1)
+                    return nil
+                }
+                if (event.keyCode==51 || event.keyCode==117),
+                   modifiers.isEmpty || modifiers == .command,
+                   !self.filmstrip.selectedIDs.isEmpty {
+                    if let responder=NSApp.keyWindow?.firstResponder as? NSTextView,responder.isEditable{return event}
+                    if !event.isARepeat {self.removeSelectedPhotos()}
+                    return nil
+                }
+                if event.keyCode==53,modifiers.isEmpty,self.imageFullscreen {
+                    if !event.isARepeat {self.exitImageFullscreen()}
+                    return nil
+                }
+                if event.charactersIgnoringModifiers?.lowercased()=="x",modifiers == .command,
+                   self.photo != nil, self.previewZoom.view?.window===NSApp.keyWindow {
+                    if !self.imageFullscreen,let responder=NSApp.keyWindow?.firstResponder as? NSTextView,responder.isEditable{return event}
+                    if !event.isARepeat {self.toggleImageFullscreen()}
+                    return nil
+                }
+                if modifiers == .command,let key=event.charactersIgnoringModifiers?.lowercased(),
+                   ["c","v"].contains(key),!self.filmstrip.entries.isEmpty {
+                    if let responder=NSApp.keyWindow?.firstResponder as? NSTextView,responder.isEditable{return event}
+                    if key=="c" {self.copyPhotoSettings();return nil}
+                    if self.canPastePhotoSettings {self.pastePhotoSettings();return nil}
+                }
+                if event.charactersIgnoringModifiers?.lowercased()=="a",modifiers == .command,
+                   !self.filmstrip.entries.isEmpty {
+                    if let responder=NSApp.keyWindow?.firstResponder as? NSTextView,responder.isEditable{return event}
+                    self.selectAllPhotos();return nil
+                }
                 if event.charactersIgnoringModifiers?.lowercased()=="z",modifiers == .command || modifiers == [.command,.shift] {
                     if let responder=NSApp.keyWindow?.firstResponder as? NSTextView,responder.isEditable{return event}
                     if modifiers.contains(.shift) {self.redo()} else {self.undo()}
@@ -144,17 +525,45 @@ final class Model: ObservableObject {
         if let monitor=historyMonitor {NSEvent.removeMonitor(monitor);historyMonitor=nil}
     }
     @Published var savedProfiles:[SavedSettings]=[]
+    private var profileLocations:[UUID:URL]=[:]
     @Published var activeSavedProfile:UUID?
+    @Published private(set) var lastUnsaved:UnsavedSettings?
     @Published var savingProfile=false
     @Published var profileMessage=""
     var profileFolder:URL {
         FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support/SS Photo Lab/Saved Settings",isDirectory:true)
     }
+    private var selectedPreset:SavedSettings? {
+        if activeSavedProfile==SavedSettings.defaultID || activeSavedProfile==nil {return .neutral}
+        return savedProfiles.first(where:{$0.id==activeSavedProfile}) ??
+            (activeSavedProfile==SavedSettings.learnedID ? .learned:nil)
+    }
+    var selectedProfileName:String {
+        if activeSavedProfile==UnsavedSettings.selectionID {return UnsavedSettings.name}
+        return selectedPreset?.name ?? "Save Settings"
+    }
     var activeProfileName:String {
-        guard let p=savedProfiles.first(where:{$0.id==activeSavedProfile}) else {return "Custom settings"}
-        var a=advanced;a.syncFavorites(hdrStrength:controls.hdr)
-        var saved=p.advanced;saved.syncFavorites(hdrStrength:p.controls.hdr)
-        return p.controls==controls && saved==a ? p.name:p.name+" · modified"
+        if activeSavedProfile==UnsavedSettings.selectionID {return UnsavedSettings.name}
+        guard let p=selectedPreset else{return "Custom settings"}
+        let saved=UnsavedSettings(controls:p.controls,advanced:p.advanced,editTouched:false,curvesTouched:false)
+        return saved.matches(controls:controls,advanced:advanced) ? p.name:p.name+" · modified"
+    }
+    private func rememberUnsaved() {
+        if activeSavedProfile != UnsavedSettings.selectionID,
+           let preset=selectedPreset,
+           UnsavedSettings(controls:preset.controls,advanced:preset.advanced,editTouched:false,curvesTouched:false).matches(controls:controls,advanced:advanced) {return}
+        let snapshot=UnsavedSettings(controls:controls,advanced:advanced,editTouched:editTouched,curvesTouched:curvesTouched)
+        if lastUnsaved != snapshot {lastUnsaved=snapshot}
+    }
+    func loadLastUnsaved() {
+        guard let snapshot=lastUnsaved else{return}
+        atomicEdit {
+            controls=snapshot.controls;advanced=snapshot.advanced
+            activeSavedProfile=UnsavedSettings.selectionID
+            editTouched=snapshot.editTouched;curvesTouched=snapshot.curvesTouched
+            UserDefaults.standard.set(UnsavedSettings.selectionID.uuidString,forKey:"savedProfileID")
+        }
+        profileMessage="Loaded "+UnsavedSettings.name
     }
     func loadLibrary() {
         do {
@@ -166,6 +575,7 @@ final class Model: ObservableObject {
                 if let data=try? Data(contentsOf:dir.appendingPathComponent("settings.json")),var item=try? JSONDecoder().decode(SavedSettings.self,from:data) {
                     item.advanced.migrateCurves()
                     profiles.append(item)
+                    profileLocations[item.id]=dir
                 }
             }
             profiles.sort{$0.created<$1.created}
@@ -180,7 +590,7 @@ final class Model: ObservableObject {
         let next={ [weak self] in self?.ensureBuiltIns(remaining) }
         let fm=FileManager.default
         if let existing=savedProfiles.first(where:{$0.id==candidate.id}) {
-            let folder=profileFolder.appendingPathComponent(existing.folderName)
+            let folder=profileLocations[existing.id] ?? profileFolder.appendingPathComponent(existing.folderName)
             if !fm.fileExists(atPath:folder.appendingPathComponent("PIPELINE_PRESET.json").path) {
                 compileProfile(existing,folder:folder,select:false,insert:false,completion:{next()})
             } else {next()}
@@ -190,7 +600,7 @@ final class Model: ObservableObject {
     }
     func loadProfile(_ profile:SavedSettings) {
         var a=profile.advanced;a.migrateCurves();a.syncFavorites(hdrStrength:profile.controls.hdr)
-        atomicEdit {
+        atomicEdit(replaceSelected:true) {
             controls=profile.controls;advanced=a
             activeSavedProfile=profile.id
             editTouched=false;curvesTouched=false
@@ -198,21 +608,71 @@ final class Model: ObservableObject {
         }
         profileMessage="Loaded "+profile.name
     }
-    func saveCurrent(_ name:String) {
-        let title=name.trimmingCharacters(in:.whitespacesAndNewlines)
-        guard !title.isEmpty else{return}
-        var a=advanced;a.migrateCurves();a.syncFavorites(hdrStrength:controls.hdr)
-        saveProfile(SavedSettings(id:UUID(),name:title,created:Date(),controls:controls,advanced:a),select:true)
+    func importSettings(from url:URL) {
+        guard !busy && !exporting else{return}
+        let isDirectory=(try? url.resourceValues(forKeys:[.isDirectoryKey]).isDirectory)==true
+        let settingsURL=isDirectory ? url.appendingPathComponent("settings.json"):url
+        let targetID=filmstrip.selectedID
+        profileQueue.async {
+            do {
+                let data=try Data(contentsOf:settingsURL)
+                if settingsURL.lastPathComponent.lowercased().hasSuffix(".photolab.json") {
+                    let sidecar=try JSONDecoder().decode(PhotoLabSidecar.self,from:data)
+                    guard sidecar.photoLabSidecarVersion==1 else {
+                        throw NSError(domain:"PhotoLab",code:6,userInfo:[NSLocalizedDescriptionKey:"Unsupported Photo Lab sidecar version"])
+                    }
+                    var snapshot=sidecar.editorSettings
+                    snapshot.advanced.migrateCurves()
+                    snapshot.advanced.syncFavorites(hdrStrength:snapshot.controls.hdr)
+                    DispatchQueue.main.async {
+                        guard !self.busy && !self.exporting,self.filmstrip.selectedID==targetID else{return}
+                        self.atomicEdit(replaceSelected:true) {
+                            self.controls=snapshot.controls;self.advanced=snapshot.advanced
+                            self.activeSavedProfile=UnsavedSettings.selectionID
+                            self.editTouched=snapshot.editTouched;self.curvesTouched=snapshot.curvesTouched
+                            UserDefaults.standard.set(UnsavedSettings.selectionID.uuidString,forKey:"savedProfileID")
+                        }
+                        self.historyRevision+=1
+                    }
+                } else {
+                    let legacy=try JSONDecoder().decode(SavedSettings.self,from:data)
+                    DispatchQueue.main.async {
+                        guard !self.busy && !self.exporting,self.filmstrip.selectedID==targetID else{return}
+                        self.loadProfile(legacy);self.historyRevision+=1
+                    }
+                }
+            } catch {DispatchQueue.main.async {self.error="Cannot load settings: "+error.localizedDescription}}
+        }
     }
-    func saveProfile(_ item:SavedSettings,select:Bool,completion:(()->Void)?=nil) {
+    func openSettings() {
+        guard !busy && !exporting else{return}
+        let panel=NSOpenPanel()
+        panel.title="Load Photo Lab Settings"
+        panel.message="Choose an exported .photolab.json sidecar or a legacy settings folder."
+        panel.canChooseFiles=true;panel.canChooseDirectories=true;panel.allowsMultipleSelection=false
+        panel.allowedContentTypes=[.json,.directory]
+        if panel.runModal() == .OK,let url=panel.url {importSettings(from:url)}
+    }
+    func saveProfile(_ item:SavedSettings,select:Bool,destination:URL?=nil,completion:(()->Void)?=nil) {
         guard !savingProfile else{return}
         do {
-            let dir=profileFolder.appendingPathComponent(item.folderName,isDirectory:true)
-            try FileManager.default.createDirectory(at:dir,withIntermediateDirectories:false)
-            compileProfile(item,folder:dir,select:select,insert:true,completion:completion)
+            let fm=FileManager.default
+            let canonical=profileFolder.appendingPathComponent(item.folderName,isDirectory:true)
+            let dir=destination ?? canonical
+            guard !fm.fileExists(atPath:dir.path) else {
+                error="Choose a new settings folder name. Existing files and folders are not overwritten."
+                return
+            }
+            try fm.createDirectory(at:dir,withIntermediateDirectories:false)
+            let parent=dir.deletingLastPathComponent().resolvingSymlinksInPath().standardizedFileURL
+            let library=profileFolder.resolvingSymlinksInPath().standardizedFileURL
+            // Keep presets saved elsewhere in the local library as well, so
+            // the dropdown survives restarts and unavailable external volumes.
+            let libraryCopy=parent != library || dir.lastPathComponent.hasPrefix(".") ? canonical:nil
+            compileProfile(item,folder:dir,select:select,insert:true,libraryCopy:libraryCopy,completion:completion)
         } catch {self.error="Cannot save profile: "+error.localizedDescription}
     }
-    func compileProfile(_ item:SavedSettings,folder:URL,select:Bool,insert:Bool,completion:(()->Void)?=nil) {
+    func compileProfile(_ item:SavedSettings,folder:URL,select:Bool,insert:Bool,libraryCopy:URL?=nil,completion:(()->Void)?=nil) {
         savingProfile=true
         profileQueue.async {
             do {
@@ -222,11 +682,14 @@ final class Model: ObservableObject {
                 if insert {
                     let encoder=JSONEncoder();encoder.outputFormatting=[.prettyPrinted,.sortedKeys]
                     try encoder.encode(item).write(to:folder.appendingPathComponent("settings.json"),options:[.atomic])
+                    if let libraryCopy=libraryCopy {try FileManager.default.copyItem(at:folder,to:libraryCopy)}
                 }
                 DispatchQueue.main.async {
                     if insert {self.savedProfiles.append(item);self.savedProfiles.sort{$0.created<$1.created}}
                     if select {
                         self.activeSavedProfile=item.id;UserDefaults.standard.set(item.id.uuidString,forKey:"savedProfileID")
+                        // A successfully saved snapshot is no longer unsaved.
+                        if self.lastUnsaved?.matches(controls:item.controls,advanced:item.advanced)==true {self.lastUnsaved=nil}
                         if self.controls.editMatches(item.controls) && self.advanced.editMatches(item.advanced) {self.editTouched=false}
                         if self.advanced.curvesMatch(item.advanced) {self.curvesTouched=false}
                         self.persistSettings()
@@ -240,18 +703,35 @@ final class Model: ObservableObject {
     func showProfileFolder() {
         NSWorkspace.shared.open(profileFolder)
     }
-    private let settingsWriter=SettingsWriter()
-    func flushSettings(){settingsWriter.flush()}
+    private var filmstripPersistenceEnabled=true
+    private lazy var settingsWriter=SettingsWriter(filmstripURL:PersistedFilmstrip.localURL,onFilmstripError:{[weak self] error in
+        DispatchQueue.main.async {self?.error="Cannot remember carousel: "+error.localizedDescription}
+    })
+    func flushSettings(){persistSettings();settingsWriter.flush()}
+    private func filmstripSnapshot()->PersistedFilmstrip {
+        let records=filmstrip.entries.map {entry in
+            let thumbnail=filmstripThumbnails[entry.id]
+            return PersistedFilmstrip.Record(id:entry.id,source:entry.source,
+                state:entry.id==filmstrip.selectedID ? editState:entry.state,
+                opened:entry.opened,exportedURL:thumbnail?.exportedURL,rendered:thumbnail?.rendered ?? false)
+        }
+        return PersistedFilmstrip(entries:records,selectedID:filmstrip.selectedID)
+    }
     private func persistSettings() {
         guard historyEnabled else{return}
-        settingsWriter.submit(.init(controls:controls,advanced:advanced,editTouched:editTouched,curvesTouched:curvesTouched))
+        rememberUnsaved()
+        settingsWriter.submit(.init(controls:controls,advanced:advanced,editTouched:editTouched,curvesTouched:curvesTouched,
+            lastUnsaved:lastUnsaved,filmstrip:filmstripPersistenceEnabled ? filmstripSnapshot():nil))
     }
     @Published var controls = Controls() {
         didSet {
             guard oldValue != controls else{return}
             let before=EditState(controls:oldValue,advanced:advanced,profile:activeSavedProfile,editTouched:editTouched,curvesTouched:curvesTouched)
             markTouched(before);recordEdit(before)
-            if !applyingHistory {persistSettings()}
+            if !applyingHistory {
+                syncSelectedEdits(before:before,after:editState)
+                persistSettings()
+            }
             schedule()
         }
     }
@@ -260,49 +740,89 @@ final class Model: ObservableObject {
             guard oldValue != advanced else{return}
             let before=EditState(controls:controls,advanced:oldValue,profile:activeSavedProfile,editTouched:editTouched,curvesTouched:curvesTouched)
             markTouched(before);recordEdit(before)
-            if !applyingHistory {persistSettings()}
+            if !applyingHistory {
+                syncSelectedEdits(before:before,after:editState)
+                persistSettings()
+            }
             schedule()
         }
     }
+    @Published private(set) var imageFullscreen=false
+    private weak var presentationWindow:NSWindow?
+    private var presentationEnteredNativeFullscreen=false
+    private var presentationTransitioning=false
+
+    func toggleImageFullscreen() {
+        if imageFullscreen {exitImageFullscreen();return}
+        guard photo != nil,let window=previewZoom.view?.window,
+              window===NSApp.keyWindow,window.attachedSheet==nil else{return}
+        presentationWindow=window
+        presentationEnteredNativeFullscreen = !window.styleMask.contains(.fullScreen)
+        presentationTransitioning=presentationEnteredNativeFullscreen
+        previewZoom.select(.fit)
+        imageFullscreen=true
+        window.makeFirstResponder(nil)
+        if presentationEnteredNativeFullscreen {window.toggleFullScreen(nil)}
+    }
+
+    func exitImageFullscreen() {
+        guard imageFullscreen,!presentationTransitioning else{return}
+        let window=presentationWindow
+        let shouldExitNative=presentationEnteredNativeFullscreen && window?.styleMask.contains(.fullScreen)==true
+        imageFullscreen=false
+        presentationEnteredNativeFullscreen=false
+        presentationWindow=nil
+        if shouldExitNative {window?.toggleFullScreen(nil)}
+    }
+
+    func presentationDidEnterNative(_ notification:Notification) {
+        if notification.object as? NSWindow === presentationWindow {presentationTransitioning=false}
+    }
+
+    func presentationDidExitNative(_ notification:Notification) {
+        guard notification.object as? NSWindow === presentationWindow else{return}
+        presentationTransitioning=false;presentationEnteredNativeFullscreen=false
+        presentationWindow=nil;imageFullscreen=false
+    }
+
     @Published var photo: NSImage?
-    struct Reference { let image: NSImage; let name: String }
-    @Published var references: [Reference?] = [nil, nil]
-    private var referenceRequests=[UUID(),UUID()]
-    @Published var referenceSlot = 0 {
-        didSet { UserDefaults.standard.set(referenceSlot, forKey: "referenceSlot") }
-    }
-    var reference: NSImage? { references[referenceSlot]?.image }
-    var referenceName: String { references[referenceSlot]?.name ?? "Choose Reference \(referenceSlot == 0 ? "A" : "B")" }
-    var hasReference: Bool { references.contains { $0 != nil } }
-    enum ViewMode: String, CaseIterable { case split, single }
-    @Published var viewMode: ViewMode = .single {
-        didSet {
-            UserDefaults.standard.set(viewMode.rawValue,forKey:"viewMode")
-            if viewMode != .single { singleShowsReference=false }
-        }
-    }
-    @Published var singleShowsReference = false
+    @Published private(set) var originalPhoto:NSImage?
+    @Published private(set) var showsOriginal = false
+    private var comparisonShortcut=ComparisonShortcut()
     private var spaceMonitor: Any?
     private var focusObservers: [NSObjectProtocol] = []
+    private func updateComparison() {
+        if showsOriginal != comparisonShortcut.showing {
+            showsOriginal=comparisonShortcut.showing
+        }
+    }
+    private func cancelComparison() {
+        comparisonShortcut.cancel()
+        updateComparison()
+    }
     func installSpaceMonitor() {
         guard spaceMonitor == nil else { return }
         spaceMonitor = NSEvent.addLocalMonitorForEvents(matching:[.keyDown,.keyUp]) { [weak self] event in
-            guard let self=self, event.keyCode == 49 else { return event }
+            guard let self=self, event.keyCode == 49 || event.charactersIgnoringModifiers == " " else {return event}
             if event.type == .keyUp {
-                if self.singleShowsReference {
-                    self.singleShowsReference=false
-                    return nil
-                }
-                return event
+                guard self.comparisonShortcut.isPressed else{return event}
+                self.comparisonShortcut.keyUp()
+                self.updateComparison()
+                return nil
             }
-            guard self.viewMode == .single, self.reference != nil, NSApp.modalWindow == nil,
-                  event.modifierFlags.intersection([.command,.control,.option,.shift]).isEmpty else { return event }
-            if !event.isARepeat { self.singleShowsReference=true }
+            guard self.originalPhoto != nil, NSApp.modalWindow == nil,
+                  NSApp.keyWindow?.attachedSheet==nil,NSApp.keyWindow?.sheetParent==nil,
+                  event.modifierFlags.intersection([.command,.control,.option,.shift]).isEmpty else {return event}
+            if let responder=NSApp.keyWindow?.firstResponder as? NSTextView,responder.isEditable {return event}
+            if !event.isARepeat {
+                self.comparisonShortcut.keyDown()
+                self.updateComparison()
+            }
             return nil
         }
         for name in [NSApplication.didResignActiveNotification, NSWindow.didResignKeyNotification] {
             focusObservers.append(NotificationCenter.default.addObserver(forName:name,object:nil,queue:.main) { [weak self] _ in
-                self?.singleShowsReference=false
+                self?.cancelComparison()
             })
         }
     }
@@ -310,10 +830,10 @@ final class Model: ObservableObject {
         if let monitor=spaceMonitor { NSEvent.removeMonitor(monitor);spaceMonitor=nil }
         for observer in focusObservers { NotificationCenter.default.removeObserver(observer) }
         focusObservers.removeAll()
-        singleShowsReference=false
+        cancelComparison()
     }
     @Published var name = "No RAW selected"
-    @Published var status = "Open a CR3 to start"
+    @Published var status = "Drop a RAW file to start"
     @Published var busy = false
     @Published var ready = false
     @Published var exporting = false
@@ -361,20 +881,46 @@ final class Model: ObservableObject {
     @Published var sizesExact=false
     // True only while the current preview is actually being processed, never while debouncing.
     @Published var sizesPending=false
-    private(set) var previewCompletionWasSuccessful=false
-    @Published var targetDimensions=""
+    @Published var rawDevelopmentMS:Int?=nil
+    @Published var rawDevelopmentCached=false
     @Published var previewMS:Int?=nil
     @Published var previewEncodeMS:Int?=nil
     private struct RenderKey:Equatable {
+        let source:URL?
         let controls:Controls
         let advanced:AdvancedSettings
+    }
+    private func renderKey(source:URL,state:EditState)->RenderKey {
+        RenderKey(source:source,controls:state.controls,advanced:state.advanced.renderIdentity)
+    }
+    private static func cachedRender(key:RenderKey,data:Data,response:[String:Any])->PreviewCache<RenderKey>.Render {
+        .init(key:key,data:data,sizes:(response["sizes"] as? [String:NSNumber] ?? [:]).mapValues{$0.int64Value},
+            format:response["preview_format"] as? String ?? "",
+            originalBytes:(response["original_bytes"] as? NSNumber)?.int64Value ?? 0,
+            developmentMS:(response["development_ms"] as? NSNumber)?.intValue,
+            developmentCached:response["development_cached"] as? Bool ?? false,
+            previewMS:(response["ms"] as? NSNumber)?.intValue,
+            encodeMS:(response["encode_ms"] as? NSNumber)?.intValue)
+    }
+    private func showCachedRender(_ render:PreviewCache<RenderKey>.Render,image:NSImage) {
+        photo=image
+        originalBytes=render.originalBytes
+        if let exported=exportTimings.last(where:{$0.key==render.key}) {
+            outputSizes=exported.sizes;sizesExact=true
+        } else {outputSizes=render.sizes;sizesExact=false}
+        previewFormat=render.format
+        rawDevelopmentMS=render.developmentMS;rawDevelopmentCached=render.developmentCached
+        previewMS=render.previewMS;previewEncodeMS=render.encodeMS
+        sizesPending=false
+        status=render.format=="jpeg_sdr_fallback" ? "HDR unavailable · SDR fallback":"Encoded preview"
     }
     private struct ExportTiming {
         let key:RenderKey
         let ms:Int
+        let sizes:[String:Int64]
     }
     @Published private var exportTimings:[ExportTiming]=[]
-    private var timingKey:RenderKey {RenderKey(controls:controls,advanced:advanced.renderIdentity)}
+    private var timingKey:RenderKey {RenderKey(source:sourceURL,controls:controls,advanced:advanced.renderIdentity)}
     var exportMS:Int? {
         guard !exportTimings.isEmpty else{return nil}
         let key=timingKey
@@ -382,16 +928,26 @@ final class Model: ObservableObject {
     }
     func acceptSizes(_ response:[String:Any],exact:Bool) {
         if let n=response["original_bytes"] as? NSNumber {originalBytes=n.int64Value}
-        if exact || !sizesExact {
+        if exact {
             if let d=response["sizes"] as? [String:NSNumber] {outputSizes=d.mapValues{$0.int64Value}}
-            if let w=response["target_width"],let h=response["target_height"] {targetDimensions="\(w) × \(h)"}
+            sizesExact=true
+        } else {
+            if let exported=exportTimings.last(where:{$0.key==timingKey}) {
+                outputSizes=exported.sizes;sizesExact=true
+            } else if !sizesExact,let d=response["sizes"] as? [String:NSNumber] {outputSizes=d.mapValues{$0.int64Value}}
+            sizesPending=false
         }
-        if exact {sizesExact=true} else {sizesPending=false}
         if let s=response["preview_format"] as? String {previewFormat=s}
-        if !exact {previewMS=(response["ms"] as? NSNumber)?.intValue;previewEncodeMS=(response["encode_ms"] as? NSNumber)?.intValue}
+        if !exact {
+            previewMS=(response["ms"] as? NSNumber)?.intValue
+            previewEncodeMS=(response["encode_ms"] as? NSNumber)?.intValue
+            if let n=response["development_ms"] as? NSNumber {rawDevelopmentMS=n.intValue}
+            rawDevelopmentCached=response["development_cached"] as? Bool ?? false
+        }
     }
     private let previewQueue=DispatchQueue(label:"PhotoLab.preview",qos:.userInitiated)
     private let exportQueue=DispatchQueue(label:"PhotoLab.export",qos:.utility)
+    private var exportSession=ExportSession()
     private let profileQueue=DispatchQueue(label:"PhotoLab.profiles",qos:.utility)
     private var previewWorker:Worker?
     private var sourceURL:URL?
@@ -405,85 +961,105 @@ final class Model: ObservableObject {
         guard first else { return }; first = false
         let args = ProcessInfo.processInfo.arguments
         let defaults = UserDefaults.standard
-        for slot in 0...1 {
-            if let path = defaults.string(forKey:"referencePath\(slot)") {
-                setReference(URL(fileURLWithPath:path),slot:slot,select:false,quiet:true)
-            }
+        if let data=defaults.data(forKey:"lastUnsavedSettings"),var snapshot=try? JSONDecoder().decode(UnsavedSettings.self,from:data) {
+            snapshot.advanced.migrateCurves()
+            snapshot.advanced.syncFavorites(hdrStrength:snapshot.controls.hdr)
+            lastUnsaved=snapshot
         }
-        referenceSlot = min(1,max(0,defaults.integer(forKey:"referenceSlot")))
         if let encoded=defaults.data(forKey:"controls"),let saved=try? JSONDecoder().decode(Controls.self,from:encoded) { controls=saved }
         if args.count > 4, let data=args[4].data(using:.utf8),let saved=try? JSONDecoder().decode(Controls.self,from:data) { controls=saved }
         if let data=defaults.data(forKey:"advanced"),var saved=try? JSONDecoder().decode(AdvancedSettings.self,from:data) { saved.migrateCurves();saved.syncFavorites(hdrStrength:controls.hdr);advanced=saved }
         loadLibrary()
-        viewMode = ViewMode(rawValue:defaults.string(forKey:"viewMode") ?? "") ?? .single
-        if args.count > 1, FileManager.default.fileExists(atPath: args[1]) {
-            load(URL(fileURLWithPath: args[1]))
-        } else if let path=defaults.string(forKey:"lastRaw"),FileManager.default.fileExists(atPath:path) {
-            load(URL(fileURLWithPath:path))
-        }
-        for slot in 0...1 where args.count > slot+2 {
-            let path=args[slot+2]
-            setReference(URL(fileURLWithPath:path),slot:slot,select:false,quiet:true)
-        }
-        if args.count > 2 && defaults.object(forKey:"referenceSlot") == nil { referenceSlot=0 }
         let current=savedProfiles.first(where:{$0.id==activeSavedProfile}) ?? (activeSavedProfile==SavedSettings.learnedID ? .learned:.neutral)
         editTouched=defaults.object(forKey:"editTouched") as? Bool ?? (!controls.editMatches(current.controls) || !advanced.editMatches(current.advanced))
         curvesTouched=defaults.object(forKey:"curvesTouched") as? Bool ?? !advanced.curvesMatch(current.advanced)
+        let requestedURL:URL? = args.count>1 && FileManager.default.fileExists(atPath:args[1]) ? URL(fileURLWithPath:args[1]):nil
+        var restored=false
+        do {
+            if let saved=try settingsWriter.loadFilmstrip(),!saved.entries.isEmpty {
+                restoreFilmstrip(saved,requestedURL:requestedURL)
+                restored=true
+            }
+        } catch {
+            filmstripPersistenceEnabled=false
+            self.error="Cannot restore carousel; the original manifest was preserved. "+error.localizedDescription
+        }
+        if !restored {
+            if let requestedURL=requestedURL {_=queueRawFiles([requestedURL])}
+            else if let path=defaults.string(forKey:"lastRaw"),FileManager.default.fileExists(atPath:path) {
+                _=queueRawFiles([URL(fileURLWithPath:path)])
+            }
+        }
         historyEnabled=true
         persistSettings()
     }
-    func openRaw() {
-        let panel = NSOpenPanel(); panel.title = "Choose a camera RAW photograph"
-        panel.allowsMultipleSelection = false; panel.canChooseDirectories = false
-        if panel.runModal() == .OK, let url = panel.url { load(url) }
-    }
-    func openReference(slot: Int) {
-        let panel = NSOpenPanel(); panel.title = "Choose Reference \(slot == 0 ? "A" : "B")"
-        panel.allowsMultipleSelection = false; panel.canChooseDirectories = false
-        if panel.runModal() == .OK, let url = panel.url { setReference(url,slot:slot) }
-    }
-    func setReference(_ url:URL,slot:Int,select:Bool=true,quiet:Bool=false) {
-        guard (0...1).contains(slot) else{return}
-        let request=UUID();referenceRequests[slot]=request
-        DispatchQueue.global(qos:.userInitiated).async {
-            let image=(try? Data(contentsOf:url)).flatMap{NSImage(data:$0)}
-            DispatchQueue.main.async {
-                guard self.referenceRequests[slot]==request else{return}
-                if let image=image {
-                    self.references[slot]=Reference(image:image,name:url.lastPathComponent)
-                    UserDefaults.standard.set(url.path,forKey:"referencePath\(slot)")
-                    if select {self.referenceSlot=slot}
-                } else if !quiet {self.error="Cannot read reference image."}
-            }
-        }
-    }
-    func load(_ url: URL) {
-        guard !busy && !exporting else { return }
+    private func load(_ url: URL) {
+        guard !busy else {return}
         renderDebouncer.cancel(); needsRender=false; generation += 1; loaded = false; ready = false
-        previewCompletionWasSuccessful=false
-        busy = true; status = "Developing RAW…"; name = url.lastPathComponent; photo = nil
-        outputSizes=[:];originalBytes=0;targetDimensions="";sizesPending=true;sizesExact=false
-        previewMS=nil;previewEncodeMS=nil;exportTimings=[]
-        let snapshot=advanced
+        busy = true; status = "Developing RAW…"; name = url.lastPathComponent
+        let cachedThumbnail=filmstrip.selectedID.flatMap{filmstripThumbnails[$0]}
+        photo=cachedThumbnail?.preview ?? cachedThumbnail?.exported ?? cachedThumbnail?.original
+        originalPhoto=nil;sourceURL=nil;cancelComparison()
+        rawWidth=0;rawHeight=0
+        outputSizes=[:];originalBytes=0;sizesPending=true;sizesExact=false
+        rawDevelopmentMS=nil;rawDevelopmentCached=false;previewMS=nil;previewEncodeMS=nil;previewFormat=""
+        if let itemID=filmstrip.selectedID,let original=previewCache.original(itemID),
+           let neutral=NSImage(data:original.data) {
+            originalPhoto=neutral;sourceURL=url
+            rawWidth=original.width;rawHeight=original.height
+            ready=true;loaded=true;busy=false
+            UserDefaults.standard.set(url.path,forKey:"lastRaw")
+            if let cached=previewCache.matching(itemID,key:timingKey),let image=NSImage(data:cached.data) {
+                showCachedRender(cached,image:image)
+                let revision=filmstripThumbnails[itemID,default:FilmstripThumbnail()].renderState.queue()
+                _=filmstripThumbnails[itemID,default:FilmstripThumbnail()].renderState.complete(revision)
+                return
+            }
+            if let latest=previewCache.latest(itemID) {photo=NSImage(data:latest.data);originalBytes=latest.originalBytes}
+            schedule(delay:0)
+            return
+        }
+        let snapshot=advanced,itemID=filmstrip.selectedID
+        let loadRevision=itemID.map{id in
+            let revision=filmstripThumbnails[id,default:FilmstripThumbnail()].renderState.queue()
+            filmstripThumbnails[id,default:FilmstripThumbnail()].renderState.begin(revision)
+            return revision
+        }
         previewQueue.async {
             do {
                 if self.previewWorker == nil {self.previewWorker=try Worker()}
-                let response=try self.previewWorker!.request(["op":"load","path":url.path,"advanced":snapshot.dictionary])
+                let response=try self.previewWorker!.request(["op":"load","path":url.path,"advanced":snapshot.dictionary,
+                    "original_options":AdvancedSettings.defaults.dictionary["raw_options"] as! [String:Any]])
+                let originalData=(response["original_image"] as? Data)
+                let original=originalData.flatMap{NSImage(data:$0)}
+                let thumb=originalData.flatMap{thumbnailImage(data:$0)}
                 DispatchQueue.main.async {
                     self.loaded = true; self.ready = true; self.busy = false
+                    self.originalPhoto=original
+                    if let itemID=itemID,let data=originalData {
+                        self.previewCache.storeOriginal(.init(data:data,width:response["width"] as? Int ?? 0,height:response["height"] as? Int ?? 0),for:itemID)
+                        if let thumb=thumb {self.filmstripThumbnails[itemID,default:FilmstripThumbnail()].original=thumb}
+                    }
                     self.sourceURL=url
                     UserDefaults.standard.set(url.path,forKey:"lastRaw")
                     if let n=response["original_bytes"] as? NSNumber {self.originalBytes=n.int64Value}
+                    self.rawDevelopmentMS=(response["development_ms"] as? NSNumber)?.intValue
                     self.rawWidth=(response["width"] as? NSNumber)?.intValue ?? 0
                     self.rawHeight=(response["height"] as? NSNumber)?.intValue ?? 0
                     self.status = "RAW \(response["width"] ?? "?") × \(response["height"] ?? "?")"
-                    self.schedule(delay:0)
+                    if !self.selectPendingFilmstrip() {self.schedule(delay:0)}
                 }
-            } catch { DispatchQueue.main.async { self.busy=false; self.error=error.localizedDescription; self.status="RAW load failed";self.sizesPending=false } }
+            } catch {DispatchQueue.main.async {
+                self.busy=false
+                if let id=itemID,!FileManager.default.fileExists(atPath:url.path),!self.exporting {self.removeCarouselPhotos([id]);return}
+                self.error=error.localizedDescription;self.status="RAW load failed";self.sizesPending=false
+                if let id=itemID,let revision=loadRevision {self.filmstripThumbnails[id,default:FilmstripThumbnail()].renderState.failed(revision)}
+                _=self.selectPendingFilmstrip()
+            }}
         }
     }
     func resetAll() {
-        atomicEdit {
+        atomicEdit(replaceSelected:true) {
             controls=Controls()
             advanced=AdvancedSettings.defaults
             activeSavedProfile=SavedSettings.defaultID
@@ -494,8 +1070,16 @@ final class Model: ObservableObject {
     }
     func schedule(delay:TimeInterval=PreviewDebouncer.idleDelay) {
         guard loaded else{return}
-        generation+=1;needsRender=false;if sizesExact {sizesExact=false}
-        previewCompletionWasSuccessful=false
+        generation+=1;needsRender=false
+        if let id=filmstrip.selectedID,let cached=previewCache.matching(id,key:timingKey),let image=NSImage(data:cached.data) {
+            renderDebouncer.cancel()
+            showCachedRender(cached,image:image)
+            let revision=filmstripThumbnails[id,default:FilmstripThumbnail()].renderState.queue()
+            _=filmstripThumbnails[id,default:FilmstripThumbnail()].renderState.complete(revision)
+            return
+        }
+        if sizesExact {sizesExact=false}
+        if let id=filmstrip.selectedID {filmstripThumbnails[id,default:FilmstripThumbnail()].renderState.queue()}
         if delay>0 {
             // Supersede any older in-flight preview without signaling completion.
             // Its worker may finish, but no new render/indicator starts until idle.
@@ -508,79 +1092,150 @@ final class Model: ObservableObject {
         }
     }
     func render() {
-        guard loaded && !rendering && needsRender else { return }
+        guard loaded && !rendering && needsRender,let source=sourceURL else { return }
         needsRender=false; rendering=true
-        previewCompletionWasSuccessful=false;sizesPending=true
+        sizesPending=true
         status="Rendering preview…"
-        let id=generation, settings=controls, advancedSettings=advanced
+        let id=generation, settings=controls, advancedSettings=advanced,itemID=filmstrip.selectedID,key=timingKey
+        let thumbnailRevision=itemID.flatMap{filmstripThumbnails[$0]?.renderState.revision}
+        if let itemID=itemID,let revision=thumbnailRevision {filmstripThumbnails[itemID,default:FilmstripThumbnail()].renderState.begin(revision)}
         previewQueue.async {
             do {
-                let r=try self.previewWorker!.request(["op":"preview","settings":settings.dictionary,"advanced":advancedSettings.dictionary])
-                guard let s=r["image"] as? String, let data=Data(base64Encoded:s), let image=NSImage(data:data) else {
+                if self.previewWorker==nil {self.previewWorker=try Worker()}
+                let r=try self.previewWorker!.request(["op":"preview","path":source.path,"settings":settings.dictionary,"advanced":advancedSettings.dictionary])
+                guard let data=r["image"] as? Data, let image=NSImage(data:data) else {
                     throw NSError(domain:"PhotoLab",code:5,userInfo:[NSLocalizedDescriptionKey:"Unreadable preview"])
                 }
+                let thumb=thumbnailImage(data:data)
                 RunLoop.main.perform(inModes:[.common,.eventTracking]) {
                     self.rendering=false
                     if id == self.generation {
                         self.photo=image
-                        self.status=(r["preview_format"] as? String=="jpeg_sdr_fallback" ? "HDR unavailable · SDR fallback" : "Encoded preview")+" • \(r["ms"] ?? "?") ms"
-                        self.previewCompletionWasSuccessful=true
+                        if let itemID=itemID,let revision=thumbnailRevision,
+                           self.filmstripThumbnails[itemID,default:FilmstripThumbnail()].renderState.complete(revision) {
+                            self.previewCache.store(Self.cachedRender(key:key,data:data,response:r),for:itemID)
+                            if let thumb=thumb {self.filmstripThumbnails[itemID,default:FilmstripThumbnail()].preview=thumb}
+                            self.persistSettings()
+                        }
+                        self.status=r["preview_format"] as? String=="jpeg_sdr_fallback" ? "HDR unavailable · SDR fallback" : "Encoded preview"
                         self.acceptSizes(r,exact:false)
                     }
                     if self.needsRender { self.render() }
                 }
-            } catch { RunLoop.main.perform(inModes:[.common,.eventTracking]) { self.rendering=false; if id==self.generation {self.error=error.localizedDescription;self.status="Preview failed";self.previewCompletionWasSuccessful=false;self.sizesPending=false};if self.needsRender {self.render()} } }
+            } catch { RunLoop.main.perform(inModes:[.common,.eventTracking]) {
+                self.rendering=false
+                if id==self.generation {
+                    if let itemID=itemID,!FileManager.default.fileExists(atPath:source.path),!self.exporting {
+                        self.removeCarouselPhotos([itemID]);return
+                    }
+                    self.error=error.localizedDescription;self.status="Preview failed";self.sizesPending=false
+                    if let itemID=itemID,let revision=thumbnailRevision {self.filmstripThumbnails[itemID,default:FilmstripThumbnail()].renderState.failed(revision)}
+                }
+                if self.needsRender {self.render()}
+            } }
         }
     }
-    func export() {
-        guard ready && !exporting,let source=sourceURL else { return }
-        let panel=NSOpenPanel(); panel.title="Choose a folder for the new comparison"
-        panel.canChooseDirectories=true; panel.canChooseFiles=false; panel.canCreateDirectories=true
-        guard panel.runModal() == .OK, let url=panel.url else { return }
-        exporting=true; status="Exporting selected output…"
-        let exportControls=controls, exportAdvanced=advanced, exportedKey=timingKey
+    private struct ExportJob {
+        let id:UUID
+        let source:URL
+        let snapshot:UnsavedSettings
+        let key:RenderKey
+        let family:String
+        let overwrite:ExportSession.Target?
+    }
+    func export(chooseDestination:Bool=false) {
+        guard ready && !exporting else{return}
+        let items=filmstrip.exportItems(activeState:editState)
+        guard !items.isEmpty else{return}
+        let requestedPicker=chooseDestination || exportSession.destination==nil
+        if requestedPicker {
+            let panel=NSOpenPanel();panel.title=items.count==1 ? "Export Photo":"Export Photos"
+            panel.message="Choose the destination folder for the photo and .photolab.json settings."
+            panel.prompt="Export"
+            panel.canChooseDirectories=true;panel.canChooseFiles=false;panel.canCreateDirectories=true
+            panel.directoryURL=exportSession.destination
+            guard panel.runModal() == .OK,let url=panel.url else{return}
+            exportSession.chooseDestination(url)
+        }
+        guard let url=exportSession.destination else{return}
+        let jobs=items.map {item in
+            let state=item.state,source=item.entry.source
+            let family=state.advanced.outputFamily
+            let snapshot=UnsavedSettings(controls:state.controls,advanced:state.advanced,editTouched:state.editTouched,curvesTouched:state.curvesTouched)
+            return ExportJob(id:item.entry.id,source:source,snapshot:snapshot,
+                key:RenderKey(source:source,controls:state.controls,advanced:state.advanced.renderIdentity),
+                family:family,overwrite:exportSession.target(source:source,folder:url,family:family))
+        }
+        exporting=true;status="Exporting selected output…"
+        for job in jobs {filmstripThumbnails[job.id,default:FilmstripThumbnail()].renderState.exportActivity = .pending}
         exportQueue.async {
+            var failures:[String]=[]
+            var successful:[URL]=[]
             do {
                 let worker=try Worker(quality:.utility)
-                let r=try worker.request(["op":"export","path":source.path,"settings":exportControls.dictionary,"advanced":exportAdvanced.dictionary,"destination":url.path])
-                DispatchQueue.main.async {
-                    self.exporting=false
-                    if !self.sizesPending && self.status != "Waiting for adjustments to settle…" {self.status="Selected export verified"}
-                    if let ms=(r["export_ms"] as? NSNumber)?.intValue {
-                        self.exportTimings.removeAll(where:{$0.key==exportedKey})
-                        self.exportTimings.append(.init(key:exportedKey,ms:ms))
-                        if self.exportTimings.count>50 {self.exportTimings.removeFirst()}
-                    }
-                    if self.timingKey==exportedKey {self.acceptSizes(r,exact:true)}
-                    if let folder=r["folder"] as? String { self.lastOutput=URL(fileURLWithPath:folder); NSWorkspace.shared.open(URL(fileURLWithPath:folder)) }
-                    if let path=r["file"] as? String {
-                        self.lastJPEG=URL(fileURLWithPath:path)
-                        NSWorkspace.shared.open([URL(fileURLWithPath:path)],withApplicationAt:URL(fileURLWithPath:"/System/Applications/Preview.app"),configuration:NSWorkspace.OpenConfiguration())
+                for job in jobs {
+                    DispatchQueue.main.async {self.filmstripThumbnails[job.id,default:FilmstripThumbnail()].renderState.exportActivity = .rendering}
+                    do {
+                        let editorSettings=try JSONSerialization.jsonObject(with:JSONEncoder().encode(job.snapshot))
+                        var request:[String:Any]=["op":"export","path":job.source.path,"settings":job.snapshot.controls.dictionary,
+                            "advanced":job.snapshot.advanced.dictionary,"destination":url.path,"editor_settings":editorSettings]
+                        if let overwrite=job.overwrite {request["overwrite"]=overwrite.dictionary}
+                        let r=try worker.request(request)
+                        let exportedURL=(r["file"] as? String).map{URL(fileURLWithPath:$0)}
+                        let thumb=exportedURL.flatMap{thumbnailImage(url:$0)}
+                        if let exportedURL=exportedURL {successful.append(exportedURL)}
+                        DispatchQueue.main.async {
+                            if let photo=exportedURL,let path=r["sidecar"] as? String {
+                                self.exportSession.remember(source:job.source,folder:url,family:job.family,file:photo,sidecar:URL(fileURLWithPath:path))
+                            }
+                            if let thumb=thumb {
+                                self.filmstripThumbnails[job.id,default:FilmstripThumbnail()].exported=thumb
+                                // Do not replace a newer preview if the photo was edited during export.
+                                let state=self.filmstrip.selectedID==job.id ? self.editState:self.filmstrip.entries.first(where:{$0.id==job.id})?.state
+                                let matches=state.map{$0.controls==job.snapshot.controls && $0.advanced.renderIdentity==job.key.advanced} ?? false
+                                if matches || self.filmstripThumbnails[job.id]?.preview==nil {
+                                    self.filmstripThumbnails[job.id,default:FilmstripThumbnail()].preview=thumb
+                                }
+                            }
+                            self.filmstripThumbnails[job.id,default:FilmstripThumbnail()].exportedURL=exportedURL
+                            self.filmstripThumbnails[job.id,default:FilmstripThumbnail()].renderState.exported()
+                            self.persistSettings()
+                            if let ms=(r["export_ms"] as? NSNumber)?.intValue {
+                                self.exportTimings.removeAll(where:{$0.key==job.key})
+                                let sizes=(r["sizes"] as? [String:NSNumber] ?? [:]).mapValues{$0.int64Value}
+                                self.exportTimings.append(.init(key:job.key,ms:ms,sizes:sizes))
+                                if self.exportTimings.count>50 {self.exportTimings.removeFirst()}
+                            }
+                            if self.timingKey==job.key {self.acceptSizes(r,exact:true)}
+                            if let folder=r["folder"] as? String {self.lastOutput=URL(fileURLWithPath:folder)}
+                            if let exportedURL=exportedURL {self.lastJPEG=exportedURL}
+                        }
+                    } catch {
+                        failures.append(job.source.lastPathComponent+": "+error.localizedDescription)
+                        DispatchQueue.main.async {self.filmstripThumbnails[job.id,default:FilmstripThumbnail()].renderState.exportActivity=nil}
                     }
                 }
-            } catch { DispatchQueue.main.async { self.exporting=false; self.error=error.localizedDescription;if !self.sizesPending {self.status="Export failed"} } }
+            } catch {failures.append(error.localizedDescription)}
+            let errors=failures,outputs=successful
+            DispatchQueue.main.async {
+                self.exporting=false
+                for job in jobs {self.filmstripThumbnails[job.id,default:FilmstripThumbnail()].renderState.exportActivity=nil}
+                if !self.sizesPending && self.status != "Waiting for adjustments to settle…" {
+                    self.status=errors.isEmpty ? (jobs.count==1 ? "Selected export verified":"\(outputs.count) photos exported") : "Export failed"
+                }
+                if !errors.isEmpty {self.error=errors.joined(separator:"\n")}
+                if requestedPicker && !outputs.isEmpty {
+                    NSWorkspace.shared.open(url)
+                    if jobs.count==1,let output=outputs.first {
+                        NSWorkspace.shared.open([output],withApplicationAt:URL(fileURLWithPath:"/System/Applications/Preview.app"),configuration:NSWorkspace.OpenConfiguration())
+                    }
+                }
+            }
         }
     }
+
 }
 
-struct HDRImage: NSViewRepresentable, Equatable {
-    var image: NSImage?
-    var hdr: Bool
-    static func ==(lhs:HDRImage,rhs:HDRImage)->Bool {lhs.image===rhs.image && lhs.hdr==rhs.hdr}
-    func makeNSView(context: Context) -> NSImageView {
-        let v=NSImageView(); v.imageScaling = .scaleProportionallyUpOrDown
-        v.imageAlignment = .alignCenter; v.animates=false
-        v.setContentCompressionResistancePriority(.defaultLow, for:.horizontal)
-        v.setContentCompressionResistancePriority(.defaultLow, for:.vertical)
-        return v
-    }
-    func updateNSView(_ v: NSImageView, context: Context) {
-        if hdr {
-            if v.preferredImageDynamicRange != .high {v.preferredImageDynamicRange = .high}
-        } else if v.preferredImageDynamicRange != .standard {v.preferredImageDynamicRange = .standard}
-        if v.image !== image {v.image=image}
-    }
-}
 final class SliderNavigation:ObservableObject {
     struct Entry { let get:()->Double;let set:(Double)->Void;let range:ClosedRange<Double>;let step:Double }
     @Published var selected:String?
@@ -588,10 +1243,13 @@ final class SliderNavigation:ObservableObject {
     var outputNames:[String]=[]
     var graphInfluenceVisible=false
     var adjustmentsVisible=true
+    var presentationActive=false
     var selectionColor:Color {Color(white:0.72)}
     private var entries:[String:Entry]=[:]
     let nativeRegions=SliderHitRegions()
     let rowRegions=SliderHitRegions()
+    let filmstripRegions=SliderHitRegions()
+    let previewRegions=SliderHitRegions()
     private var monitor:Any?
     var influence=0.0
     private let groups=[["Saturation","Vibrance","Warmth offset","Tint offset"],
@@ -655,6 +1313,7 @@ final class SliderNavigation:ObservableObject {
         guard monitor==nil else{return}
         monitor=NSEvent.addLocalMonitorForEvents(matching:[.scrollWheel,.keyDown]){[weak self] event in
             guard let self=self,NSApp.modalWindow==nil,NSApp.keyWindow?.attachedSheet==nil,NSApp.keyWindow?.sheetParent==nil else{return event}
+            if self.presentationActive {return event}
             if event.type == .keyDown {
                 guard event.modifierFlags.intersection([.command,.control,.option]).isEmpty else{return event}
                 if let responder=NSApp.keyWindow?.firstResponder as? NSTextView,responder.isEditable{return event}
@@ -670,6 +1329,9 @@ final class SliderNavigation:ObservableObject {
                 }
                 return event
             }
+            if let window=event.window ?? NSApp.keyWindow,
+               (self.filmstripRegions.hit(window:window,point:window.mouseLocationOutsideOfEventStream,orderedNames:["Filmstrip"]) != nil ||
+                self.previewRegions.hit(window:window,point:window.mouseLocationOutsideOfEventStream,orderedNames:["Preview"]) != nil) {return event}
             guard event.hasPreciseScrollingDeltas,abs(event.scrollingDeltaX)>abs(event.scrollingDeltaY)*1.2 else{return event}
             if event.momentumPhase != [] {return nil}
             if let hovered=self.hoveredSlider(event) {self.select(hovered)}
@@ -780,11 +1442,53 @@ struct Knob: View {
         }
         .padding(5)
         .background(navigation.selected==title ? navigation.selectionColor.opacity(0.10):Color.clear,in:RoundedRectangle(cornerRadius:6))
-        .overlay(RoundedRectangle(cornerRadius:6).stroke(navigation.selected==title ? navigation.selectionColor.opacity(0.7):Color.clear,lineWidth:1))
         .background(SliderRowRegion(title:title,registry:navigation.rowRegions).allowsHitTesting(false))
         .id(title)
         .onAppear {navigation.register(title,value:$value,range:range,step:step);draft=formatted}
         .onChange(of:value){_,_ in navigation.register(title,value:$value,range:range,step:step);if !editing {draft=formatted}}
+    }
+}
+private struct FilmstripCell:View {
+    let entry:FilmstripSession<Model.EditState>.Entry
+    let thumbnails:Model.FilmstripThumbnail
+    let selected:Bool
+    let active:Bool
+    let thumbnailHeight:CGFloat
+    let onSelect:()->Void
+    @State private var hovering=false
+    private var normal:NSImage? {thumbnails.preview ?? thumbnails.exported ?? thumbnails.original}
+    private var shown:NSImage? {hovering ? thumbnails.original ?? normal:normal}
+    private var imageWidth:CGFloat {
+        let size=(thumbnails.original ?? normal)?.size ?? NSSize(width:3,height:2)
+        return max(32,min(thumbnailHeight*3,thumbnailHeight*size.width/max(1,size.height)))
+    }
+    var body:some View {
+        Button(action:onSelect) {
+            VStack(spacing:4) {
+                ZStack {
+                    Color.black
+                    if let shown=shown {
+                        Image(nsImage:shown).resizable().scaledToFit()
+                    } else {
+                        Image(systemName:"photo.on.rectangle.angled").font(.system(size:28)).foregroundStyle(.secondary)
+                    }
+                }.frame(width:imageWidth,height:thumbnailHeight).clipShape(RoundedRectangle(cornerRadius:4))
+                HStack(spacing:4) {
+                    if thumbnails.renderState.visiblePhase != .original {
+                        let phase=thumbnails.renderState.visiblePhase
+                        Circle().fill(phase == .complete ? Color.green : (phase == .rendering ? Color.red:Color.gray))
+                            .frame(width:7,height:7)
+                            .accessibilityLabel(phase == .complete ? "Rendered" : (phase == .rendering ? "Rendering":"Pending render"))
+                    }
+                    Text(entry.source.lastPathComponent).lineLimit(1).truncationMode(.middle)
+                }.font(.caption2).foregroundStyle(selected ? .primary:.secondary)
+                    .frame(width:imageWidth)
+            }.padding(.horizontal,4).padding(.vertical,6)
+             .background(selected ? Color.white.opacity(active ? 0.22:0.13):Color.clear,in:RoundedRectangle(cornerRadius:7))
+        }.buttonStyle(.plain)
+         .onHover{hovering=$0}
+         .help(entry.source.lastPathComponent+(thumbnails.exportedURL != nil ? " — Exported":" — Queued")+"; hover for original")
+         .accessibilityLabel(entry.source.lastPathComponent+(thumbnails.exportedURL != nil ? ", exported":", queued")+(thumbnails.renderState.visiblePhase == .rendering ? ", rendering":(thumbnails.renderState.visiblePhase == .pending ? ", pending render":(thumbnails.rendered ? ", rendered":"")))+(selected ? ", selected":"")+(active ? ", active":""))
     }
 }
 struct ContentView: View {
@@ -793,48 +1497,24 @@ struct ContentView: View {
     @State private var hueSector=0
     @State private var baseline: LearnedBaseline?
     @State private var graphRevision=0
-    @State private var showSaveSettings=false
-    @State private var newSettingName=""
-    @State private var previewProgressStart:TimeInterval?
-    @State private var previewProgressComplete=false
-    @State private var previewProgressHideTask:Task<Void,Never>?
+    @State private var filmstripDropTargeted=false
+    @AppStorage("filmstripThumbnailHeight") private var storedFilmstripHeight=FilmstripSizing.initial
+    @State private var filmstripResizeStart:Double?
+    @FocusState private var exportFocused:Bool
+    @State private var initialExportFocusApplied=false
+    private var filmstripHeight:CGFloat {CGFloat(FilmstripSizing.clamped(storedFilmstripHeight))}
     enum SidebarMode:Hashable {case curves,hdr,edit,hidden}
     @State private var sidebarMode:SidebarMode = .edit
     var body: some View {
         VStack(spacing:0) {
-            HStack(spacing:12) {
-                Image(systemName:"camera.aperture").font(.system(size:24,weight:.semibold)).foregroundStyle(.primary)
-                VStack(alignment:.leading,spacing:2) {
-                    Text("Photo Lab").font(.system(size:17,weight:.semibold))
-                    Text(m.name+(m.originalBytes>0 ? "  ·  "+byteLabel(m.originalBytes):"")).font(.caption).foregroundStyle(.secondary).lineLimit(1)
-                }
-                Spacer()
-                Button("Open RAW…") { m.openRaw() }.disabled(m.busy || m.exporting)
-                Menu("References") {
-                    Button("Choose Reference A…") { m.openReference(slot:0) }
-                    Button("Choose Reference B…") { m.openReference(slot:1) }
-                }.fixedSize()
-                Picker("View",selection:$m.viewMode) {
-                    Text("Split").tag(Model.ViewMode.split)
-                    Text("Single").tag(Model.ViewMode.single)
-                }.pickerStyle(.segmented).labelsHidden().frame(width:140).disabled(!m.hasReference)
-                Button {m.undo()} label:{Image(systemName:"arrow.uturn.backward")}
-                    .disabled(!m.canUndo).help("Undo (⌘Z)").accessibilityLabel("Undo")
-                Button {m.redo()} label:{Image(systemName:"arrow.uturn.forward")}
-                    .disabled(!m.canRedo).help("Redo (⇧⌘Z)").accessibilityLabel("Redo")
-                Picker("Panel",selection:Binding(get:{sidebarMode},set:{selectSidebar($0)})) {
-                    Text(m.curvesTouched ? "Curves •":"Curves").tag(SidebarMode.curves)
-                    Text(m.advanced.outputIsHDR ? "HDR •":"HDR").tag(SidebarMode.hdr)
-                    Text(m.editTouched ? "Edit •":"Edit").tag(SidebarMode.edit)
-                    Text("None").tag(SidebarMode.hidden)
-                }.pickerStyle(.segmented).labelsHidden().frame(width:255)
-                 .help("Choose right-hand panel. Dots indicate enabled HDR output or Curves/Edit modified since loading or resetting the preset.")
-            }.padding(14).background(.ultraThinMaterial)
-            Divider()
-            sizeStrip
-            Divider()
+            if !m.imageFullscreen {
+                outputToolbar
+                Divider()
+            }
             GeometryReader {geo in
-                if sidebarMode == .curves,let learned=baseline {
+                if m.imageFullscreen {
+                    previewArea
+                } else if sidebarMode == .curves,let learned=baseline {
                     HSplitView {
                         previewArea.frame(minWidth:320,idealWidth:geo.size.width/2,maxWidth:.infinity)
                         curvesPanel(learned).frame(minWidth:420,idealWidth:geo.size.width/2,maxWidth:.infinity)
@@ -849,23 +1529,36 @@ struct ContentView: View {
                     }
                 }
             }
-        }.frame(minWidth:1100,minHeight:620)
+            if !m.imageFullscreen {
+                filmstripResizeHandle
+                filmstripPanel
+            }
+        }.frame(minWidth:m.imageFullscreen ? 320:1100,minHeight:m.imageFullscreen ? 140:max(620,filmstripHeight+404))
+         .defaultFocus($exportFocused,true)
+         .onChange(of:m.ready,initial:true){_,ready in
+             if ready && !initialExportFocusApplied {
+                 initialExportFocusApplied=true
+                 DispatchQueue.main.async {exportFocused=true}
+             }
+         }
          .preferredColorScheme(.dark)
          .tint(Color(white:0.60))
          .accentColor(Color(white:0.60))
          .onChange(of:sidebarMode){_,_ in updateOutputNavigation()}
+         .onChange(of:m.imageFullscreen){_,active in
+             navigation.presentationActive=active
+             if !active {updateOutputNavigation()}
+         }
+         .onReceive(NotificationCenter.default.publisher(for:NSWindow.didEnterFullScreenNotification)){m.presentationDidEnterNative($0)}
+         .onReceive(NotificationCenter.default.publisher(for:NSWindow.didExitFullScreenNotification)){m.presentationDidExitNative($0)}
          .onChange(of:m.historyRevision){_,_ in graphRevision+=1}
          .onChange(of:m.advanced.neighborInfluence){_,v in navigation.influence=v ?? 0}
-         .onChange(of:m.sizesPending){_,v in updatePreviewProgress(v)}
          .environmentObject(navigation)
+         .focusedSceneObject(m)
+         .onReceive(Timer.publish(every:2,on:.main,in:.common).autoconnect()){_ in m.checkMissingPhotos()}
          .onReceive(NotificationCenter.default.publisher(for:NSApplication.willTerminateNotification)){_ in m.flushSettings()}
-         .onAppear { m.start(); m.installSpaceMonitor();m.installHistoryMonitor();navigation.install();updateOutputNavigation();navigation.influence=m.advanced.neighborInfluence ?? 0;updatePreviewProgress(m.sizesPending) }
-         .onDisappear { m.removeSpaceMonitor();m.removeHistoryMonitor(); navigation.remove();previewProgressHideTask?.cancel() }
-         .alert("Save current settings",isPresented:$showSaveSettings) {
-             TextField("Name",text:$newSettingName)
-             Button("Save"){m.saveCurrent(newSettingName)}.disabled(newSettingName.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty)
-             Button("Cancel",role:.cancel){}
-         } message:{Text("Stored locally with a reusable pipeline JSON preset.")}
+         .onAppear { m.start(); m.installSpaceMonitor();m.installHistoryMonitor();navigation.install();updateOutputNavigation();navigation.influence=m.advanced.neighborInfluence ?? 0 }
+         .onDisappear { m.removeSpaceMonitor();m.removeHistoryMonitor(); navigation.remove() }
          .alert("Photo Lab",isPresented:Binding(get:{m.error != nil},set:{if !$0 {m.error=nil}})) { Button("OK"){m.error=nil} } message:{Text(m.error ?? "")}
     }
     func selectSidebar(_ mode:SidebarMode) {
@@ -879,31 +1572,86 @@ struct ContentView: View {
         }
         sidebarMode=mode
     }
+    private func handleFileDrop(_ urls:[URL])->Bool {
+        let files=urls.filter{$0.isFileURL}
+        guard !files.isEmpty else{return false}
+        if files.count==1,let url=files.first {
+            let filename=url.lastPathComponent.lowercased()
+            if filename.hasSuffix(".photolab.json") || filename=="settings.json" || url.pathExtension.lowercased()=="photolab" {
+                guard !m.busy && !m.exporting else{return false}
+                m.importSettings(from:url)
+                return true
+            }
+        }
+        let raws=files.filter {url in
+            let name=url.lastPathComponent.lowercased()
+            guard !name.hasSuffix(".photolab.json"),name != "settings.json" else{return false}
+            return (try? url.resourceValues(forKeys:[.isRegularFileKey]).isRegularFile)==true
+        }
+        return m.queueRawFiles(raws)
+    }
+    var filmstripResizeHandle:some View {
+        ZStack {
+            Color.white.opacity(0.035)
+            Capsule().fill(Color.white.opacity(0.25)).frame(width:36,height:2)
+        }.frame(height:8)
+         .contentShape(Rectangle())
+         .gesture(DragGesture(minimumDistance:0,coordinateSpace:.global)
+            .onChanged {value in
+                if filmstripResizeStart==nil {filmstripResizeStart=storedFilmstripHeight}
+                storedFilmstripHeight=FilmstripSizing.resized(from:filmstripResizeStart ?? storedFilmstripHeight,verticalDrag:Double(value.translation.height))
+            }
+            .onEnded {_ in filmstripResizeStart=nil})
+         .onHover{inside in if inside {NSCursor.resizeUpDown.set()} else {NSCursor.arrow.set()}}
+         .accessibilityElement(children:.ignore)
+         .accessibilityLabel("Filmstrip thumbnail height")
+         .accessibilityValue("\(Int(filmstripHeight)) points")
+         .accessibilityAdjustableAction {direction in
+            switch direction {
+            case .increment:storedFilmstripHeight=FilmstripSizing.clamped(storedFilmstripHeight+8)
+            case .decrement:storedFilmstripHeight=FilmstripSizing.clamped(storedFilmstripHeight-8)
+            @unknown default:break
+            }
+         }
+         .help("Drag vertically to resize thumbnails (50–256 pixels)")
+    }
+    var filmstripPanel:some View {
+        ScrollViewReader {proxy in
+            ScrollView(.horizontal,showsIndicators:false) {
+                LazyHStack(spacing:8) {
+                    ForEach(m.filmstrip.entries) {entry in
+                        FilmstripCell(entry:entry,thumbnails:m.filmstripThumbnails[entry.id] ?? Model.FilmstripThumbnail(),
+                            selected:m.filmstrip.selectedIDs.contains(entry.id),active:m.filmstrip.selectedID==entry.id,thumbnailHeight:filmstripHeight,onSelect:{m.selectFilmstrip(entry.id,range:NSEvent.modifierFlags.contains(.shift))})
+                            .id(entry.id)
+                    }
+                    if m.filmstrip.entries.isEmpty {
+                        Text("Drop RAW photos here").font(.caption).foregroundStyle(.secondary)
+                            .frame(height:filmstripHeight).padding(.horizontal,12)
+                    }
+                }.padding(.horizontal,10).padding(.vertical,8)
+            }.onChange(of:m.filmstrip.selectedID){_,id in
+                if let id=id {withAnimation(.easeOut(duration:0.2)){proxy.scrollTo(id,anchor:.center)}}
+            }
+        }.frame(height:filmstripHeight+44)
+         .frame(maxWidth:.infinity,alignment:.leading)
+         .background(.regularMaterial)
+         .background(SliderRowRegion(title:"Filmstrip",registry:navigation.filmstripRegions).allowsHitTesting(false))
+         .overlay {Rectangle().strokeBorder(filmstripDropTargeted ? Color.white:Color.clear,lineWidth:2).allowsHitTesting(false)}
+         .dropDestination(for:URL.self) {urls,_ in handleFileDrop(urls)} isTargeted:{filmstripDropTargeted=$0}
+         .accessibilityIdentifier("PhotoFilmstrip")
+    }
     var previewArea:some View {
-        VStack(spacing:0) {
-                    HStack(spacing:10) {
-                        if m.viewMode == .single {
-                            pane(m.singleShowsReference ? "REFERENCE \(m.referenceSlot == 0 ? "A" : "B")" : "LIVE ADJUSTMENTS",
-                                 image:m.singleShowsReference ? m.reference : m.photo,
-                                 detail:m.singleShowsReference ? m.referenceName : m.name,
-                                 isReference:true, single:true)
-                        } else {
-                            if m.viewMode == .split && m.hasReference {
-                                pane("REFERENCE",image:m.reference,detail:m.referenceName,isReference:true)
-                            }
-                            pane("LIVE ADJUSTMENTS", image:m.photo, detail:m.name)
-                        }
-                    }.padding(12)
-                    .frame(minHeight:140)
-                    HStack {
-                        Circle().fill(m.ready ? Color(white:0.72) : Color.gray).frame(width:7,height:7)
-                        Text(m.status).font(.caption).foregroundStyle(.secondary)
-                        if m.busy || m.exporting { ProgressView().controlSize(.small) }
-                        Spacer()
-                        Toggle("HDR display",isOn:$m.hdrDisplay).toggleStyle(.switch).controlSize(.small)
-                        if let url=m.lastOutput { Button("Last export") { NSWorkspace.shared.open(url) }.controlSize(.small) }
-                    }.padding(12)
-        }.background(Color.black.opacity(0.83))
+        livePane.padding(m.imageFullscreen ? 0:12).frame(minHeight:140)
+            .background(Color.black.opacity(0.83))
+    }
+    var panelSelector:some View {
+        Picker("Panel",selection:Binding(get:{sidebarMode},set:{selectSidebar($0)})) {
+                    Text(m.curvesTouched ? "Curves •":"Curves").tag(SidebarMode.curves)
+                    Text(m.advanced.outputIsHDR ? "HDR •":"HDR").tag(SidebarMode.hdr)
+                    Text(m.advanced.hasEditAdjustments(m.controls) ? "Edit •":"Edit").tag(SidebarMode.edit)
+                    Text("None").tag(SidebarMode.hidden)
+                }.pickerStyle(.segmented).labelsHidden().frame(width:255)
+                 .help("Choose right-hand panel. Dots indicate enabled HDR output, non-default Edit adjustments, or Curves modified since loading/resetting the preset.")
     }
     func curvesPanel(_ learned:LearnedBaseline)->some View {
         let original=learned.forProfile(defaultProfile:m.advanced.isDefault)
@@ -924,7 +1672,7 @@ struct ContentView: View {
     }
     var adjustmentsSidebar:some View {
                 ScrollViewReader { proxy in
-                ScrollView {
+                ScrollView(.vertical,showsIndicators:false) {
                     VStack(alignment:.leading,spacing:18) {
                         if sidebarMode == .hdr {
                             hdrSettingsPanel
@@ -936,23 +1684,6 @@ struct ContentView: View {
                                 m.resetAll();graphRevision+=1
                             }.controlSize(.small)
                         }
-                        VStack(alignment:.leading,spacing:7) {
-                            Text("SAVED SETTINGS").font(.caption2.weight(.semibold)).foregroundStyle(.secondary)
-                            Menu {
-                                ForEach(m.savedProfiles){profile in
-                                    Button(profile.name) {m.loadProfile(profile);graphRevision+=1}
-                                }
-                                Divider()
-                                Button("Save current settings…") {newSettingName="";showSaveSettings=true}.disabled(m.savingProfile)
-                                Button("Open saved settings folder") {m.showProfileFolder()}
-                            } label: {Label(m.activeProfileName,systemImage:"bookmark").lineLimit(1)}
-                            HStack {
-                                Button("Save current…") {newSettingName="";showSaveSettings=true}.disabled(m.savingProfile)
-                                Spacer()
-                                if m.savingProfile {ProgressView().controlSize(.small)}
-                            }
-                            if !m.profileMessage.isEmpty {Text(m.profileMessage).font(.caption2).foregroundStyle(.secondary)}
-                        }.padding(10).background(Color.white.opacity(0.045),in:RoundedRectangle(cornerRadius:8))
                         section("LIGHT · RELATIVE OFFSETS", "sun.max") {
                             Knob(title:"Exposure",value:$m.controls.exposure,range:-2...2,multiplier:1,suffix:" EV")
                             Knob(title:"Contrast",value:$m.controls.contrast,range:-0.5...0.5)
@@ -980,14 +1711,6 @@ struct ContentView: View {
         if bytes>=1_000_000{return String(format:"%.2f MB",Double(bytes)/1_000_000)}
         return String(format:"%.0f KB",Double(bytes)/1000)
     }
-    func sizeBar(_ value:Int64,_ maxValue:Int64,_ color:Color)->some View {
-        GeometryReader { geo in
-            ZStack(alignment:.trailing) {
-                Capsule().fill(Color.white.opacity(0.08))
-                if value>0 {Capsule().fill(color).frame(width:max(2,geo.size.width*min(1,Double(value)/Double(max(1,maxValue)))))}
-            }
-        }.frame(height:7)
-    }
     var outputControlNames:[String] {
         guard sidebarMode == .hdr && m.advanced.outputIsHDR else{return []}
         return ["Highlight boost","Maximum headroom","RAW scene scale","Highlight threshold","Transition width","Target display peak","Gain map downsample","Gain map quality","Gain map gamma"]
@@ -1011,9 +1734,9 @@ struct ContentView: View {
                     Text("4:2:0").tag("420");Text("4:2:2").tag("422");Text("4:4:4").tag("444")
                 }.help("HEIC chroma sampling")
             } else {
-                Picker(m.advanced.outputFamily=="HEIC" ? "HDR source JPEG chroma":"JPEG chroma",selection:$m.advanced.jpegSubsampling) {
+                Picker("JPEG chroma",selection:$m.advanced.jpegSubsampling) {
                     Text("4:4:4").tag(0);Text("4:2:2").tag(1);Text("4:2:0").tag(2)
-                }.help(m.advanced.outputFamily=="HEIC" ? "Chroma of the source Ultra HDR JPEG; Apple controls final HEIC sampling":"JPEG chroma sampling")
+                }.help("JPEG chroma sampling")
             }
         }.labelsHidden().frame(width:80).controlSize(.small)
     }
@@ -1039,52 +1762,45 @@ struct ContentView: View {
                         Picker("Format",selection:Binding(get:{m.advanced.outputFamily},set:{m.setOutputFamily($0)})) {
                             Text("JPEG").tag("JPEG");Text("HEIC").tag("HEIC")
                         }.pickerStyle(.segmented).labelsHidden().frame(width:112)
-                        qualityPicker(m.advanced.outputFamily=="HEIC" ? "HEIC quality":"JPEG quality",value:m.advanced.outputFamily=="HEIC" ? $m.advanced.heicQuality:$m.advanced.jpegQuality)
-                            .disabled(m.advanced.outputSelection=="heic_sdr" && (m.advanced.heicLossless ?? false))
-                        chromaPicker
-                        if m.advanced.outputSelection=="heic_sdr" {
-                            Picker("HEIC bit depth",selection:Binding(get:{m.advanced.heicBitDepth ?? 10},set:{m.advanced.heicBitDepth=$0})) {
-                                Text("8-bit").tag(8);Text("10-bit").tag(10)
-                            }.labelsHidden().frame(width:80).controlSize(.small)
+                        if m.advanced.outputSelection != "heic_sdr" || !(m.advanced.heicLossless ?? false) {
+                            qualityPicker(m.advanced.outputFamily=="HEIC" ? "HEIC quality":"JPEG quality",value:m.advanced.outputFamily=="HEIC" ? $m.advanced.heicQuality:$m.advanced.jpegQuality)
+                        }
+                        if m.advanced.outputFamily=="JPEG" {
+                            chromaPicker
+                            jpegEncodingChecks
+                        } else {
+                            if m.advanced.outputSelection=="heic_sdr" {chromaPicker}
+                            Picker("HEIC format / bit depth",selection:Binding(get:{m.advanced.heicFormatChoice},set:{choice in
+                                var next=m.advanced;next.heicFormatChoice=choice;m.advanced=next
+                            })) {
+                                ForEach(HEICFormatChoice.allCases,id:\.self) {choice in
+                                    Text(choice.rawValue).tag(choice)
+                                }
+                            }.labelsHidden().frame(width:145).controlSize(.small)
+                             .help("Choose 8-bit or 10-bit SDR, Adaptive HDR, or 10-bit PQ HDR. HDR bit depth is determined by its encoder.")
                         }
                     }
                 }.fixedSize(horizontal:true,vertical:false)
     }
-    var outputSizeComparison:some View {
-        let output=m.outputSizes[m.sizeFormat] ?? 0
-        let maximum=max(m.originalBytes,output)
-        return HStack(spacing:12) {
-                VStack(alignment:.leading,spacing:4) {
-                    HStack {
-                        Text("OUTPUT").font(.caption2.weight(.semibold)).foregroundStyle(.secondary)
-                        if m.advanced.outputSelection != "heic_sdr" {jpegEncodingChecks}
-                        Spacer(minLength:8)
-                        if m.sizesPending {
-                            Text("Rendering...").font(.caption.monospacedDigit().weight(.semibold))
-                        } else if output>0 && m.originalBytes>0 {
-                            let saved=(1-Double(output)/Double(m.originalBytes))*100
-                            Text(String(format:"%.1f%% %@",abs(saved),saved>=0 ? "smaller":"larger")).font(.caption.monospacedDigit().weight(.semibold))
-                        } else {Text("—").font(.caption.monospacedDigit())}
-                    }
-                    sizeBar(output,maximum,Color(white:0.62))
-                }.frame(maxWidth:.infinity)
-                VStack(alignment:.trailing,spacing:3) {
-                    Text(output>0 ? (m.sizesExact ? "":"≈ ")+byteLabel(output):"—")
-                        .font(.system(size:13,weight:.semibold,design:.monospaced))
-                        .help(m.sizesExact ? "Measured output file size":"≈ Estimated output bytes from the encoded preview, scaled by pixel area")
-                    if !m.sizesPending {
-                        Text(output==0 && m.originalBytes>0 ? "HDR unavailable" : (m.exporting ? "Exporting…" : m.targetDimensions)).font(.caption2).foregroundStyle(.secondary).lineLimit(2)
-                    }
-                }.frame(width:145,alignment:.trailing)
-                Button {m.export()} label:{Label("Export",systemImage:"square.and.arrow.down")}
-                    .buttonStyle(.borderedProminent).tint(Color(white:0.48))
-                    .disabled(!m.ready || m.exporting).fixedSize()
-        }.frame(minWidth:m.advanced.outputSelection=="heic_sdr" ? 300:490)
+    var exportControls:some View {
+        HStack(spacing:12) {
+            Toggle("HDR display",isOn:$m.hdrDisplay).toggleStyle(.switch).controlSize(.small)
+            panelSelector
+            Button("Export"){m.export()}
+                .buttonStyle(.borderedProminent).tint(Color(white:0.48))
+                .focusable(true)
+                .focused($exportFocused)
+                .disabled(!m.ready || m.exporting).fixedSize()
+        }.fixedSize(horizontal:true,vertical:false)
     }
     var jpegEncodingChecks:some View {
         HStack(spacing:8) {
-            Toggle("Optimize",isOn:Binding(get:{m.advanced.jpegOptimize ?? true},set:{m.advanced.jpegOptimize=$0})).help(m.advanced.outputFamily=="HEIC" ? "Optimize source JPEG Huffman tables":"Optimize Huffman tables")
-            Toggle("Progressive",isOn:Binding(get:{m.advanced.jpegProgressive ?? false},set:{m.advanced.jpegProgressive=$0})).help(m.advanced.outputFamily=="HEIC" ? "Progressive source JPEG scans":"Encode progressive JPEG scans")
+            Toggle("Opt.",isOn:Binding(get:{m.advanced.jpegOptimize ?? true},set:{m.advanced.jpegOptimize=$0}))
+                .help("Optimize — Huffman tables")
+                .accessibilityLabel("Optimize")
+            Toggle("Prog.",isOn:Binding(get:{m.advanced.jpegProgressive ?? false},set:{m.advanced.jpegProgressive=$0}))
+                .help("Progressive — JPEG scans")
+                .accessibilityLabel("Progressive")
         }.controlSize(.small).fixedSize()
     }
     var codecSettingsRow:some View {
@@ -1111,21 +1827,22 @@ struct ContentView: View {
     var compactTiming:some View {
         let preview=m.sizesPending ? "Preview … / Encode …" : "Preview "+(m.previewMS.map{"\($0) ms"} ?? "—")+" / Encode "+(m.previewEncodeMS.map{"\($0) ms"} ?? "—")
         let export=m.exporting ? " / Export …" : (m.exportMS.map{" / Export \($0) ms"} ?? "")
-        let label=preview+export
-        return Text(label).font(.caption.monospacedDigit()).foregroundStyle(.secondary).lineLimit(1).minimumScaleFactor(0.8)
-            .help("Preview total / included encoding portion in milliseconds; actual export time when measured.")
-            .accessibilityLabel("Preview total / encode / export")
+        let development="Develop "+(m.rawDevelopmentMS.map{"\($0) ms"+(m.rawDevelopmentCached ? " (cached)":"")} ?? (m.busy ? "…":"—"))
+        let label=development+" / "+preview+export
+        return Text(label).font(.caption2.monospacedDigit()).foregroundStyle(.secondary).lineLimit(1).minimumScaleFactor(0.8)
+            .help("Last measured RAW development and proxy resizing (cached if reused), preview total / included encoding time, and actual export time when measured.")
+            .accessibilityLabel("RAW development / preview total / encode / export")
             .accessibilityValue(label)
     }
-    var sizeStrip:some View {
+    var outputToolbar:some View {
         VStack(spacing:6) {
             ViewThatFits(in:.horizontal) {
                 HStack(spacing:12) {
                     outputSelectors
                     Divider().frame(height:34)
                     resolutionControls
-                    Divider().frame(height:34)
-                    outputSizeComparison
+                    Spacer(minLength:8)
+                    exportControls
                 }
                 VStack(spacing:6) {
                     HStack(spacing:12) {
@@ -1134,7 +1851,10 @@ struct ContentView: View {
                         resolutionControls
                         Spacer(minLength:0)
                     }
-                    outputSizeComparison
+                    HStack {
+                        Spacer(minLength:0)
+                        exportControls
+                    }
                 }
             }
             if m.advanced.outputSelection=="heic_sdr" {codecSettingsRow}
@@ -1272,76 +1992,114 @@ struct ContentView: View {
             }
         }
     }
-    func updatePreviewProgress(_ pending:Bool) {
-        previewProgressHideTask?.cancel()
-        if pending {
-            if previewProgressStart==nil {previewProgressStart=ProcessInfo.processInfo.systemUptime}
-            previewProgressComplete=false
-        } else if previewProgressStart != nil {
-            previewProgressStart=nil
-            guard m.previewCompletionWasSuccessful else {
-                previewProgressComplete=false;return
+    @State private var rawDropTargeted=false
+    var outputFormatLabel:String {
+        switch m.sizeFormat {
+        case "jpeg_hdr":return "Ultra HDR JPEG"
+        case "heic_sdr":return "HEIC"
+        case "heic_adaptive":return "Adaptive HDR HEIC"
+        case "heic_pq":return "PQ HDR HEIC"
+        default:return "JPEG"
+        }
+    }
+    var originalFileSummary:some View {
+        let original=URL(fileURLWithPath:m.name).pathExtension.uppercased()
+        return HStack(spacing:4) {
+            if m.originalBytes>0 {
+                if m.originalPhoto != nil {
+                    Label(m.showsOriginal ? "Original:" : "→ Original:",systemImage:"space")
+                        .fixedSize(horizontal:true,vertical:false)
+                        .help("Hold Space to view the original; release to return to edits.")
+                }
+                Text(m.name).truncationMode(.middle).help(m.name)
+                Text("· \(original.isEmpty ? "RAW":original) · \(byteLabel(m.originalBytes))").fixedSize(horizontal:true,vertical:false)
+            } else {Text("Original —")}
+        }.lineLimit(1).minimumScaleFactor(0.75)
+    }
+    var outputFileSummary:some View {
+        let output=m.outputSizes[m.sizeFormat] ?? 0
+        let label=output>0 ? "\(outputFormatLabel) \(m.sizesExact ? "":"≈ ")\(byteLabel(output))" : "\(outputFormatLabel) —"
+        let sizeHelp=m.sizesExact ? "Measured output file size":"Estimated output file size"
+        let waiting=m.status.hasPrefix("Waiting for adjustments")
+        return HStack(spacing:6) {
+            if let url=m.lastOutput {
+                Button {NSWorkspace.shared.open(url)} label:{Text(label)}
+                    .buttonStyle(.plain)
+                    .help("Open last export folder · "+sizeHelp)
+                    .accessibilityLabel(label+", open last export folder")
+                    .fixedSize(horizontal:true,vertical:false)
+            } else {
+                Text(label).help(sizeHelp).fixedSize(horizontal:true,vertical:false)
             }
-            previewProgressComplete=true
-            previewProgressHideTask=Task { @MainActor in
-                try? await Task.sleep(for:.milliseconds(100))
-                guard !Task.isCancelled else{return}
-                previewProgressComplete=false
+            let rendering=m.sizesPending || m.exporting
+            Circle().fill(rendering ? Color.red : (waiting ? Color.orange:Color.green)).frame(width:10,height:10)
+                .accessibilityLabel(rendering ? "Rendering" : (waiting ? "Waiting for adjustments":"Idle"))
+        }
+    }
+    var outputStatusSummary:some View {
+        Group {
+            if m.sizesPending || m.exporting {
+                Text("Rendering ...").lineLimit(1)
+            } else {
+                ViewThatFits(in:.horizontal) {
+                    HStack(spacing:5) {
+                        if m.status != "Encoded preview" {Text(m.status).lineLimit(1)}
+                        compactTiming
+                    }
+                    VStack(alignment:.trailing,spacing:2) {
+                        if m.status != "Encoded preview" {Text(m.status).lineLimit(1)}
+                        compactTiming
+                    }
+                }
             }
         }
     }
-    var previewProgressLine:some View {
-        TimelineView(.animation(minimumInterval:1.0/60,paused:previewProgressStart==nil)) { _ in
-            let progress=previewProgressComplete ? 1.0 : previewProgressStart.map {
-                min(1,max(0,(ProcessInfo.processInfo.systemUptime-$0)/10))
-            } ?? 0
-            GeometryReader {geo in
-                Rectangle().fill(Color.white)
-                    .frame(width:geo.size.width*progress,height:2)
-                    .frame(maxWidth:.infinity,alignment:.leading)
+    var previewFileSummary:some View {
+        ViewThatFits(in:.horizontal) {
+            HStack(spacing:8) {
+                originalFileSummary
+                Spacer(minLength:4)
+                outputStatusSummary
+                outputFileSummary
             }
-        }.frame(height:2).accessibilityHidden(true)
+            HStack(alignment:.bottom,spacing:8) {
+                originalFileSummary
+                Spacer(minLength:4)
+                VStack(alignment:.trailing,spacing:3) {
+                    outputStatusSummary
+                    outputFileSummary
+                }
+            }
+            VStack(alignment:.leading,spacing:4) {
+                originalFileSummary
+                VStack(alignment:.trailing,spacing:3) {
+                    outputStatusSummary
+                    outputFileSummary
+                }.frame(maxWidth:.infinity,alignment:.trailing)
+            }
+        }.font(.caption2).foregroundStyle(.secondary).lineLimit(1).minimumScaleFactor(0.75)
     }
-    func pane(_ label:String,image:NSImage?,detail:String,isReference:Bool=false,single:Bool=false) -> some View {
-        VStack(spacing:8) {
-            HStack {
-                Text(label).font(.caption2.weight(.bold)).tracking(1).foregroundStyle(.primary)
-                Spacer()
-                if single {
-                    Label(m.singleShowsReference ? "Release Space to return" : "Hold Space to compare",
-                          systemImage:"space").font(.caption).foregroundStyle(.secondary)
-                }
-                if isReference {
-                    Picker("Reference",selection:$m.referenceSlot) {
-                        Text("A").tag(0)
-                        Text("B").tag(1)
-                    }.pickerStyle(.segmented).labelsHidden().frame(width:88)
-                    Button("Change…") { m.openReference(slot:m.referenceSlot) }.controlSize(.small)
-                }
-            }.frame(height:26)
+    var livePane:some View {
+        let image=m.showsOriginal ? m.originalPhoto : m.photo
+        return VStack(spacing:8) {
             ZStack {
                 Color.black
-                if image != nil { HDRImage(image:image,hdr:m.hdrDisplay).equatable() }
-                else { VStack(spacing:12) { Image(systemName:"photo.on.rectangle.angled").font(.system(size:40)).foregroundStyle(.secondary); Text(isReference && (!single || m.singleShowsReference) ? "Choose Reference \(m.referenceSlot == 0 ? "A" : "B")" : (m.busy ? "Developing RAW…" : "Open a camera RAW photograph")).foregroundStyle(.secondary) } }
-            }.clipShape(RoundedRectangle(cornerRadius:8))
-            if !isReference || (single && !m.singleShowsReference) {
-                previewProgressLine
-            } else {
-                Color.clear.frame(height:2).accessibilityHidden(true)
-            }
-            if !isReference || (single && !m.singleShowsReference) {
-                ViewThatFits(in:.horizontal) {
-                    HStack(spacing:8) {
-                        Text(detail).lineLimit(1).font(.caption2).foregroundStyle(.secondary)
-                        Text("·").foregroundStyle(.secondary)
-                        compactTiming
-                    }
-                    VStack(spacing:2) {
-                        Text(detail).lineLimit(1).font(.caption2).foregroundStyle(.secondary)
-                        compactTiming
-                    }
+                if let image=image {
+                    ZoomablePreview(image:image,reference:m.originalPhoto ?? m.photo ?? image,hdr:m.hdrDisplay && !m.showsOriginal,source:m.filmstrip.selectedID,controller:m.previewZoom)
+                        .help("Pinch or scroll to zoom; drag or two-finger scroll to pan. Double-click to toggle fit and 1×.")
+                        .accessibilityLabel(m.showsOriginal ? "Original RAW preview" : "Edited preview")
+                } else {
+                    VStack(spacing:12) {
+                        Image(systemName:"photo.on.rectangle.angled").font(.system(size:40))
+                        Text(m.busy ? "Developing RAW…" : (m.sizesPending ? "Rendering preview…" : "Drop file here"))
+                    }.foregroundStyle(.secondary)
                 }
-            } else {Text(detail).lineLimit(1).font(.caption2).foregroundStyle(.secondary)}
+            }
+            .background(SliderRowRegion(title:"Preview",registry:navigation.previewRegions).allowsHitTesting(false))
+            .clipShape(RoundedRectangle(cornerRadius:m.imageFullscreen ? 0:8))
+            .overlay {RoundedRectangle(cornerRadius:m.imageFullscreen ? 0:8).strokeBorder(rawDropTargeted ? Color.white:Color.clear,lineWidth:2).allowsHitTesting(false)}
+            .dropDestination(for:URL.self) {urls,_ in handleFileDrop(urls)} isTargeted:{rawDropTargeted=$0}
+            if !m.imageFullscreen {previewFileSummary}
         }.frame(maxWidth:.infinity,maxHeight:.infinity)
     }
     func section<V:View>(_ title:String,_ icon:String,@ViewBuilder content:()->V)->some View {
@@ -1587,7 +2345,7 @@ struct BaselineEditor: View {
                     draft.toneBezier=nil
                 }.controlSize(.small)
                 Spacer()
-                Text("Hover + ↑↓ · Shift coarse · live after 300 ms").font(.caption2).foregroundStyle(.secondary)
+                Text("Hover + ↑↓ · Shift coarse · live after 100 ms").font(.caption2).foregroundStyle(.secondary)
             }
         }.padding(10).background(.regularMaterial)
          .onChange(of:draft){_,v in if valid {onApply(v)}}
@@ -1653,8 +2411,57 @@ struct BaselineEditor: View {
     }
 }
 
+struct PhotoLabCommands:Commands {
+    @FocusedObject private var model:Model?
+    var body:some Commands {
+        CommandGroup(replacing:.saveItem) {
+            Button("Export") {model?.export()}
+                .keyboardShortcut("s",modifiers:.command)
+                .disabled(model?.ready != true || model?.exporting == true)
+            Button("Export As…") {model?.export(chooseDestination:true)}
+                .keyboardShortcut("s",modifiers:[.command,.shift])
+                .disabled(model?.ready != true || model?.exporting == true)
+        }
+        CommandMenu("Zoom") {
+            Button(model?.imageFullscreen==true ? "Exit Image Full Screen":"Show Image Full Screen") {model?.toggleImageFullscreen()}
+                .keyboardShortcut("x",modifiers:.command)
+                .disabled(model?.photo==nil)
+            Divider()
+            Button("Fit Image") {model?.previewZoom.select(.fit)}
+                .keyboardShortcut("9",modifiers:.command)
+                .disabled(model?.photo==nil)
+            Button("Actual Size (1×)") {model?.previewZoom.select(.actual)}
+                .keyboardShortcut("0",modifiers:.command)
+                .disabled(model?.photo==nil)
+            ForEach(2...8,id:\.self) {factor in
+                Button("Zoom to \(factor)×") {model?.previewZoom.select(.multiple(factor))}
+                    .keyboardShortcut(KeyEquivalent(Character(String(factor))),modifiers:.command)
+                    .disabled(model?.photo==nil)
+            }
+        }
+        CommandGroup(after:.textEditing) {
+            Button("Previous Photo") {model?.switchPhoto(-1)}
+                .disabled(model?.filmstrip.entries.isEmpty != false)
+            Button("Next Photo") {model?.switchPhoto(1)}
+                .disabled(model?.filmstrip.entries.isEmpty != false)
+            Button("Remove Selected Photos from Carousel") {model?.removeSelectedPhotos()}
+                .disabled(model?.filmstrip.selectedIDs.isEmpty != false)
+            Button("Select All Photos") {model?.selectAllPhotos()}
+                .disabled(model?.filmstrip.entries.isEmpty != false)
+            Button("Copy Photo Settings") {model?.copyPhotoSettings()}
+                .disabled(model?.filmstrip.entries.isEmpty != false)
+            Button("Paste Photo Settings") {model?.pastePhotoSettings()}
+                .disabled(model?.filmstrip.entries.isEmpty != false)
+        }
+        CommandGroup(after:.importExport) {
+            Button("Load Settings…") {model?.openSettings()}
+                .disabled(model==nil || model?.busy==true || model?.exporting==true)
+        }
+    }
+}
 @main struct PhotoLabApp: App {
     var body: some Scene {
         WindowGroup("Photo Lab") { ContentView() }.defaultSize(width:1280,height:780).restorationBehavior(.disabled)
+            .commands {PhotoLabCommands()}
     }
 }

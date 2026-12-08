@@ -6,11 +6,9 @@ if ! command -v brew >/dev/null; then
   exit 1
 fi
 xcode-select -p >/dev/null
-for package in python@3.12 cmake jpeg-turbo libheif pkgconf imagemagick exiftool; do
+for package in cmake libraw jpeg-turbo libheif pkgconf; do
   if ! brew list --versions "$package" >/dev/null 2>&1; then brew install "$package"; fi
 done
-"$(brew --prefix python@3.12)/bin/python3.12" -m venv .venv
-.venv/bin/python -m pip install -r requirements.txt
 mkdir -p .deps
 if [[ ! -d .deps/libultrahdr/.git ]]; then
   git clone https://github.com/google/libultrahdr.git .deps/libultrahdr
