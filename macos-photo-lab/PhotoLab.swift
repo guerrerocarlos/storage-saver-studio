@@ -805,7 +805,7 @@ struct ContentView: View {
             HStack(spacing:12) {
                 Image(systemName:"camera.aperture").font(.system(size:24,weight:.semibold)).foregroundStyle(.primary)
                 VStack(alignment:.leading,spacing:2) {
-                    Text("SS Photo Lab").font(.system(size:17,weight:.semibold))
+                    Text("Photo Lab").font(.system(size:17,weight:.semibold))
                     Text(m.name+(m.originalBytes>0 ? "  ·  "+byteLabel(m.originalBytes):"")).font(.caption).foregroundStyle(.secondary).lineLimit(1)
                 }
                 Spacer()
@@ -1655,6 +1655,6 @@ struct BaselineEditor: View {
 
 @main struct PhotoLabApp: App {
     var body: some Scene {
-        WindowGroup("SS Photo Lab") { ContentView() }.defaultSize(width:1280,height:780).restorationBehavior(.disabled)
+        WindowGroup("Photo Lab") { ContentView() }.defaultSize(width:1280,height:780).restorationBehavior(.disabled)
     }
 }

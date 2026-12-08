@@ -1,7 +1,7 @@
 #!/bin/bash
 set -euo pipefail
 root="$(cd "$(dirname "$0")/.." && pwd)"
-app="${1:-$HOME/Applications/SS Photo Lab.app}"
+app="${1:-$HOME/Applications/Photo Lab.app}"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 printf '%s\n' "$root" > "$app/Contents/Resources/repo-path.txt"
 cat > "$app/Contents/Info.plist" <<'PLIST'
@@ -10,7 +10,8 @@ cat > "$app/Contents/Info.plist" <<'PLIST'
 <plist version="1.0"><dict>
 <key>CFBundleExecutable</key><string>PhotoLab</string>
 <key>CFBundleIdentifier</key><string>com.ssphoto.lab</string>
-<key>CFBundleName</key><string>SS Photo Lab</string>
+<key>CFBundleName</key><string>Photo Lab</string>
+<key>CFBundleDisplayName</key><string>Photo Lab</string>
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>CFBundleShortVersionString</key><string>1.0</string>
 <key>LSMinimumSystemVersion</key><string>15.0</string>

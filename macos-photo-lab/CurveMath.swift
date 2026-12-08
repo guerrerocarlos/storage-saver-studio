@@ -7,7 +7,10 @@ struct BezierCurve: Equatable {
     var y:[Double]
     var handles:[[Double]]
     static func linear(_ x:[Double],_ y:[Double])->BezierCurve {
-        let controls=zip(y,y.dropFirst()).map{[1.0/3,$0+($1-$0)/3,2.0/3,$0+2*($1-$0)/3]}
+        let controls:[[Double]]=zip(y,y.dropFirst()).map { a,b in
+            let delta=b-a
+            return [1.0/3,a+delta/3,2.0/3,a+2*delta/3]
+        }
         return BezierCurve(x:x,y:y,handles:controls)
     }
     func control(_ i:Int)->[CGPoint] {

@@ -1,4 +1,4 @@
-# SS Photo Lab
+# Photo Lab
 
 Native macOS RAW editor and JPEG / HEIC HDR experimentation lab. No Luminar required.
 
@@ -10,13 +10,19 @@ Install Xcode Command Line Tools and [Homebrew](https://brew.sh), then:
 git clone git@github.com:guerrerocarlos/photo-lab.git
 cd photo-lab
 ./setup.sh
-open "$HOME/Applications/SS Photo Lab.app"
+open "$HOME/Applications/Photo Lab.app"
 ```
 
 Rebuild after changing source: `./macos-photo-lab/build.sh`. Quit and reopen the app.
 Setup installs the pinned Python packages and libultrahdr v2.0.2 with dual ISO/XMP gain-map metadata, builds the native Apple HDR HEIC helper, and builds/signs the app.
 Dependencies are local to the checkout (except Homebrew tools); rebuild after moving it.
 No original photos or private reference images are included.
+
+Photo Lab was formerly SS Photo Lab. The bundle identifier remains
+`com.ssphoto.lab`, and preferences and saved settings retain their existing
+locations for compatibility (including the legacy `SS Photo Lab` Application
+Support directory). If upgrading, quit the old app and open `Photo Lab.app`;
+the build does not remove the old app bundle.
 
 - [App documentation and controls](macos-photo-lab/README.md)
 - [Discovery and benchmark log](docs/PHOTO_BENCHMARK_2023.md)

@@ -1,10 +1,10 @@
-# SS Photo Lab — experimental macOS client
+# Photo Lab — experimental macOS client
 
 Build and install the native SwiftUI/AppKit app on macOS 15+:
 
 ```sh
 ./macos-photo-lab/build.sh
-open "$HOME/Applications/SS Photo Lab.app"
+open "$HOME/Applications/Photo Lab.app"
 ```
 
 The optional first build argument specifies a different app bundle path.
@@ -115,7 +115,10 @@ the underlying pipeline. No network requests are made by the app.
 
 The app stores each profile under
 `~/Library/Application Support/SS Photo Lab/Saved Settings/<name-id>/`,
-with `settings.json` (editor settings including both format configurations) and
+using the legacy directory name for compatibility with SS Photo Lab. The
+bundle identifier remains `com.ssphoto.lab`, so existing preferences are
+retained as well. Each profile contains
+`settings.json` (editor settings including both format configurations) and
 `PIPELINE_PRESET.json` (the active format and all rendering parameters).
 Choose **Open saved settings folder** from the menu to find it. Apply that
 portable preset without the editor:
