@@ -1,6 +1,8 @@
 #!/bin/bash
 set -euo pipefail
 cd "$(dirname "$0")"
+./scripts/test-release-scripts.sh
+
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
 PHOTO_LAB_NATIVE_BUILD_DIR="$tmp/native"
@@ -24,5 +26,9 @@ run preview_cache PreviewCache.swift
 run debounce PreviewDebouncer.swift
 run format_settings PhotoSettings.swift CurveMath.swift
 run settings_writer SettingsWriter.swift PhotoSettings.swift CurveMath.swift
-run selectable_slider SelectableSlider.swift
-run slider_hit_regions SliderHitRegions.swift
+if [[ "${SSS_HEADLESS_CI:-0}" == 1 ]]; then
+  echo 'Skipping window-server interaction tests on hosted headless CI (run locally with ./test.sh).'
+else
+  run selectable_slider SelectableSlider.swift
+  run slider_hit_regions SliderHitRegions.swift
+fi

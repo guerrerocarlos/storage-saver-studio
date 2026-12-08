@@ -1,0 +1,163 @@
+name: Build and release macOS installers
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - VERSION
+  workflow_dispatch:
+
+# A newer version must not cancel a release already building.
+concurrency:
+  group: release-${{ github.sha }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  version:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.check.outputs.version }}
+      tag: ${{ steps.check.outputs.tag }}
+      base: ${{ steps.check.outputs.base }}
+      publish: ${{ steps.check.outputs.publish }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - id: check
+        shell: bash
+        env:
+          BEFORE_SHA: ${{ github.event.before }}
+          EVENT_NAME: ${{ github.event_name }}
+        run: |
+          set -euo pipefail
+          source scripts/version.sh
+          version="$(read_version VERSION)"
+          tag="v$version"
+          base=""
+          publish=true
+          if [[ "$EVENT_NAME" == push && -n "$BEFORE_SHA" && "$BEFORE_SHA" != 0000000000000000000000000000000000000000 ]]; then
+            git cat-file -e "$BEFORE_SHA^{commit}"
+            if git cat-file -e "$BEFORE_SHA:VERSION" 2>/dev/null; then
+              old="$(git show "$BEFORE_SHA:VERSION")"
+              valid_version "$old"
+              if [[ "$version" == "$old" ]]; then
+                publish=false
+              elif ! version_is_newer "$version" "$old"; then
+                echo "VERSION must increase from $old to publish a release." >&2
+                exit 1
+              fi
+              base="$(git log -1 --format=%H "$BEFORE_SHA" -- VERSION)"
+            fi
+          else
+            base="$(git log -2 --format=%H -- VERSION | sed -n '2p')"
+          fi
+          if [[ "$publish" == true ]] && git rev-parse -q --verify "refs/tags/$tag" >/dev/null; then
+            if [[ "$(git rev-list -n1 "$tag")" != "$GITHUB_SHA" ]]; then
+              echo "Tag $tag already belongs to a different commit; bump VERSION." >&2
+              exit 1
+            fi
+          fi
+          {
+            echo "version=$version"
+            echo "tag=$tag"
+            echo "base=$base"
+            echo "publish=$publish"
+          } >> "$GITHUB_OUTPUT"
+
+  installer:
+    needs: version
+    if: needs.version.outputs.publish == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: macos-15
+            arch: arm64
+          - runner: macos-15-intel
+            arch: x86_64
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 40
+    env:
+      HOMEBREW_NO_AUTO_UPDATE: 1
+      HOMEBREW_NO_INSTALL_CLEANUP: 1
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Build the native app
+        shell: bash
+        env:
+          EXPECTED_ARCH: ${{ matrix.arch }}
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = "$EXPECTED_ARCH"
+          ./setup.sh "$RUNNER_TEMP/Storage Saver Studio.app"
+      - name: Run native tests
+        shell: bash
+        env:
+          SSS_DISABLE_METAL: 1
+          SSS_HEADLESS_CI: 1
+        run: ./test.sh
+      - name: Create verified installer
+        shell: bash
+        run: |
+          ./scripts/package-macos.sh "$RUNNER_TEMP/Storage Saver Studio.app" "$RUNNER_TEMP/dist"
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: installer-${{ matrix.arch }}
+          path: ${{ runner.temp }}/dist/*.dmg
+          if-no-files-found: error
+
+  publish:
+    needs: [version, installer]
+    if: needs.version.outputs.publish == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/download-artifact@018cc2cf5baa6db3ef3c5f8a56943fffe632ef53 # v6
+        with:
+          pattern: installer-*
+          path: dist
+          merge-multiple: true
+      - name: Generate changelog and checksums
+        shell: bash
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+          BASE_SHA: ${{ needs.version.outputs.base }}
+        run: |
+          set -euo pipefail
+          test -f "dist/StorageSaverStudio-$VERSION-macos-arm64.dmg"
+          test -f "dist/StorageSaverStudio-$VERSION-macos-x86_64.dmg"
+          scripts/release-notes.sh "$BASE_SHA" > dist/CHANGELOG.md
+          (cd dist && sha256sum *.dmg > SHA256SUMS.txt)
+      - name: Publish GitHub release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.version.outputs.version }}
+          TAG: ${{ needs.version.outputs.tag }}
+        run: |
+          set -euo pipefail
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json isDraft,tagName >/tmp/release.json 2>/dev/null; then
+            if [[ "$(jq -r .isDraft /tmp/release.json)" == false ]]; then
+              echo "Release $TAG already published; leaving it unchanged."
+              exit 0
+            fi
+          else
+            gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+              --title "Storage Saver Studio $VERSION" --notes-file dist/CHANGELOG.md --draft
+          fi
+          gh release upload "$TAG" dist/*.dmg dist/CHANGELOG.md dist/SHA256SUMS.txt \
+            --repo "$GITHUB_REPOSITORY" --clobber
+          gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --draft=false

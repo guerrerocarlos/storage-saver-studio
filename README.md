@@ -2,6 +2,16 @@
 
 Native macOS RAW editor and JPEG / HEIC HDR experimentation lab. No Luminar required.
 
+## Install from a release (macOS 15+)
+
+Download the latest installer from [GitHub Releases](https://github.com/guerrerocarlos/storage-saver-studio/releases).
+Choose the `arm64` DMG for Apple Silicon or `x86_64` DMG for Intel Macs, open it,
+and drag **Storage Saver Studio.app** into Applications. The releases contain
+the native libraries, so no Homebrew or Python installation is required.
+Each release includes a changelog and SHA-256 checksums. Installer builds are
+ad-hoc signed and are not Apple-notarized; a GitHub account with access to this
+private repository is required to download them.
+
 ## Install with Homebrew (macOS 15+)
 
 With [Homebrew](https://brew.sh) and Xcode Command Line Tools installed, run:
@@ -79,3 +89,27 @@ cp -Rn profiles/handoff/* "$HOME/Library/Application Support/SS Photo Lab/Saved 
 Open your RAW and choose **File → Load Settings…**, then select the Last Mac Editing Session folder or its settings.json. The two built-in profiles are created automatically; the snapshot also includes a compiled portable pipeline preset. Original/reference photos must be supplied separately.
 
 Run all native Swift and C++ checks (from an interactive macOS session): `./test.sh`.
+
+## Versioning and releases
+
+`VERSION` is the single source of truth for the app bundle and release tag.
+To publish a new version:
+
+```sh
+./scripts/bump-version.sh 1.0.1
+# Review and optionally refine CHANGELOG.md, then:
+git add VERSION CHANGELOG.md
+git commit -m "Release 1.0.1"
+git push origin main
+```
+
+The [release workflow](.github/workflows/release.yml) runs when `VERSION`
+increases on `main`. It builds and tests both macOS architectures, creates
+verified DMGs, generates release notes (using the version's changelog entry,
+or commit subjects if none exists), and publishes a `vMAJOR.MINOR.PATCH`
+GitHub release with both installers, changelog, and checksums. Routine commits
+without a version bump do not trigger releases. The manual workflow dispatch
+can retry the release for its original version commit without overwriting an
+already published release. Hosted headless CI tests CPU fallback and may skip
+hardware-dependent HDR HEIC and window-server tests; run `./test.sh` locally
+for the full GPU and interactive test suite.
