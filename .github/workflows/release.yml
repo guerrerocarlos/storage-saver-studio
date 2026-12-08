@@ -5,6 +5,7 @@ on:
     branches: [main]
     paths:
       - VERSION
+      - .github/workflows/release.yml
   workflow_dispatch:
 
 # A newer version must not cancel a release already building.
@@ -47,7 +48,10 @@ jobs:
               old="$(git show "$BEFORE_SHA:VERSION")"
               valid_version "$old"
               if [[ "$version" == "$old" ]]; then
-                publish=false
+                # Workflow fixes can retry a version that has never been published.
+                if git rev-parse -q --verify "refs/tags/$tag" >/dev/null; then
+                  publish=false
+                fi
               elif ! version_is_newer "$version" "$old"; then
                 echo "VERSION must increase from $old to publish a release." >&2
                 exit 1

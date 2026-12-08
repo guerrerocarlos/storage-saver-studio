@@ -4,10 +4,11 @@ Native macOS RAW editor and JPEG / HEIC HDR experimentation lab. No Luminar requ
 
 ## Install from a release (macOS 15+)
 
-Download the latest installer from [GitHub Releases](https://github.com/guerrerocarlos/storage-saver-studio/releases).
+Once the release workflow has successfully published installers, download the latest installer from [GitHub Releases](https://github.com/guerrerocarlos/storage-saver-studio/releases).
 Choose the `arm64` DMG for Apple Silicon or `x86_64` DMG for Intel Macs, open it,
 and drag **Storage Saver Studio.app** into Applications. The releases contain
 the native libraries, so no Homebrew or Python installation is required.
+Until a release is available, use the source-based Homebrew installation below.
 Each release includes a changelog and SHA-256 checksums. Installer builds are
 ad-hoc signed and are not Apple-notarized; a GitHub account with access to this
 private repository is required to download them.
@@ -108,8 +109,9 @@ increases on `main`. It builds and tests both macOS architectures, creates
 verified DMGs, generates release notes (using the version's changelog entry,
 or commit subjects if none exists), and publishes a `vMAJOR.MINOR.PATCH`
 GitHub release with both installers, changelog, and checksums. Routine commits
-without a version bump do not trigger releases. The manual workflow dispatch
-can retry the release for its original version commit without overwriting an
+without a version bump do not trigger releases, except for workflow fixes
+when the current version has no tag. Manual workflow dispatch can also retry
+an unpublished version from the corrected main branch without overwriting an
 already published release. Hosted headless CI tests CPU fallback and may skip
 hardware-dependent HDR HEIC and window-server tests; run `./test.sh` locally
 for the full GPU and interactive test suite.

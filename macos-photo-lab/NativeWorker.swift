@@ -150,10 +150,12 @@ enum NativePipeline {
         func peak(_ image:CIImage)->Float {
             let scale=min(1,640/image.extent.width),small=image.transformed(by:CGAffineTransform(scaleX:scale,y:scale)),rect=small.extent.integral
             let w=Int(rect.width),h=Int(rect.height)
-            var bits=[UInt16](repeating:0,count:w*h*4)
-            bits.withUnsafeMutableBytes{ctx.render(small,toBitmap:$0.baseAddress!,rowBytes:w*8,bounds:rect,format:.RGBAh,colorSpace:linear)}
+            // Float16 is not supported by Swift on Intel macOS. This small HDR
+            // sample uses native Float pixels on both architectures.
+            var pixels=[Float](repeating:0,count:w*h*4)
+            pixels.withUnsafeMutableBytes{ctx.render(small,toBitmap:$0.baseAddress!,rowBytes:w*16,bounds:rect,format:.RGBAf,colorSpace:linear)}
             var maxValue:Float=0
-            for i in stride(from:0,to:bits.count,by:4){for c in 0..<3 {maxValue=max(maxValue,Float(Float16(bitPattern:bits[i+c])))}}
+            for i in stride(from:0,to:pixels.count,by:4){for c in 0..<3 {maxValue=max(maxValue,pixels[i+c])}}
             return maxValue
         }
         guard peak(hdr)>1 else{throw nativeFailure("Image has no brighter-than-white HDR highlights")}
