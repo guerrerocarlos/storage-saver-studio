@@ -1390,7 +1390,7 @@ struct ContinuousSlider: NSViewRepresentable {
     func makeCoordinator()->Coordinator { Coordinator(self) }
     func makeNSView(context:Context)->SelectableNSSlider {
         let slider=SelectableNSSlider(value:value,minValue:range.lowerBound,maxValue:range.upperBound,target:context.coordinator,action:#selector(Coordinator.changed(_:)))
-        slider.isContinuous=true;slider.controlSize = .small;slider.setPalette(for:title,hueSector:hueSector);slider.didSelect=onSelect
+        slider.isContinuous=true;slider.controlSize = .small;slider.focusRingType = .none;slider.setPalette(for:title,hueSector:hueSector);slider.didSelect=onSelect
         slider.didFinishTracking = {[weak coordinator=context.coordinator] in coordinator?.updates.flush()}
         navigation.nativeRegions.register(title,view:slider)
         return slider
@@ -1466,7 +1466,7 @@ struct Knob: View {
                 Spacer()
                 Button { navigation.select(title);value=defaultValue } label: {
                     Image(systemName:"arrow.counterclockwise").font(.system(size:10,weight:.medium))
-                }.buttonStyle(.plain).foregroundStyle(abs(value-defaultValue)<0.000001 ? Color.secondary.opacity(0.45) : Color(white:0.72))
+                }.buttonStyle(.plain).focusEffectDisabled().foregroundStyle(abs(value-defaultValue)<0.000001 ? Color.secondary.opacity(0.45) : Color(white:0.72))
                  .help("Reset "+title+" to its default")
                  .accessibilityLabel("Reset "+title)
                 TextField(title,text:$draft).labelsHidden().textFieldStyle(.plain)
@@ -1534,7 +1534,7 @@ private struct FilmstripCell:View,Equatable {
                     .frame(width:imageWidth)
             }.padding(.horizontal,4).padding(.vertical,6)
              .background(selected ? Color.white.opacity(active ? 0.22:0.13):Color.clear,in:RoundedRectangle(cornerRadius:7))
-        }.buttonStyle(.plain)
+        }.buttonStyle(.plain).focusEffectDisabled()
          .onHover{hovering=$0}
          .help(entry.source.lastPathComponent+(thumbnails.exportedURL != nil ? " — Exported":" — Queued")+"; hover for original")
          .accessibilityLabel(entry.source.lastPathComponent+(thumbnails.exportedURL != nil ? ", exported":", queued")+(thumbnails.renderState.visiblePhase == .rendering ? ", rendering":(thumbnails.renderState.visiblePhase == .pending ? ", pending render":(thumbnails.rendered ? ", rendered":"")))+(selected ? ", selected":"")+(active ? ", active":""))
@@ -1702,7 +1702,7 @@ struct ContentView: View {
                     if selected {Capsule().fill(Color.white.opacity(0.19))}
                 }
                 .contentShape(Capsule())
-        }.buttonStyle(.plain)
+        }.buttonStyle(.plain).focusEffectDisabled()
          .accessibilityAddTraits(selected ? .isSelected : [])
     }
     var panelSelector:some View {
@@ -1747,7 +1747,7 @@ struct ContentView: View {
                             Spacer()
                             Button("Reset All") {
                                 m.resetAll();graphRevision+=1
-                            }.controlSize(.small)
+                            }.controlSize(.small).focusEffectDisabled()
                         }
                         section("LIGHT · RELATIVE OFFSETS", "sun.max") {
                             Knob(title:"Exposure",value:$m.controls.exposure,range:-2...2,multiplier:1,suffix:" EV")
@@ -1790,7 +1790,7 @@ struct ContentView: View {
         let values=Array(Set(Array(stride(from:10,through:100,by:10))+[current])).sorted()
         return Picker(title,selection:Binding(get:{current},set:{value.wrappedValue=Double($0)})) {
             ForEach(values,id:\.self){q in Text("Q\(q)").tag(q)}
-        }.labelsHidden().frame(width:67).controlSize(.small).help(title)
+        }.labelsHidden().frame(width:67).controlSize(.small).focusEffectDisabled().help(title)
     }
     var chromaPicker:some View {
         Group {
@@ -1811,7 +1811,7 @@ struct ContentView: View {
                     HStack(spacing:5) {
                         Picker("Resolution",selection:Binding(get:{m.resolutionChoice},set:{m.setResolution($0)})) {
                             Text("2K").tag(1920);Text("4K").tag(3840);Text("8K").tag(7680);Text("Native").tag(20000);Text("Custom").tag(-1)
-                        }.labelsHidden().frame(width:88).controlSize(.small)
+                        }.labelsHidden().frame(width:88).controlSize(.small).focusEffectDisabled()
                         TextField("Width",value:Binding(get:{m.requestedDimensions.0},set:{m.changeDimension($0,width:true)}),format:.number.grouping(.never))
                             .textFieldStyle(.roundedBorder).frame(width:54).monospacedDigit().help("Output fit-box width in pixels")
                         Text("×").foregroundStyle(.secondary)
@@ -1845,11 +1845,11 @@ struct ContentView: View {
                              .help("Choose 8-bit or 10-bit SDR, Adaptive HDR, or 10-bit PQ HDR. HDR bit depth is determined by its encoder.")
                         }
                     }
-                }.fixedSize(horizontal:true,vertical:false)
+                }.fixedSize(horizontal:true,vertical:false).focusEffectDisabled()
     }
     var exportControls:some View {
         HStack(spacing:12) {
-            Toggle("HDR display",isOn:Binding(get:{m.effectiveHDRDisplay},set:{m.hdrDisplay=$0})).toggleStyle(.switch).controlSize(.small)
+            Toggle("HDR display",isOn:Binding(get:{m.effectiveHDRDisplay},set:{m.hdrDisplay=$0})).toggleStyle(.switch).controlSize(.small).focusEffectDisabled()
                 .help("Hold H to temporarily disable HDR display; release to restore the previous setting.")
             panelSelector
             // One visual pill with independently accessible Save and menu actions.
@@ -1893,7 +1893,7 @@ struct ContentView: View {
             .foregroundStyle(Color.white)
             .background(Color(white:0.48),in:Capsule())
             .fixedSize()
-        }.fixedSize(horizontal:true,vertical:false)
+        }.fixedSize(horizontal:true,vertical:false).focusEffectDisabled()
     }
     var jpegEncodingChecks:some View {
         HStack(spacing:8) {
@@ -1924,7 +1924,7 @@ struct ContentView: View {
                 Toggle("Lossless codec",isOn:Binding(get:{m.advanced.heicLossless ?? false},set:{m.advanced.heicLossless=$0})).help("Lossless HEVC coding; RGB conversion and chroma subsampling may still lose information.")
             }
             Spacer(minLength:8)
-        }.controlSize(.small).frame(maxWidth:.infinity,alignment:.leading)
+        }.controlSize(.small).frame(maxWidth:.infinity,alignment:.leading).focusEffectDisabled()
     }
     var compactTiming:some View {
         let preview=m.sizesPending ? "Preview … / Encode …" : "Preview "+(m.previewMS.map{"\($0) ms"} ?? "—")+" / Encode "+(m.previewEncodeMS.map{"\($0) ms"} ?? "—")
@@ -1970,7 +1970,7 @@ struct ContentView: View {
                 Spacer()
                 Toggle("Enable HDR",isOn:Binding(get:{m.advanced.outputIsHDR},set:{enabled in
                     m.setOutputVariant(m.advanced.outputFamily=="JPEG" ? (enabled ? "jpeg_hdr":"jpeg_sdr"):(enabled ? "heic_adaptive":"heic_sdr"))
-                })).toggleStyle(.switch).controlSize(.small)
+                })).toggleStyle(.switch).controlSize(.small).focusEffectDisabled()
             }
             if m.advanced.outputIsHDR {
                 section("HDR MAPPING","sun.horizon") {
@@ -1983,8 +1983,8 @@ struct ContentView: View {
                 section("GAIN MAP ENCODING","slider.horizontal.3") {
                     Picker("Ultra HDR preset",selection:$m.advanced.encoderPreset) {
                         Text("Realtime").tag(0);Text("Best quality").tag(1)
-                    }
-                    Toggle("RGB gain map",isOn:$m.advanced.multiChannel)
+                    }.focusEffectDisabled()
+                    Toggle("RGB gain map",isOn:$m.advanced.multiChannel).focusEffectDisabled()
                     Knob(title:"Target display peak",value:$m.advanced.displayNits,range:203...10000,multiplier:1,suffix:" nits",defaultValue:812)
                     Knob(title:"Gain map downsample",value:$m.advanced.mapScale,range:1...128,multiplier:1,suffix:"×",defaultValue:4)
                     Knob(title:"Gain map quality",value:$m.advanced.mapQuality,range:0...100,multiplier:1,suffix:"",defaultValue:85)
@@ -1992,13 +1992,13 @@ struct ContentView: View {
                 }
                 section("CONTENT BOOST","sun.max") {
                     HStack {
-                        Toggle("Min content boost",isOn:Binding(get:{m.advanced.minContentBoost != nil},set:{m.advanced.minContentBoost=$0 ? 1:nil}))
+                        Toggle("Min content boost",isOn:Binding(get:{m.advanced.minContentBoost != nil},set:{m.advanced.minContentBoost=$0 ? 1:nil})).focusEffectDisabled()
                         if m.advanced.minContentBoost != nil {
                             TextField("Min content boost",value:Binding(get:{m.advanced.minContentBoost ?? 1},set:{m.advanced.minContentBoost=max(0.001,$0)}),format:.number.precision(.fractionLength(0...3))).frame(width:65)
                         }
                     }
                     HStack {
-                        Toggle("Max content boost",isOn:Binding(get:{m.advanced.maxContentBoost != nil},set:{m.advanced.maxContentBoost=$0 ? 4:nil}))
+                        Toggle("Max content boost",isOn:Binding(get:{m.advanced.maxContentBoost != nil},set:{m.advanced.maxContentBoost=$0 ? 4:nil})).focusEffectDisabled()
                         if m.advanced.maxContentBoost != nil {
                             TextField("Max content boost",value:Binding(get:{m.advanced.maxContentBoost ?? 4},set:{m.advanced.maxContentBoost=max(0.001,$0)}),format:.number.precision(.fractionLength(0...3))).frame(width:65)
                         }
@@ -2009,7 +2009,7 @@ struct ContentView: View {
                     section("HEIC HDR","photo") {
                         Picker("HDR variant",selection:Binding(get:{m.advanced.outputSelection},set:{m.setOutputVariant($0)})) {
                             Text("Adaptive").tag("heic_adaptive");Text("PQ 10-bit").tag("heic_pq")
-                        }
+                        }.focusEffectDisabled()
                         HStack {
                             Text("Source JPEG quality").font(.caption)
                             Spacer()
@@ -2038,24 +2038,24 @@ struct ContentView: View {
                         m.advanced.toneIn=nil;m.advanced.toneOut=nil;m.advanced.coefficients=nil;m.advanced.toneBezier=nil
                     }
                     graphRevision+=1
-                }.controlSize(.small)
+                }.controlSize(.small).focusEffectDisabled()
             }
             section("RAW DEVELOPMENT", "camera.aperture") {
                 Text("RAW changes re-develop the original (several seconds).").font(.caption).foregroundStyle(.secondary)
                 Picker("White balance",selection:$m.advanced.wb) {
                     Text("As Shot").tag("camera");Text("Auto").tag("auto");Text("Daylight").tag("daylight")
-                }
+                }.focusEffectDisabled()
                 Picker("Demosaic",selection:$m.advanced.demosaic) {
                     Text("LibRaw default").tag(-1)
                     ForEach(Array(["Linear","VNG","PPG","AHD","DCB","Modified AHD","AFD","VCD","VCD + AHD","LMMSE","AMaZE","DHT","AAHD"].enumerated()),id:\.offset) { i,name in Text(name).tag(i) }
-                }
+                }.focusEffectDisabled()
                 Picker("Highlight recovery",selection:$m.advanced.highlightMode) {
                     Text("Clip").tag(0);Text("Ignore").tag(1);Text("Blend").tag(2);Text("Reconstruct").tag(5)
-                }
+                }.focusEffectDisabled()
                 Picker("FBDD denoise",selection:$m.advanced.fbdd) {
                     Text("Off").tag(0);Text("Light").tag(1);Text("Full").tag(2)
-                }
-                Toggle("Auto brightness",isOn:$m.advanced.autoBright)
+                }.focusEffectDisabled()
+                Toggle("Auto brightness",isOn:$m.advanced.autoBright).focusEffectDisabled()
                 Knob(title:"RAW exposure",value:$m.advanced.rawEV,range:-2...3,multiplier:1,suffix:" EV")
                 Knob(title:"Preserve highlights",value:$m.advanced.rawPreserve,range:0...1)
                 Knob(title:"Maximum adjustment",value:$m.advanced.rawMaximum,range:0...1,defaultValue:0.75)
@@ -2071,6 +2071,7 @@ struct ContentView: View {
                         Text("\(n*30)°").tag(n)
                     }
                 }
+                .focusEffectDisabled()
                 .onChange(of:hueSector){_,v in
                     navigation.register("Hue saturation",value:$m.advanced.hueSaturation[v],range:-1...2,step:0.01)
                     navigation.register("Hue luminance",value:$m.advanced.hueLuminance[v],range:-0.25...0.25,step:0.01)
@@ -2083,7 +2084,7 @@ struct ContentView: View {
                     m.advanced.hueSaturation=Array(repeating:0,count:12)
                     m.advanced.hueLuminance=Array(repeating:0,count:12)
                     m.advanced.hueShift=Array(repeating:0,count:12)
-                }.controlSize(.small)
+                }.controlSize(.small).focusEffectDisabled()
             }
             section("DETAIL", "viewfinder") {
                 Knob(title:"Sharpen",value:$m.advanced.sharpen,range:0...2)
@@ -2126,7 +2127,7 @@ struct ContentView: View {
         return HStack(spacing:6) {
             if let url=m.lastOutput {
                 Button {NSWorkspace.shared.open(url)} label:{Text(label)}
-                    .buttonStyle(.plain)
+                    .buttonStyle(.plain).focusEffectDisabled()
                     .help("Open last export folder · "+sizeHelp)
                     .accessibilityLabel(label+", open last export folder")
                     .fixedSize(horizontal:true,vertical:false)
@@ -2370,10 +2371,10 @@ struct BaselineEditor: View {
                 Text(draft.isDefault ? "Default baseline" : "Learned baseline").font(.system(size:13,weight:.semibold))
                 Spacer()
                 Picker("Model",selection:$tab) {Text("Luminance").tag(0);Text("RGB").tag(1)}
-                    .pickerStyle(.segmented).labelsHidden().frame(width:160)
+                    .pickerStyle(.segmented).labelsHidden().frame(width:160).focusEffectDisabled()
                     .onChange(of:tab){_,_ in selected=nil;dragging=false;hovering=false;navigation.graphHovering=false}
                 Text(tab==0 ? "\(draft.toneIn!.count) points" : "39 coeffs").font(.caption.monospacedDigit()).foregroundStyle(.secondary)
-                Button {onClose()} label:{Image(systemName:"xmark.circle.fill")}.buttonStyle(.plain).help("Close live graph editor")
+                Button {onClose()} label:{Image(systemName:"xmark.circle.fill")}.buttonStyle(.plain).focusEffectDisabled().help("Close live graph editor")
             }
             if tab==0 {
                 HStack {
@@ -2386,13 +2387,13 @@ struct BaselineEditor: View {
                         .onDisappear{navigation.graphInfluenceVisible=false;navigation.repairSelection()}
                     Picker("Input scale",selection:$logarithmic){
                         Text("Shadow detail").tag(true);Text("Linear").tag(false)
-                    }.pickerStyle(.segmented).labelsHidden().frame(width:180)
+                    }.pickerStyle(.segmented).labelsHidden().frame(width:180).focusEffectDisabled()
                 }
             } else {
                 HStack {
                     Picker("Channel",selection:$rgbChannel) {
                         Text("All").tag(-1);Text("Red").tag(0);Text("Green").tag(1);Text("Blue").tag(2)
-                    }.pickerStyle(.segmented).labelsHidden().frame(width:270)
+                    }.pickerStyle(.segmented).labelsHidden().frame(width:270).focusEffectDisabled()
                         .onChange(of:rgbChannel){_,_ in selected=nil}
                     Spacer()
                     Picker("Range",selection:$rgbRange){
@@ -2436,7 +2437,7 @@ struct BaselineEditor: View {
                         Text("\(channels[id.channel]) · \(terms[id.row]) · \(draft.coefficients![id.row][id.channel].formatted(.number.precision(.fractionLength(0...9))))").font(.system(.caption,design:.monospaced))
                     }
                     Spacer()
-                    Button("Reset point"){resetSelected()}
+                    Button("Reset point"){resetSelected()}.focusEffectDisabled()
                 } else {
                     Text("Hover any point to inspect its value.").font(.caption).foregroundStyle(.secondary);Spacer()
                 }
@@ -2445,7 +2446,7 @@ struct BaselineEditor: View {
                 Button("Restore original") {
                     draft.toneIn=original.toneIn;draft.toneOut=original.toneOut;draft.coefficients=original.coefficients
                     draft.toneBezier=nil
-                }.controlSize(.small)
+                }.controlSize(.small).focusEffectDisabled()
                 Spacer()
                 Text("Hover + ↑↓ · Shift coarse · live after 100 ms").font(.caption2).foregroundStyle(.secondary)
             }
