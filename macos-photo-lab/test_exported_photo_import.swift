@@ -13,20 +13,23 @@ import Foundation
         try Data([1]).write(to:raw);try Data([2]).write(to:other)
         let image=dir.appendingPathComponent("photo-20261208-123456.HEIC")
         let sidecar=ExportedPhotoImport.sidecarURL(for:image)
+        precondition(sidecar.deletingLastPathComponent().lastPathComponent==".photolab")
+        try fm.createDirectory(at:sidecar.deletingLastPathComponent(),withIntermediateDirectories:false)
         precondition(sidecar.lastPathComponent=="photo-20261208-123456.photolab.json")
         precondition(ExportedPhotoImport.isExport(image))
         var controls=Controls();controls.exposure=0.5
         let settings=UnsavedSettings(controls:controls,advanced:.defaults,editTouched:true,curvesTouched:false)
         var json:[String:Any]=["photo_lab_sidecar_version":1,"source_file":raw.lastPathComponent,
             "editor_settings":try JSONSerialization.jsonObject(with:JSONEncoder().encode(settings))]
-        func write() throws {try JSONSerialization.data(withJSONObject:json).write(to:sidecar)}
-        try write()
+        let adjacent=image.deletingPathExtension().appendingPathExtension("photolab.json")
+        func write(to url:URL) throws {try JSONSerialization.data(withJSONObject:json).write(to:url)}
+        try write(to:adjacent)
         let legacy=try ExportedPhotoImport(image:image)
         precondition(legacy.resolve(known:[raw],associated:[])==raw.standardizedFileURL)
         precondition(legacy.resolve(known:[raw,other],associated:[])==nil)
         precondition(legacy.resolve(known:[raw,other],associated:[other])==other.standardizedFileURL)
         precondition(legacy.state.controls.exposure==0.5)
-        json["source_path"]=raw.path;try write()
+        json["source_path"]=raw.path;try write(to:sidecar)
         let modern=try ExportedPhotoImport(image:image)
         precondition(modern.resolve(known:[],associated:[])==raw.standardizedFileURL)
         try fm.removeItem(at:raw)

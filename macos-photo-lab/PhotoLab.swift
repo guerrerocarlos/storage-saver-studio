@@ -771,7 +771,8 @@ final class Model: ObservableObject {
         guard !busy && !exporting else{return}
         let panel=NSOpenPanel()
         panel.title="Load Storage Saver Studio Settings"
-        panel.message="Choose an exported .photolab.json sidecar or a legacy settings folder."
+        panel.message="Choose an exported .photolab.json sidecar (inside .photolab) or a legacy settings folder."
+        panel.showsHiddenFiles=true
         panel.canChooseFiles=true;panel.canChooseDirectories=true;panel.allowsMultipleSelection=false
         panel.allowedContentTypes=[.json,.directory]
         if panel.runModal() == .OK,let url=panel.url {importSettings(from:url)}
@@ -1340,7 +1341,7 @@ final class Model: ObservableObject {
     @discardableResult func setSavePath()->Bool {
         guard !exporting else{return false}
         let panel=NSOpenPanel();panel.title="Set Save Path"
-        panel.message="Choose the destination folder for photos and .photolab.json settings."
+        panel.message="Choose the destination folder for photos. Settings are saved in its .photolab subfolder."
         panel.prompt="Choose"
         panel.canChooseDirectories=true;panel.canChooseFiles=false;panel.canCreateDirectories=true
         panel.directoryURL=exportSession.destination

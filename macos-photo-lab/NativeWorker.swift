@@ -384,8 +384,14 @@ enum ExportPairWriter {
         publicationLock.lock();defer{publicationLock.unlock()}
         let fm=FileManager.default,folder=folder.resolvingSymlinksInPath()
         guard (try folder.resourceValues(forKeys:[.isDirectoryKey])).isDirectory==true else{throw nativeFailure("Choose an existing destination folder")}
-        func pair(_ name:String)->(URL,URL){(folder.appendingPathComponent(name+ext),folder.appendingPathComponent(name+".photolab.json"))}
+        let settingsFolder=folder.appendingPathComponent(".photolab",isDirectory:true)
+        func pair(_ name:String)->(URL,URL){(folder.appendingPathComponent(name+ext),settingsFolder.appendingPathComponent(name+".photolab.json"))}
         func exists(_ url:URL)->Bool {fm.fileExists(atPath:url.path) || (try? fm.destinationOfSymbolicLink(atPath:url.path)) != nil}
+        if !exists(settingsFolder) {
+            try fm.createDirectory(at:settingsFolder,withIntermediateDirectories:false)
+        }
+        let directory=try settingsFolder.resourceValues(forKeys:[.isDirectoryKey,.isSymbolicLinkKey])
+        guard directory.isDirectory==true,directory.isSymbolicLink != true else{throw nativeFailure("The .photolab path must be a regular directory")}
         if let overwrite=overwrite {
             guard let name=overwrite["file"],let settings=overwrite["sidecar"],name==URL(fileURLWithPath:name).lastPathComponent,name.hasSuffix(ext) else{throw nativeFailure("Invalid overwrite target")}
             let base=String(name.dropLast(ext.count))
@@ -418,7 +424,7 @@ enum ExportPairWriter {
         while true {
             let name=index==0 ? stem : stem+"-"+timestamp+(index==1 ? "":"-"+String(index))
             let urls=pair(name);index+=1
-            if exists(urls.0)||exists(urls.1){continue}
+            if exists(urls.0)||exists(urls.1)||exists(folder.appendingPathComponent(name+".photolab.json")){continue}
             let settings=try sidecar(urls.0.lastPathComponent)
             do {try image.write(to:urls.0,options:.withoutOverwriting)}
             catch {if exists(urls.0){continue};throw error}

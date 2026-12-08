@@ -111,11 +111,30 @@ import Darwin
         try fm.createDirectory(at:tmp,withIntermediateDirectories:false);defer{try? fm.removeItem(at:tmp)}
         let source=tmp.appendingPathComponent("test.CR3");try Data([1]).write(to:source)
         let first=try ExportPairWriter.publish(source:source,folder:tmp,stem:"test",ext:".jpg",image:Data([2]),overwrite:nil){_ in Data([3])}
+        precondition(first.1.deletingLastPathComponent().resolvingSymlinksInPath().path==tmp.appendingPathComponent(".photolab",isDirectory:true).resolvingSymlinksInPath().path)
+        precondition(!fm.fileExists(atPath:tmp.appendingPathComponent("test.photolab.json").path))
         let second=try ExportPairWriter.publish(source:source,folder:tmp,stem:"test",ext:".jpg",image:Data([4]),overwrite:nil){_ in Data([5])}
         precondition(first.0 != second.0 && first.1 != second.1)
         _=try ExportPairWriter.publish(source:source,folder:tmp,stem:"test",ext:".jpg",image:Data([6]),overwrite:["file":first.0.lastPathComponent,"sidecar":first.1.lastPathComponent]){_ in Data([7])}
         let firstBytes=try Data(contentsOf:first.0),secondBytes=try Data(contentsOf:second.0),sourceBytes=try Data(contentsOf:source)
         precondition(firstBytes==Data([6]) && secondBytes==Data([4]) && sourceBytes==Data([1]))
+        let firstSettings=try Data(contentsOf:first.1)
+        precondition(firstSettings==Data([7]))
+        let legacy=tmp.appendingPathComponent("legacy.photolab.json")
+        try Data([8]).write(to:legacy)
+        let legacyCollision=try ExportPairWriter.publish(source:source,folder:tmp,stem:"legacy",ext:".heic",image:Data([9]),overwrite:nil){_ in Data([10])}
+        precondition(legacyCollision.0.lastPathComponent != "legacy.heic")
+        let legacyBytes=try Data(contentsOf:legacy)
+        precondition(legacyBytes==Data([8]))
+        let blocker=tmp.appendingPathComponent("blocked",isDirectory:true)
+        try fm.createDirectory(at:blocker,withIntermediateDirectories:false)
+        try Data([11]).write(to:blocker.appendingPathComponent(".photolab"))
+        do {
+            _=try ExportPairWriter.publish(source:source,folder:blocker,stem:"test",ext:".jpg",image:Data([12]),overwrite:nil){_ in Data([13])}
+            preconditionFailure("Non-directory .photolab must be rejected")
+        } catch {
+            precondition(!fm.fileExists(atPath:blocker.appendingPathComponent("test.jpg").path))
+        }
         precondition(PerformanceBudget.exportWorkers(jobs:10,cores:8,memory:16*1024*1024*1024)==2)
         precondition(PerformanceBudget.exportWorkers(jobs:10,cores:8,memory:8*1024*1024*1024)==1)
         precondition(PerformanceBudget.exportCPUThreads(workers:2,cores:8)==3)
