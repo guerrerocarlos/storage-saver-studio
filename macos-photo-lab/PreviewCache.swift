@@ -4,11 +4,13 @@ import Foundation
 /// comparison proxy. Only the encoded bytes are retained for inactive photos.
 struct PreviewCache<Key:Equatable> {
     struct Original {
+        let id=UUID()
         let data:Data
         let width:Int
         let height:Int
     }
     struct Render {
+        let id=UUID()
         let key:Key
         let data:Data
         let sizes:[String:Int64]

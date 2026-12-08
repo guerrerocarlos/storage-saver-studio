@@ -56,6 +56,16 @@ final class Model: ObservableObject {
     @Published private(set) var filmstrip=FilmstripSession<EditState>()
     @Published private(set) var filmstripThumbnails:[UUID:FilmstripThumbnail]=[:]
     private var previewCache=PreviewCache<RenderKey>()
+    var vectorscopeInput:VectorscopeInput? {
+        guard let id=filmstrip.selectedID else{return nil}
+        if showsOriginal {
+            return previewCache.original(id).map{.init(id:$0.id,data:$0.data)}
+        }
+        if let render=previewCache.latest(id) {
+            return .init(id:render.id,data:render.data)
+        }
+        return nil
+    }
     private var pendingFilmstripSelection:UUID?
     private let availabilityQueue=DispatchQueue(label:"PhotoLab.source-availability",qos:.utility)
     private var checkingAvailability=false
@@ -1583,6 +1593,7 @@ struct ContentView: View {
                 filmstripPanel
             }
         }.frame(minWidth:m.imageFullscreen ? 320:1100,minHeight:m.imageFullscreen ? 140:max(620,filmstripHeight+404))
+         .background(LaunchFullscreen().allowsHitTesting(false))
          .defaultFocus($exportFocused,true)
          .onChange(of:m.ready,initial:true){_,ready in
              if ready && !initialExportFocusApplied {
@@ -1720,7 +1731,7 @@ struct ContentView: View {
     }
     func curvesPanel(_ learned:LearnedBaseline)->some View {
         let original=learned.forProfile(defaultProfile:m.advanced.isDefault)
-        return BaselineEditor(original:original,advanced:m.advanced,influence:Binding(get:{m.advanced.neighborInfluence ?? 0},set:{m.advanced.neighborInfluence=$0}),onApply:{updated in
+        return BaselineEditor(original:original,advanced:m.advanced,vectorscopeInput:m.vectorscopeInput,showingOriginal:m.showsOriginal,influence:Binding(get:{m.advanced.neighborInfluence ?? 0},set:{m.advanced.neighborInfluence=$0}),onApply:{updated in
             var next=m.advanced
             guard updated.activeProfile==next.activeProfile else{return}
             if next.isDefault {
@@ -2264,6 +2275,8 @@ struct GraphInteraction:NSViewRepresentable {
 
 struct BaselineEditor: View {
     let original: LearnedBaseline
+    let vectorscopeInput:VectorscopeInput?
+    let showingOriginal:Bool
     let onApply:(AdvancedSettings)->Void
     let onClose:()->Void
     @EnvironmentObject var navigation:SliderNavigation
@@ -2277,8 +2290,9 @@ struct BaselineEditor: View {
     @State private var hovering=false
     @State private var dragging=false
     struct PointID: Equatable,Hashable { let row:Int;let channel:Int }
-    init(original:LearnedBaseline,advanced:AdvancedSettings,influence:Binding<Double>,onApply:@escaping(AdvancedSettings)->Void,onClose:@escaping()->Void) {
-        self.original=original;self.onApply=onApply; self.onClose=onClose;_influence=influence
+    init(original:LearnedBaseline,advanced:AdvancedSettings,vectorscopeInput:VectorscopeInput?,showingOriginal:Bool,influence:Binding<Double>,onApply:@escaping(AdvancedSettings)->Void,onClose:@escaping()->Void) {
+        self.original=original;self.vectorscopeInput=vectorscopeInput;self.showingOriginal=showingOriginal
+        self.onApply=onApply; self.onClose=onClose;_influence=influence
         var a=advanced
         a.toneIn=a.activeToneIn ?? original.toneIn
         a.toneOut=a.activeToneOut ?? original.toneOut
@@ -2295,7 +2309,7 @@ struct BaselineEditor: View {
           c.flatMap{$0}.allSatisfy{$0.isFinite && abs($0)<=10}
     }
     var activeSelection:PointID? {
-        guard let id=selected,id.row>=0 else{return nil}
+        guard tab != 2,let id=selected,id.row>=0 else{return nil}
         if tab==0 {
             return id.channel==0 && id.row<draft.toneIn!.count ? id:nil
         }
@@ -2370,12 +2384,16 @@ struct BaselineEditor: View {
             HStack {
                 Text(draft.isDefault ? "Default baseline" : "Learned baseline").font(.system(size:13,weight:.semibold))
                 Spacer()
-                Picker("Model",selection:$tab) {Text("Luminance").tag(0);Text("RGB").tag(1)}
-                    .pickerStyle(.segmented).labelsHidden().frame(width:160).focusEffectDisabled()
+                Picker("Model",selection:$tab) {Text("Luminance").tag(0);Text("RGB").tag(1);Text("Vectorscope").tag(2)}
+                    .pickerStyle(.segmented).labelsHidden().frame(width:252).focusEffectDisabled()
                     .onChange(of:tab){_,_ in selected=nil;dragging=false;hovering=false;navigation.graphHovering=false}
-                Text(tab==0 ? "\(draft.toneIn!.count) points" : "39 coeffs").font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                Text(tab==0 ? "\(draft.toneIn!.count) points" : (tab==1 ? "39 coeffs":"")).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
                 Button {onClose()} label:{Image(systemName:"xmark.circle.fill")}.buttonStyle(.plain).focusEffectDisabled().help("Close live graph editor")
             }
+            if tab==2 {
+                VectorscopeView(input:vectorscopeInput,showingOriginal:showingOriginal)
+                    .frame(maxWidth:.infinity,maxHeight:.infinity)
+            } else {
             if tab==0 {
                 HStack {
                     Text("OUTPUT LUMINANCE").font(.caption2.weight(.semibold)).foregroundStyle(.secondary)
@@ -2449,6 +2467,7 @@ struct BaselineEditor: View {
                 }.controlSize(.small).focusEffectDisabled()
                 Spacer()
                 Text("Hover + ↑↓ · Shift coarse · live after 100 ms").font(.caption2).foregroundStyle(.secondary)
+            }
             }
         }.padding(10).background(.regularMaterial)
          .onChange(of:draft){_,v in if valid {onApply(v)}}
