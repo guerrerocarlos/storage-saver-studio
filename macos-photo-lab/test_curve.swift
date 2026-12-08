@@ -52,7 +52,16 @@ import Foundation
         precondition(EditorPanelSizing.clamped(900,available:1100)==772)
         precondition(EditorPanelSizing.clamped(900,available:1440)==900)
         precondition(EditorPanelSizing.clamped(.nan,available:1440)==340)
-        print("Shared sidebar default, manual resize and window constraints verified")
+        for editor in [false,true] {
+            for scope in [false,true] {
+                let prior=EditorPanelSizing.isVisible(editor:editor,scope:scope,cropping:false,presentation:false)
+                precondition(prior==(editor || scope))
+                precondition(!EditorPanelSizing.isVisible(editor:editor,scope:scope,cropping:true,presentation:false))
+                precondition(EditorPanelSizing.isVisible(editor:editor,scope:scope,cropping:false,presentation:false)==prior)
+                precondition(!EditorPanelSizing.isVisible(editor:editor,scope:scope,cropping:false,presentation:true))
+            }
+        }
+        print("Shared sidebar default, manual resize, crop visibility restoration and window constraints verified")
         print("Bézier insertion error \(maxSplit), direct bake error \(maxBake), \(xs.count) direct knots")
     }
 }

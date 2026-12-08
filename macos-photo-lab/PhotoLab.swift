@@ -1800,6 +1800,7 @@ struct ContentView: View {
     private var filmstripHeight:CGFloat {CGFloat(FilmstripSizing.clamped(storedFilmstripHeight))}
     enum SidebarMode:Hashable {case curves,hdr,edit,hidden}
     @State private var sidebarMode:SidebarMode = .edit
+    @State private var sidebarBeforeCrop:(SidebarMode,PhotoScopeMode)?
     var body: some View {
         VStack(spacing:0) {
             if !m.imageFullscreen {
@@ -1814,7 +1815,7 @@ struct ContentView: View {
                     let width=EditorPanelSizing.clamped(editorPanelDragWidth ?? storedEditorPanelWidth,available:available)
                     HStack(spacing:0) {
                         previewArea.frame(maxWidth:.infinity)
-                        if !m.cropEditing && (sidebarMode != .hidden || scopeMode != .none) {
+                        if EditorPanelSizing.isVisible(editor:sidebarMode != .hidden,scope:scopeMode != .none,cropping:m.cropEditing,presentation:m.imageFullscreen) {
                             editorPanelResizeHandle(width:width,available:available)
                             rightPanel(learned:baseline).frame(width:width)
                         }
@@ -1841,7 +1842,15 @@ struct ContentView: View {
          .onChange(of:curvesTab){_,_ in updateOutputNavigation()}
          .onChange(of:m.cropEditing){_,active in
              navigation.presentationActive=active || m.imageFullscreen
-             if !active {cropSession.clear();updateOutputNavigation()}
+             if active {
+                 // Keep the user's selection independent of temporary crop layout.
+                 if sidebarBeforeCrop==nil {sidebarBeforeCrop=(sidebarMode,scopeMode)}
+             } else {
+                 if let previous=sidebarBeforeCrop {
+                     sidebarMode=previous.0;scopeMode=previous.1;sidebarBeforeCrop=nil
+                 }
+                 cropSession.clear();updateOutputNavigation()
+             }
          }
          .onChange(of:m.filmstrip.selectedID){_,_ in if m.cropEditing {m.cancelCropEditor();cropSession.clear()}}
          .onChange(of:m.imageFullscreen){_,active in
@@ -2187,7 +2196,10 @@ struct ContentView: View {
                 Button {
                     if m.cropEditing {
                         if let crop=cropSession.currentCrop {m.applyCrop(crop)}
-                    } else if m.beginCropEditor() {cropSession.commit(m.advanced.cropSelection)}
+                    } else if m.beginCropEditor() {
+                        sidebarBeforeCrop=(sidebarMode,scopeMode)
+                        cropSession.commit(m.advanced.cropSelection)
+                    }
                 } label:{
                     Label("Crop",systemImage:"crop")
                         .font(.system(size:12,weight:.medium))
