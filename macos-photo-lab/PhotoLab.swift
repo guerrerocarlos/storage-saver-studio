@@ -1048,9 +1048,12 @@ final class Model: ObservableObject {
     var resolutionChoice:Int {advanced.customWidth != nil && advanced.customHeight != nil ? -1:advanced.longEdge}
     var requestedDimensions:(Int,Int) {
         if let w=advanced.customWidth,let h=advanced.customHeight {return (w,h)}
+        return outputDimensions(for:advanced.cropSelection)
+    }
+    func outputDimensions(for crop:CropSettings)->(Int,Int) {
         let rawW=rawWidth>0 ? rawWidth:5760,rawH=rawHeight>0 ? rawHeight:3840
-        let (w,h)=advanced.cropSelection.nativeDimensions(width:rawW,height:rawH)
-        return NativePipeline.fit(w,h,boxWidth:advanced.longEdge,boxHeight:advanced.longEdge)
+        let (w,h)=crop.nativeDimensions(width:rawW,height:rawH)
+        return NativePipeline.target(w,h,options:advanced.dictionary["export_options"] as? [String:Any] ?? [:])
     }
     func setResolution(_ choice:Int) {
         var next=advanced
@@ -2101,16 +2104,18 @@ struct ContentView: View {
         }.labelsHidden().frame(width:80).controlSize(.small)
     }
     var resolutionControls:some View {
-                VStack(alignment:.leading,spacing:4) {
-                    Text("RESOLUTION").font(.caption2.weight(.semibold)).foregroundStyle(.secondary)
+                let actual=m.outputDimensions(for:cropDraft ?? m.advanced.cropSelection)
+                let fields=m.resolutionChoice == -1 ? m.requestedDimensions:actual
+                return VStack(alignment:.leading,spacing:4) {
+                    Text(m.resolutionChoice == -1 && fields != actual ? "RESOLUTION · \(actual.0) × \(actual.1)":"RESOLUTION").font(.caption2.weight(.semibold)).foregroundStyle(.secondary)
                     HStack(spacing:5) {
                         Picker("Resolution",selection:Binding(get:{m.resolutionChoice},set:{m.setResolution($0)})) {
                             Text("2K").tag(1920);Text("4K").tag(3840);Text("8K").tag(7680);Text("Native").tag(20000);Text("Custom").tag(-1)
                         }.labelsHidden().frame(width:88).controlSize(.small).focusEffectDisabled()
-                        TextField("Width",value:Binding(get:{m.requestedDimensions.0},set:{m.changeDimension($0,width:true)}),format:.number.grouping(.never))
+                        TextField("Width",value:Binding(get:{fields.0},set:{m.changeDimension($0,width:true)}),format:.number.grouping(.never))
                             .textFieldStyle(.roundedBorder).frame(width:54).monospacedDigit().help("Output fit-box width in pixels")
                         Text("×").foregroundStyle(.secondary)
-                        TextField("Height",value:Binding(get:{m.requestedDimensions.1},set:{m.changeDimension($0,width:false)}),format:.number.grouping(.never))
+                        TextField("Height",value:Binding(get:{fields.1},set:{m.changeDimension($0,width:false)}),format:.number.grouping(.never))
                             .textFieldStyle(.roundedBorder).frame(width:54).monospacedDigit().help("Output fit-box height in pixels")
                     }
                 }.fixedSize(horizontal:true,vertical:false)
@@ -2508,7 +2513,7 @@ struct ContentView: View {
                 Color.black
                 if m.cropEditing,let draft=cropDraft,let full=(m.showsOriginal ? m.originalPhoto:m.cropEditorImage ?? m.originalPhoto) {
                     CropEditorView(image:full,sourceSize:CGSize(width:max(2,m.rawWidth),height:max(2,m.rawHeight)),
-                        crop:Binding(get:{cropDraft ?? draft},set:{cropDraft=$0}),
+                        outputDimensions:m.outputDimensions(for:draft),crop:Binding(get:{cropDraft ?? draft},set:{cropDraft=$0}),
                         onApply:{if let value=cropDraft {m.applyCrop(value)}},
                         onCancel:{m.cancelCropEditor()})
                         .padding(8)

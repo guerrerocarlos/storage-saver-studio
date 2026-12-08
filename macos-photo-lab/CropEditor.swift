@@ -29,19 +29,20 @@ struct EyeHoldButton:View {
 struct CropEditorView:View {
     let image:NSImage
     let sourceSize:CGSize
+    let outputDimensions:(Int,Int)
     @Binding var crop:CropSettings
     let onApply:()->Void
     let onCancel:()->Void
-    @State private var aspect:Aspect = .free
+    @State private var aspect:Aspect = .current
     @State private var grid=true
     @State private var rotating=false
 
     enum Aspect:String,CaseIterable,Identifiable {
-        case free="Free",original="Original",square="1:1",threeTwo="3:2",fourThree="4:3",sixteenNine="16:9",twoThree="2:3",threeFour="3:4",nineSixteen="9:16"
+        case current="Current",original="Original",square="1:1",threeTwo="3:2",fourThree="4:3",sixteenNine="16:9",twoThree="2:3",threeFour="3:4",nineSixteen="9:16"
         var id:Self {self}
         func ratio(original:Double)->Double? {
             switch self {
-            case .free:return nil
+            case .current:return nil
             case .original:return original
             case .square:return 1
             case .threeTwo:return 3.0/2
@@ -60,7 +61,7 @@ struct CropEditorView:View {
         return aspect.ratio(original:ratio).map{$0/ratio}
     }
     private func rotate(_ direction:Int) {
-        crop.rotateQuarter(direction);aspect = .free
+        crop.rotateQuarter(direction);aspect = .current
     }
     private var controls:some View {
         ViewThatFits(in:.horizontal) {
@@ -95,7 +96,7 @@ struct CropEditorView:View {
     }
     private var actionControls:some View {
         HStack(spacing:5) {
-            Button("Reset"){crop = .identity;aspect = .free}
+            Button("Reset"){crop = .identity;aspect = .current}
             Button("Cancel",action:onCancel)
             Button("Apply",action:onApply).buttonStyle(.borderedProminent)
         }.controlSize(.small).focusEffectDisabled().fixedSize()
@@ -107,12 +108,12 @@ struct CropEditorView:View {
                 let scale=min(geo.size.width/max(1,orientedSize.width),geo.size.height/max(1,orientedSize.height))
                 let canvas=CGSize(width:max(1,orientedSize.width*scale),height:max(1,orientedSize.height*scale))
                 CropCanvas(image:image,sourceSize:sourceSize,canvas:canvas,crop:$crop,
-                           aspect:normalizedAspect,grid:grid,rotating:rotating)
+                           grid:grid,rotating:rotating,onFreeResize:{aspect = .current})
                     .frame(width:canvas.width,height:canvas.height)
                     .frame(maxWidth:.infinity,maxHeight:.infinity)
             }
             let (w,h)=crop.nativeDimensions(width:Int(sourceSize.width),height:Int(sourceSize.height))
-            Text("Drag handles to crop · ⇧ drag to lock aspect · drag inside to move · \(w) × \(h)")
+            Text("Drag to resize · ⇧ change aspect · Crop \(w) × \(h) · Output \(outputDimensions.0) × \(outputDimensions.1)")
                 .font(.caption2).foregroundStyle(.secondary).lineLimit(1).minimumScaleFactor(0.65)
         }
         .onChange(of:aspect){_,_ in if let ratio=normalizedAspect {crop.constrain(aspect:ratio)}}
@@ -124,13 +125,15 @@ private struct CropCanvas:View {
     let sourceSize:CGSize
     let canvas:CGSize
     @Binding var crop:CropSettings
-    let aspect:Double?
     let grid:Bool
     let rotating:Bool
+    let onFreeResize:()->Void
     private struct DragState {
-        let rect:CGRect
-        let handle:CropHandle
-        let start:CGPoint
+        var rect:CGRect
+        var handle:CropHandle
+        var start:CGPoint
+        var last:CGPoint
+        var shiftHeld:Bool
     }
     @State private var drag:DragState?
 
@@ -190,20 +193,32 @@ private struct CropCanvas:View {
         .contentShape(Rectangle())
         .gesture(DragGesture(minimumDistance:2)
             .onChanged{value in
+                let point=normalized(value.location),shiftHeld=NSEvent.modifierFlags.contains(.shift)
                 if drag==nil {
                     let start=normalized(value.startLocation),rect=crop.sanitized.rect
                     let tolerance=CGSize(width:CropHandleLayout.hitRadius/max(1,canvas.width),height:CropHandleLayout.hitRadius/max(1,canvas.height))
                     let hit=CropHandle.hit(start,rect:rect,tolerance:tolerance)
                     let handle=hit == .move && rect.width>=0.999 && rect.height>=0.999 ? CropHandle.new:hit
-                    drag=DragState(rect:rect,handle:handle,start:start)
+                    drag=DragState(rect:rect,handle:handle,start:start,last:start,shiftHeld:shiftHeld)
                 }
-                guard let drag=drag else{return}
-                let locked=CropHandleLayout.aspect(preset:aspect,shiftHeld:NSEvent.modifierFlags.contains(.shift),original:drag.rect)
-                crop.setRect(drag.handle.dragged(rect:drag.rect,start:drag.start,end:normalized(value.location),aspect:locked))
+                guard var state=drag else{return}
+                if shiftHeld != state.shiftHeld {
+                    // Preserve the current rectangle when the modifier changes,
+                    // so releasing Shift locks the newly chosen aspect.
+                    if state.handle == .new {
+                        let left=state.last.x<state.start.x,top=state.last.y<state.start.y
+                        state.handle=left ? (top ? .topLeft:.bottomLeft):(top ? .topRight:.bottomRight)
+                    }
+                    state.rect=crop.sanitized.rect;state.start=state.last;state.shiftHeld=shiftHeld
+                }
+                let locked=CropHandleLayout.aspect(shiftHeld:shiftHeld,original:state.rect)
+                crop.setRect(state.handle.dragged(rect:state.rect,start:state.start,end:point,aspect:locked))
+                if shiftHeld && state.handle != .move {onFreeResize()}
+                state.last=point;drag=state
             }
             .onEnded{_ in drag=nil})
         .accessibilityLabel("Crop image, drag handles to resize or drag inside to move")
-        .accessibilityHint("Hold Shift during resizing to preserve the current aspect ratio")
-        .help("Drag handles to resize. Hold Shift to preserve aspect ratio. Drag inside to move or outside to draw a new crop.")
+        .accessibilityHint("The current aspect ratio is locked. Hold Shift during resizing to change it.")
+        .help("Drag handles to resize. Hold Shift to change aspect ratio. Drag inside to move or outside to draw a new crop.")
     }
 }

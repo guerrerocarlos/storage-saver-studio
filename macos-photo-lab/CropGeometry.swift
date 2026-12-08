@@ -78,9 +78,8 @@ struct CropSettings:Codable,Equatable {
 enum CropHandleLayout {
     static let size=14.0
     static let hitRadius=20.0
-    static func aspect(preset:Double?,shiftHeld:Bool,original:CGRect)->Double? {
-        if let preset=preset {return preset}
-        return shiftHeld && original.height>0 ? original.width/original.height:nil
+    static func aspect(shiftHeld:Bool,original:CGRect)->Double? {
+        return !shiftHeld && original.height>0 ? original.width/original.height:nil
     }
 }
 
