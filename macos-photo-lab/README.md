@@ -26,7 +26,7 @@ The layered-map button beside Eye appears only when ImageIO can identify auxilia
 
 ## Use
 
-The app opens maximized to the available desktop area on its current screen, leaving the menu bar and Dock accessible. It stays in the normal macOS Space; ⌘X remains the independent image-only full-screen presentation shortcut.
+The native close, minimize and zoom/full-screen buttons share the top toolbar, with no separate title bar. Drag an empty toolbar area to move the window. The app opens maximized to the available desktop area on its current screen, leaving the menu bar and Dock accessible. It stays in the normal macOS Space; ⌘X remains the independent image-only full-screen presentation shortcut.
 
 1. Drag one or more camera RAW or JPEG photos onto the live preview or the
    horizontally scrollable bottom filmstrip (native scrollbar hidden). Drag its top handle to resize

@@ -1845,6 +1845,7 @@ struct ContentView: View {
              }.clipped()
          }
          .background(LaunchMaximized().allowsHitTesting(false))
+         .ignoresSafeArea(.container,edges:.top)
          .defaultFocus($exportFocused,true)
          .onChange(of:m.ready,initial:true){_,ready in
              if ready && !initialExportFocusApplied {
@@ -2328,7 +2329,7 @@ struct ContentView: View {
                     resolutionControls
                     Divider().frame(height:34)
                     photoTools
-                    Spacer(minLength:8)
+                    toolbarDragSpace(minLength:8)
                     exportControls
                 }
                 VStack(spacing:6) {
@@ -2338,17 +2339,22 @@ struct ContentView: View {
                         resolutionControls
                         Divider().frame(height:34)
                         photoTools
-                        Spacer(minLength:0)
+                        toolbarDragSpace(minLength:0)
                     }
                     HStack {
-                        Spacer(minLength:0)
+                        toolbarDragSpace(minLength:0)
                         exportControls
                     }
                 }
             }
             if m.advanced.outputSelection=="heic_sdr" {codecSettingsRow}
-        }.padding(.horizontal,15).padding(.vertical,7).studioTranslucentSurface(darkness:0.56,cornerRadius:10)
+        }.padding(.leading,92).padding(.trailing,15).padding(.vertical,7).studioTranslucentSurface(darkness:0.56,cornerRadius:10)
          .onChange(of:m.advanced.outputSelection){_,_ in updateOutputNavigation()}
+    }
+    // Use a dedicated blank region for window dragging, never the editor controls.
+    private func toolbarDragSpace(minLength:CGFloat)->some View {
+        Spacer(minLength:minLength).frame(height:34)
+            .contentShape(Rectangle()).gesture(WindowDragGesture())
     }
     var hdrSettingsPanel:some View {
         VStack(alignment:.leading,spacing:18) {
@@ -3057,6 +3063,7 @@ struct StorageSaverStudioCommands:Commands {
 @main struct StorageSaverStudioApp: App {
     var body: some Scene {
         WindowGroup("Storage Saver Studio") { ContentView() }.defaultSize(width:1280,height:780).restorationBehavior(.disabled)
+            .windowStyle(.hiddenTitleBar)
             .commands {StorageSaverStudioCommands()}
     }
 }
