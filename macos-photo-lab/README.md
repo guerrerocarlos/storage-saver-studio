@@ -259,3 +259,7 @@ export. Saved profile JSON and exact file bytes verified. The app disables macOS
 Run the native codec, adjustment, export-pair and UI state checks with `./test.sh` from the repository root.
 
 Slider numeric fields accept typed values in their displayed units; Return or leaving the field applies the value. Left/right adjusts the selected slider by ten displayed increments, Shift+left/right by one (0.01 for fractional units). The Curves segment opens the curve and RGB editor.
+
+### CLI concurrency benchmark
+
+The command-line exporter accepts optional `--jobs 1–4` and `--threads N` flags for controlled concurrency tests. Without flags the existing RAM/CPU-adaptive worker budget is unchanged. With both flags, effective jobs × threads must fit available CPU cores. The UI remains on its existing automatic budget. On two 8-core/16 GiB Apple Silicon Macs, eight identical RAWs rendered faster at two jobs × three CPU threads than at three × two or four × two; all JPEGs were byte-identical and four jobs used approximately 3.8 GiB peak footprint.

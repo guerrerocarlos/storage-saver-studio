@@ -75,6 +75,8 @@ the build does not remove the old app bundle.
 
 Save (⌘S) writes a photo into the chosen folder and its format-specific settings sidecar (e.g. `IMG_1234.jpg.photolab.json`) into the hidden `.photolab/` subfolder; subsequent saves reuse the folder and replace that session’s exported pair. Use ⌘⇧S (Save As) to choose a destination again and save selected photos. The Save dropdown offers Set Save Path (choose a folder without writing files) and Save All (save every carousel photo without changing the selection). Drop the sidecar onto the viewer to reuse the settings, or drop an exported JPEG/HEIC with its matching sidecar to reopen the original source photo and restore its edits. New sidecars include the original local source path.
 
+The macOS CLI defaults to adaptive CPU/RAM-bounded parallel exports. For controlled benchmarks, `sss-cli --preset settings.json --source a.CR3 b.CR3 --out NEW_DIRECTORY --jobs 2 --threads 3` overrides the number of concurrent exports and per-export CPU threads; at most four jobs and the product may not exceed available logical CPUs. Explicit overrides can increase memory use.
+
 Apply portable sidecars or legacy pipeline presets with `storage-saver-studio-cli --help`
 (Homebrew) or `"$HOME/Applications/Storage Saver Studio.app/Contents/MacOS/storage-saver-studio-cli" --help`
 (source build).

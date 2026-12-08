@@ -7,12 +7,13 @@ import Foundation
     static func run()throws {
         let args=Array(CommandLine.arguments.dropFirst())
         if args.isEmpty || args.contains("--help") {
-            print("Usage: storage-saver-studio-cli --preset SIDE_CAR_OR_PIPELINE_JSON --source PHOTO [PHOTO ...] --out NEW_DIRECTORY [--preserve-jpeg]")
+            print("Usage: storage-saver-studio-cli --preset SIDE_CAR_OR_PIPELINE_JSON --source PHOTO [PHOTO ...] --out NEW_DIRECTORY [--preserve-jpeg] [--jobs 1-4] [--threads N]")
             return
         }
         func invalid(_ message:String)->NSError {NSError(domain:"PhotoLab.CLI",code:1,userInfo:[NSLocalizedDescriptionKey:message])}
         var presetPath:String?,outPath:String?,sources:[String]=[]
         var preserveJPEG=false
+        var requestedJobs:Int?,requestedThreads:Int?
         var i=0
         while i<args.count {
             switch args[i] {
@@ -20,6 +21,9 @@ import Foundation
                 guard i+1<args.count else{throw invalid("Missing value for "+args[i])}
                 if args[i]=="--preset"{presetPath=args[i+1]}else{outPath=args[i+1]};i+=2
             case "--preserve-jpeg":preserveJPEG=true;i+=1
+            case "--jobs","--threads":
+                guard i+1<args.count,let value=Int(args[i+1]),value>0 else{throw invalid("Invalid positive integer for "+args[i])}
+                if args[i]=="--jobs"{requestedJobs=value}else{requestedThreads=value};i+=2
             case "--source":
                 i+=1
                 while i<args.count,!args[i].hasPrefix("--"){sources.append(args[i]);i+=1}
@@ -34,9 +38,12 @@ import Foundation
         guard Set(stems).count==stems.count,sourceURLs.allSatisfy({fm.fileExists(atPath:$0.path)}) else{throw invalid("Missing source or duplicate source stem")}
         guard let doc=try JSONSerialization.jsonObject(with:Data(contentsOf:URL(fileURLWithPath:presetPath))) as? [String:Any] else{throw invalid("Invalid preset")}
         let preset=doc["pipeline_preset"] as? [String:Any] ?? doc
+        let cores=ProcessInfo.processInfo.activeProcessorCount
+        if let jobs=requestedJobs,!(1...4).contains(jobs){throw invalid("--jobs must be 1–4")}
+        let workers=min(sourceURLs.count,requestedJobs ?? PerformanceBudget.exportWorkers(jobs:sourceURLs.count))
+        let budget=requestedThreads ?? PerformanceBudget.exportCPUThreads(workers:workers)
+        guard budget>0,budget<=cores,workers*budget<=cores else{throw invalid("Requested jobs × threads exceeds available logical CPUs")}
         try fm.createDirectory(at:output,withIntermediateDirectories:true)
-        let workers=PerformanceBudget.exportWorkers(jobs:sourceURLs.count)
-        let budget=PerformanceBudget.exportCPUThreads(workers:workers)
         let results=BoundedBatch.run(sourceURLs,workers:workers){source -> Result<[String:Any],Error> in
             Result {
                 let folder=output.appendingPathComponent(source.deletingPathExtension().lastPathComponent)
