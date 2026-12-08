@@ -1838,12 +1838,7 @@ struct ContentView: View {
                 filmstripPanel
             }
         }.frame(minWidth:m.imageFullscreen ? 320:1100,minHeight:m.imageFullscreen ? 140:max(620,filmstripHeight+404))
-         .background {
-             ZStack {
-                 Color(white:0.025)
-                 PreviewBackdrop(controller:m.previewZoom).allowsHitTesting(false)
-             }.clipped()
-         }
+         .background(Color.black)
          .background(LaunchMaximized().allowsHitTesting(false))
          .ignoresSafeArea(.container,edges:.top)
          .defaultFocus($exportFocused,true)
@@ -1922,7 +1917,7 @@ struct ContentView: View {
     }
     var filmstripResizeHandle:some View {
         ZStack {
-            Color.black.opacity(0.28)
+            Color.black
             Capsule().fill(Color.white.opacity(0.25)).frame(width:36,height:2)
         }.frame(height:8)
          .overlay(alignment:.top){Rectangle().fill(Color.white.opacity(0.12)).frame(height:1).allowsHitTesting(false)}
@@ -1965,7 +1960,7 @@ struct ContentView: View {
             }
         }.frame(height:filmstripHeight+44)
          .frame(maxWidth:.infinity,alignment:.leading)
-         .studioTranslucentSurface(darkness:0.66,cornerRadius:10)
+         .background(Color.black)
          .background(SliderRowRegion(title:"Filmstrip",registry:navigation.filmstripRegions).allowsHitTesting(false))
          .overlay {Rectangle().strokeBorder(filmstripDropTargeted ? Color.white:Color.clear,lineWidth:2).allowsHitTesting(false)}
          .dropDestination(for:URL.self) {urls,_ in handleFileDrop(urls)} isTargeted:{filmstripDropTargeted=$0}
@@ -2002,7 +1997,7 @@ struct ContentView: View {
     }
     private func editorPanelResizeHandle(width:Double,available:Double)->some View {
         ZStack {
-            Color.black.opacity(0.28)
+            Color.black
             Capsule().fill(Color.white.opacity(0.25)).frame(width:2,height:36)
         }.frame(width:EditorPanelSizing.dividerWidth)
          .contentShape(Rectangle())
@@ -2070,7 +2065,7 @@ struct ContentView: View {
                     Spacer(minLength:0)
                 }
             }.frame(maxWidth:.infinity,maxHeight:.infinity,alignment:.top)
-        }.studioTranslucentSurface(darkness:0.60,cornerRadius:10)
+        }.background(Color.black)
     }
     func curvesPanel(_ learned:LearnedBaseline)->some View {
         let original=learned.forProfile(defaultProfile:m.advanced.isDefault)
@@ -2348,7 +2343,7 @@ struct ContentView: View {
                 }
             }
             if m.advanced.outputSelection=="heic_sdr" {codecSettingsRow}
-        }.padding(.leading,92).padding(.trailing,15).padding(.vertical,7).studioTranslucentSurface(darkness:0.56,cornerRadius:10)
+        }.padding(.leading,92).padding(.trailing,15).padding(.vertical,7).background(Color.black)
          .onChange(of:m.advanced.outputSelection){_,_ in updateOutputNavigation()}
     }
     // Use a dedicated blank region for window dragging, never the editor controls.
@@ -2610,7 +2605,7 @@ struct ContentView: View {
             .dropDestination(for:URL.self) {urls,_ in handleFileDrop(urls)} isTargeted:{rawDropTargeted=$0}
             if !m.imageFullscreen {
                 previewFileSummary.padding(.horizontal,6).padding(.vertical,3)
-                    .studioTranslucentSurface(darkness:0.60,cornerRadius:7)
+                    .background(Color.black)
             }
         }.frame(maxWidth:.infinity,maxHeight:.infinity)
     }
