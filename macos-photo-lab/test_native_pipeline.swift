@@ -34,7 +34,20 @@ import Darwin
         let (cw,ch)=cut.nativeDimensions(width:raw.width,height:raw.height)
         let straightened=try raw.cropped(cut,width:cw,height:ch)
         precondition(straightened.width==cw && straightened.height==ch)
-        print("Native crop, rotation, straighten, and output dimensions verified")
+        // A narrow crop of a high-resolution RAW must have a full preview
+        // sample, even when the old whole-image proxy would be undersized.
+        let large=try NativePixels(pl_test_image(2400,1600))
+        var narrowCrop=CropSettings()
+        narrowCrop.setRect(CGRect(x:0.2,y:0.25,width:0.1,height:0.8))
+        let narrowSample=try NativePipeline.cropSample(large,crop:narrowCrop,edge:960)
+        precondition(narrowSample.width==180 && narrowSample.height==960)
+        let tiny=CropSettings(dictionary:["x":0.4,"y":0.4,"width":0.05,"height":0.05])
+        let tinySample=try NativePipeline.cropSample(large,crop:tiny,edge:960)
+        precondition(tinySample.width==120 && tinySample.height==80,"Do not upscale crops smaller than the requested resolution")
+        var turned=narrowCrop;turned.rotateQuarter(1)
+        let rotatedSample=try NativePipeline.cropSample(large,crop:turned,edge:960)
+        precondition(rotatedSample.width==960 && rotatedSample.height==180)
+        print("Native crop, rotation, straighten, RAW crop sampling and output dimensions verified")
         let baseline=try NativePipeline.loadBaseline()
         let advanced:[String:Any]=["baseline_profile":"default","output_selection":"jpeg_hdr","export_options":["jpeg_quality":50,"heic_quality":50,"heic_bit_depth":10,"heic_chroma":"420"],"hdr_options":["scene_scale":4,"headroom":4,"threshold":0.3,"transition":0.2]]
         let preset=NativePipeline.preset(settings:["hdr":1],advanced:advanced,baseline:baseline)
@@ -171,6 +184,19 @@ import Darwin
             let second=try worker.request(["op":"preview","path":path,"advanced":options,"settings":edited])
             precondition(second["image"] is Data && second["development_cached"] as? Bool==true)
             precondition(first["image"] as? Data != second["image"] as? Data)
+            var crop=CropSettings()
+            crop.setRect(CGRect(x:0.15,y:0.15,width:0.3,height:0.55))
+            var croppedOptions=options;croppedOptions["crop"]=crop.dictionary
+            let cropped=try worker.request(["op":"preview","path":path,"advanced":croppedOptions,"settings":edited])
+            precondition(cropped["development_cached"] as? Bool==false)
+            let sourceWidth=load["width"] as! Int,sourceHeight=load["height"] as! Int
+            let (cropWidth,cropHeight)=crop.nativeDimensions(width:sourceWidth,height:sourceHeight)
+            let (targetWidth,targetHeight)=NativePipeline.target(cropWidth,cropHeight,options:options["export_options"] as! [String:Any])
+            precondition(cropped["target_width"] as? Int==targetWidth && cropped["target_height"] as? Int==targetHeight)
+            let again=try worker.request(["op":"preview","path":path,"advanced":croppedOptions,"settings":settings])
+            precondition(again["development_cached"] as? Bool==true)
+            let restored=try worker.request(["op":"preview","path":path,"advanced":options,"settings":settings])
+            precondition(restored["development_cached"] as? Bool==false)
             print("Real preview timing: \(second["ms"] ?? "?") ms (encode \(second["encode_ms"] ?? "?") ms), Metal dispatches: \(pl_metal_dispatch_count())")
             print("Real LibRaw source, neutral comparison, edited native preview and development reuse verified")
             }

@@ -110,7 +110,7 @@ The app opens maximized to the available desktop area on its current screen, lea
    direct values only; previous Bézier edits are baked to direct samples
    on migration. Editing resets do not propagate.
 4. A dedicated user-initiated native preview queue caches RAW development at up to
-   1440 pixels and reuses styled pixels for encoder-only changes. Full export
+   1440 pixels and reuses styled pixels for encoder-only changes. Applying a crop develops a fresh full-resolution RAW, samples the selected region at up to 1440 pixels, and caches that cropped sample for subsequent adjustments. Full export
    and preset compilation use independent lower-priority native engine instances
    and queues, so they do not block subsequent previews. Metal compute accelerates Lanczos resizing, tone and RGB curves, relative light, OKLab saturation/hue, detail filtering and HDR pixel generation. Shared reusable buffers avoid unnecessary CPU/GPU copies on Apple Silicon; CPU fallback preserves the same operations when Metal is unavailable (or `SSS_DISABLE_METAL=1` is set). HDR HEIC reuses Core Image contexts and encodes in memory. The filmstrip uses separate low-priority thumbnail and full-size edited-preview workers for queued RAWs; background filmstrip renders yield to batch exports. Switching photos during export does not change the exported source. Preference writes
    coalesce on a utility queue; unchanged preview images are not reassigned
