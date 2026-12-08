@@ -1814,7 +1814,7 @@ struct ContentView: View {
                     let width=EditorPanelSizing.clamped(editorPanelDragWidth ?? storedEditorPanelWidth,available:available)
                     HStack(spacing:0) {
                         previewArea.frame(maxWidth:.infinity)
-                        if sidebarMode != .hidden || scopeMode != .none {
+                        if !m.cropEditing && (sidebarMode != .hidden || scopeMode != .none) {
                             editorPanelResizeHandle(width:width,available:available)
                             rightPanel(learned:baseline).frame(width:width)
                         }
@@ -1839,10 +1839,13 @@ struct ContentView: View {
          .accentColor(Color(white:0.60))
          .onChange(of:sidebarMode){_,_ in updateOutputNavigation()}
          .onChange(of:curvesTab){_,_ in updateOutputNavigation()}
-         .onChange(of:m.cropEditing){_,active in if !active {cropSession.clear()}}
+         .onChange(of:m.cropEditing){_,active in
+             navigation.presentationActive=active || m.imageFullscreen
+             if !active {cropSession.clear();updateOutputNavigation()}
+         }
          .onChange(of:m.filmstrip.selectedID){_,_ in if m.cropEditing {m.cancelCropEditor();cropSession.clear()}}
          .onChange(of:m.imageFullscreen){_,active in
-             navigation.presentationActive=active
+             navigation.presentationActive=active || m.cropEditing
              if !active {updateOutputNavigation()}
          }
          .onReceive(NotificationCenter.default.publisher(for:NSWindow.didEnterFullScreenNotification)){m.presentationDidEnterNative($0)}
@@ -2203,7 +2206,7 @@ struct ContentView: View {
         HStack(spacing:12) {
             Toggle("HDR display",isOn:Binding(get:{m.effectiveHDRDisplay},set:{m.hdrDisplay=$0})).toggleStyle(.switch).controlSize(.small).focusEffectDisabled()
                 .help("Hold H to temporarily disable HDR display; release to restore the previous setting.")
-            panelSelector
+            panelSelector.disabled(m.cropEditing)
             // One visual pill with independently accessible Save and menu actions.
             HStack(spacing:0) {
                 Button {m.export()} label:{
