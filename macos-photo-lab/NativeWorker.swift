@@ -83,7 +83,29 @@ enum NativePipeline {
         let (w,h)=fit(cw,ch,boxWidth:edge,boxHeight:edge)
         return try full.cropped(crop,width:w,height:h)
     }
+    static func isJPEGSource(_ url:URL)->Bool {["jpg","jpeg"].contains(url.pathExtension.lowercased())}
+    static func developJPEG(_ url:URL,edge:Int)throws->(NativePixels,Int,Int) {
+        guard let source=CGImageSourceCreateWithURL(url as CFURL,nil),
+              let props=CGImageSourceCopyPropertiesAtIndex(source,0,nil) as? [String:Any],
+              let sourceW=props[kCGImagePropertyPixelWidth as String] as? Int,
+              let sourceH=props[kCGImagePropertyPixelHeight as String] as? Int,
+              sourceW>=2,sourceH>=2 else{throw nativeFailure("Cannot open JPEG")}
+        let orientation=props[kCGImagePropertyOrientation as String] as? Int ?? 1
+        let (fullW,fullH)=(5...8).contains(orientation) ? (sourceH,sourceW):(sourceW,sourceH)
+        let limit=edge>0 ? min(edge,max(fullW,fullH)):max(fullW,fullH)
+        guard let image=CGImageSourceCreateThumbnailAtIndex(source,0,[
+            kCGImageSourceCreateThumbnailFromImageAlways:true,
+            kCGImageSourceCreateThumbnailWithTransform:true,
+            kCGImageSourceThumbnailMaxPixelSize:limit
+        ] as CFDictionary) else{throw nativeFailure("Cannot decode JPEG")}
+        let w=image.width,h=image.height
+        guard let ctx=CGContext(data:nil,width:w,height:h,bitsPerComponent:8,bytesPerRow:w*4,space:srgb,
+                                bitmapInfo:CGImageAlphaInfo.premultipliedLast.rawValue),let pixels=ctx.data else{throw nativeFailure("Cannot allocate JPEG sample")}
+        ctx.draw(image,in:CGRect(x:0,y:0,width:w,height:h))
+        return (try NativePixels(pl_from_srgb8(pixels.assumingMemoryBound(to:UInt8.self),Int32(w),Int32(h))),fullW,fullH)
+    }
     static func develop(_ url:URL,options:[String:Any],edge:Int)throws->(NativePixels,Int,Int) {
+        if isJPEGSource(url){return try developJPEG(url,edge:edge)}
         let text=try jsonString(options)
         var w:Int32=0,h:Int32=0
         let p=try NativePixels(url.path.withCString{path in text.withCString{pl_develop(path,$0,Int32(edge),&w,&h)}})
@@ -100,7 +122,7 @@ enum NativePipeline {
         return output as Data
     }
     static func thumbnail(_ url:URL,options:[String:Any])throws->Data {
-        if let embedded=try? data(url.path.withCString{pl_thumbnail($0)}),
+        if !isJPEGSource(url),let embedded=try? data(url.path.withCString{pl_thumbnail($0)}),
            let src=CGImageSourceCreateWithData(embedded as CFData,nil),
            let im=CGImageSourceCreateThumbnailAtIndex(src,0,[kCGImageSourceCreateThumbnailFromImageAlways:true,kCGImageSourceCreateThumbnailWithTransform:true,kCGImageSourceThumbnailMaxPixelSize:384] as CFDictionary) {
             let out=NSMutableData()
@@ -195,7 +217,7 @@ enum NativePipeline {
         return output
     }
 
-    static func preset(settings:[String:Any],advanced:[String:Any],baseline:[String:Any])->[String:Any] {
+    static func preset(settings:[String:Any],advanced:[String:Any],baseline:[String:Any],renderedSource:Bool=false)->[String:Any] {
         var p=baseline
         p["name"]="photo-lab-custom"
         p["slider_approximation"]=["saturation_response":number(settings,"saturation",0)/0.16,"vibrance_response":number(settings,"vibrance",0)/0.26]
@@ -204,6 +226,7 @@ enum NativePipeline {
         if advanced["baseline_profile"] as? String=="default" {
             p["tone_out"]=p["tone_in"];p["color_coefficients"]=Array(repeating:[0.0,0.0,0.0],count:13)
             p["name"]="photo-lab-default"
+            if renderedSource {p.removeValue(forKey:"chroma_refinement")}
         }
         for key in ["tone_in","tone_out","tone_bezier","tone_strength","color_strength","residual_limit","color_coefficients","raw_options","hdr_options","hue_adjustments","detail_options","export_options","output_selection","crop"] {
             if let value=advanced[key]{p[key]=value}
@@ -272,6 +295,7 @@ final class Worker {
     private func size(_ url:URL)throws->Int64 {try FileManager.default.attributesOfItem(atPath:url.path)[.size] as? Int64 ?? 0}
     private func load(_ url:URL,options:[String:Any],edge:Int,crop:CropSettings = .identity)throws {
         let start=now,crop=crop.sanitized
+        let options=NativePipeline.isJPEGSource(url) ? [:]:options
         let (pixels,w,h)=try NativePipeline.develop(url,options:options,edge:crop.isIdentity ? edge:0)
         let sample=crop.isIdentity ? pixels:try NativePipeline.cropSample(pixels,crop:crop,edge:edge)
         source=url;raw=sample;width=w;height=h;self.edge=edge;sampleCrop=crop
@@ -280,12 +304,12 @@ final class Worker {
     }
     private func original(options:[String:Any])throws->Data {
         guard let source=source,let raw=raw else{throw nativeFailure("Open a RAW photo first")}
-        let pixels=try sampleCrop.isIdentity && jsonData(options)==rawKey ? raw:NativePipeline.develop(source,options:options,edge:1440).0
+        let pixels=try sampleCrop.isIdentity && (NativePipeline.isJPEGSource(source) || jsonData(options)==rawKey) ? raw:NativePipeline.develop(source,options:options,edge:1440).0
         let (w,h)=NativePipeline.fit(pixels.width,pixels.height,boxWidth:1440,boxHeight:1440)
         return try NativePipeline.neutral(pixels.resized(w,h))
     }
     private func ensure(_ url:URL,preset:[String:Any],edge:Int,crop:CropSettings = .identity)throws->Bool {
-        let options=dictionary(preset,"raw_options"),key=try jsonData(options)
+        let options=NativePipeline.isJPEGSource(url) ? [:]:dictionary(preset,"raw_options"),key=try jsonData(options)
         if raw != nil,source==url,rawKey==key,self.edge==edge,sampleCrop==crop.sanitized{return true}
         try load(url,options:options,edge:edge,crop:crop)
         return false
@@ -327,7 +351,7 @@ final class Worker {
         pl_set_cpu_budget(Int32(cpuBudget));defer{pl_set_cpu_budget(0)}
         let op=q["op"] as? String ?? "",advanced=dictionary(q,"advanced")
         let url=(q["path"] as? String).map{URL(fileURLWithPath:$0).standardizedFileURL} ?? source
-        let preset=NativePipeline.preset(settings:dictionary(q,"settings"),advanced:advanced,baseline:baseline)
+        let preset=NativePipeline.preset(settings:dictionary(q,"settings"),advanced:advanced,baseline:baseline,renderedSource:url.map{NativePipeline.isJPEGSource($0)} ?? false)
         switch op {
         case "load":
             guard let url=url else{throw nativeFailure("Open a RAW photo first")}

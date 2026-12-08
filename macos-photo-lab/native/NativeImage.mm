@@ -118,6 +118,19 @@ extern "C" PLImage *pl_crop_rotate(const PLImage *p,double x,double y,double cw,
         return out.release();
     }catch(const std::exception&e){lastError=e.what();return nullptr;}
 }
+// Already-developed, color-managed sRGB input is converted to the same
+// linear working pixels as LibRaw output. RGBA rows are top-to-bottom.
+extern "C" PLImage *pl_from_srgb8(const unsigned char *rgba,int w,int h){
+    try{
+        if(!rgba||w<2||h<2)throw std::runtime_error("Invalid JPEG dimensions");
+        auto out=std::make_unique<PLImage>(w,h);auto o=out.get();
+        rows(h,^(int y){for(int x=0;x<w;x++){
+            size_t i=size_t(y)*w+x;auto p=rgba+i*4;
+            o->pixels[i]={linear(p[0]/255.f),linear(p[1]/255.f),linear(p[2]/255.f)};
+        }});
+        return out.release();
+    }catch(const std::exception&e){lastError=e.what();return nullptr;}
+}
 extern "C" PLImage *pl_develop(const char *path,const char *options,int edge,int *fw,int *fh){
     @autoreleasepool{try{
         configureLibRawThreads();NSDictionary *d=json(options);auto rawOwner=std::make_unique<LibRaw>();auto &raw=*rawOwner;checkRaw(raw.open_file(path));auto &p=raw.imgdata.params;

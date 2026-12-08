@@ -1,6 +1,7 @@
 import Foundation
 import CoreImage
 import ImageIO
+import UniformTypeIdentifiers
 import Metal
 import Darwin
 
@@ -122,6 +123,54 @@ import Darwin
         let (w,h)=NativePipeline.fit(6000,4000,boxWidth:3840,boxHeight:3840);precondition(w==3840 && h==2560)
         let fm=FileManager.default,tmp=fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try fm.createDirectory(at:tmp,withIntermediateDirectories:false);defer{try? fm.removeItem(at:tmp)}
+        // Use an actual encoded JPEG, not a disguised RAW fixture. Check
+        // color-managed decode, row orientation, preview, crop and publication.
+        let jpegSource=tmp.appendingPathComponent("ordinary.JPG")
+        let jpegContext=CGContext(data:nil,width:320,height:240,bitsPerComponent:8,bytesPerRow:1280,
+            space:NativePipeline.srgb,bitmapInfo:CGImageAlphaInfo.premultipliedLast.rawValue)!
+        jpegContext.setFillColor(red:0.2,green:0.6,blue:0.8,alpha:1)
+        jpegContext.fill(CGRect(x:0,y:0,width:320,height:120))
+        jpegContext.setFillColor(red:0.8,green:0.3,blue:0.2,alpha:1)
+        jpegContext.fill(CGRect(x:0,y:120,width:320,height:120))
+        let jpegDest=CGImageDestinationCreateWithURL(jpegSource as CFURL,UTType.jpeg.identifier as CFString,1,nil)!
+        CGImageDestinationAddImage(jpegDest,jpegContext.makeImage()!,[kCGImageDestinationLossyCompressionQuality:1] as CFDictionary)
+        precondition(CGImageDestinationFinalize(jpegDest))
+        let rotatedJPEG=tmp.appendingPathComponent("orientation.jpg")
+        let orientationDest=CGImageDestinationCreateWithURL(rotatedJPEG as CFURL,UTType.jpeg.identifier as CFString,1,nil)!
+        CGImageDestinationAddImage(orientationDest,jpegContext.makeImage()!,[kCGImagePropertyOrientation:6,kCGImageDestinationLossyCompressionQuality:1] as CFDictionary)
+        precondition(CGImageDestinationFinalize(orientationDest))
+        let (oriented,ow,oh)=try NativePipeline.develop(rotatedJPEG,options:[:],edge:0)
+        precondition(ow==240 && oh==320 && oriented.width==240 && oriented.height==320)
+        let originalJPEG=try Data(contentsOf:jpegSource)
+        let (decodedJPEG,jw,jh)=try NativePipeline.develop(jpegSource,options:[:],edge:0)
+        precondition(jw==320 && jh==240 && decodedJPEG.width==320 && decodedJPEG.height==240)
+        let originalRGB=try NativePipeline.data(pl_rgb8(decodedJPEG.pointer,1))
+        precondition(abs(Int(originalRGB[0])-204)<5 && abs(Int(originalRGB[1])-77)<5)
+        precondition(abs(Int(originalRGB[(239*320)*3])-51)<5)
+        var jpegAdvanced=AdvancedSettings.defaults;jpegAdvanced.outputFormat="jpeg_sdr";jpegAdvanced.jpegQuality=75;jpegAdvanced.longEdge=320
+        let jpegPreset=NativePipeline.preset(settings:Controls().dictionary,advanced:jpegAdvanced.dictionary,baseline:baseline,renderedSource:true)
+        let jpegStyled=try decodedJPEG.styled(jpegPreset,stage:0).styled(jpegPreset,stage:1)
+        let styledRGB=try NativePipeline.data(pl_rgb8(jpegStyled.pointer,0))
+        precondition(zip(originalRGB,styledRGB).allSatisfy{abs(Int($0)-Int($1))<=1},"Neutral JPEG compression must preserve decoded colors")
+        try awaitBackground {
+            let worker=try Worker()
+            let loaded=try worker.request(["op":"load","path":jpegSource.path,"advanced":jpegAdvanced.dictionary,"original_options":[:]])
+            precondition(loaded["original_image"] is Data && loaded["width"] as? Int==320)
+            let preview=try worker.request(["op":"preview","path":jpegSource.path,"advanced":jpegAdvanced.dictionary,"settings":Controls().dictionary])
+            precondition(preview["development_cached"] as? Bool==true && preview["preview_format"] as? String=="jpeg_sdr")
+            var cropped=jpegAdvanced
+            var jpegCrop=CropSettings();jpegCrop.setRect(CGRect(x:0.25,y:0.25,width:0.5,height:0.5));cropped.crop=jpegCrop
+            let cropPreview=try worker.request(["op":"preview","path":jpegSource.path,"advanced":cropped.dictionary,"settings":Controls().dictionary])
+            precondition(cropPreview["development_cached"] as? Bool==false && cropPreview["target_width"] as? Int==160 && cropPreview["target_height"] as? Int==120)
+            let output=try worker.request(["op":"export","path":jpegSource.path,"advanced":jpegAdvanced.dictionary,"settings":Controls().dictionary,"destination":tmp.path,"editor_settings":[:]])
+            let outputURL=URL(fileURLWithPath:output["file"] as! String)
+            precondition(outputURL.resolvingSymlinksInPath() != jpegSource.resolvingSymlinksInPath())
+            precondition(output["target_width"] as? Int==320 && output["target_height"] as? Int==240)
+            let settingsURL=URL(fileURLWithPath:output["sidecar"] as! String)
+            precondition(settingsURL.lastPathComponent==outputURL.lastPathComponent+".photolab.json")
+            let untouched=try Data(contentsOf:jpegSource);precondition(untouched==originalJPEG)
+        }
+        print("Ordinary JPEG decode, neutral color, cropped preview and safe recompression verified")
         let source=tmp.appendingPathComponent("test.CR3");try Data([1]).write(to:source)
         let first=try ExportPairWriter.publish(source:source,folder:tmp,stem:"test",ext:".jpg",image:Data([2]),overwrite:nil){_ in Data([3])}
         precondition(first.1.deletingLastPathComponent().resolvingSymlinksInPath().path==tmp.appendingPathComponent(".photolab",isDirectory:true).resolvingSymlinksInPath().path)

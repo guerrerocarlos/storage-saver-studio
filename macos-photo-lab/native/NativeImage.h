@@ -17,6 +17,7 @@ void pl_free_bytes(PLBytes bytes);
 void pl_release(PLImage *image);
 int pl_width(const PLImage *image);
 int pl_height(const PLImage *image);
+PLImage *pl_from_srgb8(const unsigned char *rgba,int width,int height);
 PLImage *pl_develop(const char *path, const char *options, int edge, int *fullWidth, int *fullHeight);
 PLImage *pl_resize(const PLImage *image,int width,int height);
 PLImage *pl_crop_rotate(const PLImage *image,double x,double y,double cropWidth,double cropHeight,double angle,int quarterTurns,int width,int height);

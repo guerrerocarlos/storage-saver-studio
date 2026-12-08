@@ -7,7 +7,7 @@ import Foundation
     static func run()throws {
         let args=Array(CommandLine.arguments.dropFirst())
         if args.isEmpty || args.contains("--help") {
-            print("Usage: storage-saver-studio-cli --preset SIDE_CAR_OR_PIPELINE_JSON --source RAW [RAW ...] --out NEW_DIRECTORY")
+            print("Usage: storage-saver-studio-cli --preset SIDE_CAR_OR_PIPELINE_JSON --source PHOTO [PHOTO ...] --out NEW_DIRECTORY")
             return
         }
         func invalid(_ message:String)->NSError {NSError(domain:"PhotoLab.CLI",code:1,userInfo:[NSLocalizedDescriptionKey:message])}

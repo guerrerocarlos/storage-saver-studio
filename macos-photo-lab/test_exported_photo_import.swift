@@ -11,6 +11,8 @@ import Foundation
         try fm.createDirectory(at:b,withIntermediateDirectories:true)
         let raw=a.appendingPathComponent("photo.CR3"),other=b.appendingPathComponent("photo.CR3")
         try Data([1]).write(to:raw);try Data([2]).write(to:other)
+        let ordinary=dir.appendingPathComponent("ordinary.JPG")
+        precondition(ExportedPhotoImport.isJPEGSource(ordinary) && ExportedPhotoImport.matchingSidecar(for:ordinary)==nil)
         let image=dir.appendingPathComponent("photo-20261208-123456.HEIC")
         let sidecar=ExportedPhotoImport.sidecarURL(for:image)
         precondition(sidecar.deletingLastPathComponent().lastPathComponent==".photolab")
@@ -54,6 +56,24 @@ import Foundation
         filmstrip.applyImportedState(legacy.state,to:id,at:0)
         let selected=filmstrip.select(id,storing:initial,history:EditHistory<PhotoEditState>())
         precondition(selected?.state.controls.exposure==0.5)
+        let unrelated=image.deletingLastPathComponent().appendingPathComponent("unrelated.JPG")
+        let unrelatedLegacy=sidecar.deletingLastPathComponent().appendingPathComponent("unrelated.photolab.json")
+        json["output_file"]="unrelated.heic";try write(to:unrelatedLegacy)
+        precondition(ExportedPhotoImport.matchingSidecar(for:unrelated)==nil)
+        json.removeValue(forKey:"output_file")
+        let ordinarySource=a.appendingPathComponent("ordinary.JPG")
+        try Data([3]).write(to:ordinarySource)
+        json["source_file"]=ordinarySource.lastPathComponent;json["source_path"]=ordinarySource.path
+        let compressed=dir.appendingPathComponent("ordinary.jpg")
+        try write(to:ExportedPhotoImport.sidecarURL(for:compressed))
+        let reopenedJPEG=try ExportedPhotoImport(image:compressed)
+        precondition(reopenedJPEG.resolve(known:[],associated:[])==ordinarySource.standardizedFileURL)
+        precondition(!reopenedJPEG.matchesSource(compressed))
+        var rawEdit=legacy.state;rawEdit.advanced.jpegQuality=63;rawEdit.advanced.longEdge=2048
+        rawEdit.controls.exposure=1;rawEdit.advanced.baselineProfile="learned"
+        let neutral=rawEdit.compressionDefaults
+        precondition(neutral.controls==Controls() && neutral.advanced.isDefault && !neutral.advanced.outputIsHDR)
+        precondition(neutral.advanced.jpegQuality==63 && neutral.advanced.longEdge==2048)
         print("Export sidecar naming, legacy and recorded RAW resolution, ambiguity, moved source and first-open saved edits verified")
     }
 }

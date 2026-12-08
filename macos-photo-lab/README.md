@@ -24,7 +24,7 @@ the underlying pipeline. No network requests are made by the app.
 
 The app opens maximized to the available desktop area on its current screen, leaving the menu bar and Dock accessible. It stays in the normal macOS Space; ⌘X remains the independent image-only full-screen presentation shortcut.
 
-1. Drag one or more camera RAW photos onto the live preview or the
+1. Drag one or more camera RAW or JPEG photos onto the live preview or the
    horizontally scrollable bottom filmstrip (native scrollbar hidden). Drag its top handle to resize
    thumbnails from 50 to 256 points (128 by default). Click any thumbnail
    to select it; **⌘←** and **⌘→** switch to the previous and next photo. Shift-click selects a range and **⌘A** selects all photos.
@@ -35,7 +35,7 @@ The app opens maximized to the available desktop area on its current screen, lea
    photo settings and **⌘V** pastes the full settings to all selected photos.
    Newly queued
    photos show the camera's unedited embedded thumbnail (or a neutral RAW
-   development if unavailable). First opening a photo applies the latest
+   development if unavailable). First opening a RAW applies the latest
    active adjustments, then updates the thumbnail with the rendered preview.
    Revisited photos retain their individual edits and undo/redo history.
    Completed full-size preview proxies, neutral comparison images and
@@ -46,7 +46,7 @@ The app opens maximized to the available desktop area on its current screen, lea
    Thumbnail dots are gray while queued for a new render, red while
    rendering, and green after completion. Exported photos also
    receive an actual export thumbnail. Hover to compare the original. The viewer is always
-   single-pane. Hold Space or the Eye button in Tools to compare with the original RAW without edits;
+   single-pane. Hold Space or the Eye button in Tools to compare with the original photo without edits;
    release to return to the edited preview. Pinch or use the mouse wheel
    (⌘ + two-finger scroll also works) to zoom at the cursor. Drag or
    two-finger scroll to pan. **⌘9** fits the image, **⌘0** shows 1×
@@ -64,12 +64,12 @@ The app opens maximized to the available desktop area on its current screen, lea
    and exported-file references are remembered across restarts. Thumbnails
    regenerate from the original RAWs or existing exported files; missing
    sources are automatically removed from the carousel at startup or during use. No files are deleted. Drop an exported JPEG or HEIC onto either viewer
-   or filmstrip to reopen the original RAW with the matching
-   full-filename .photolab.json settings in the hidden .photolab subfolder (or an older stem-only sidecar in that folder or beside the image). New sidecars include the absolute RAW
+   or filmstrip to reopen the original source (RAW or JPEG) with the matching
+   full-filename .photolab.json settings in the hidden .photolab subfolder (or an older stem-only sidecar in that folder or beside the image). New sidecars include the absolute source
    path (local path information); older sidecars resolve against known
-   carousel sources or a RAW beside the export. If the source is missing
+   carousel sources or an original photo beside the export. If the source is missing
    or ambiguous, Storage Saver Studio asks you to locate it. Imported edits replace
-   only that photo's settings, not the other selected photos.
+   only that photo's settings, not the other selected photos. Ordinary .jpg/.jpeg files without a settings sidecar are also accepted as independent sources. They start with neutral edits and SDR output at the active compression quality and resolution; the RAW development controls are hidden. ImageIO honors EXIF orientation and converts the source color profile to sRGB before the native editing pipeline. Save produces a new JPEG or HEIC and a matching sidecar without modifying the original JPEG.
    The manifest is stored locally in
    `~/Library/Application Support/SS Photo Lab/Filmstrip.json` and contains
    references and settings, not photos. Undo history and the export folder
@@ -137,7 +137,7 @@ The app opens maximized to the available desktop area on its current screen, lea
    The displayed proxy is now the actual selected encoded format at that
    quality, not a separate high-quality JPEG. For smaller export dimensions
    it shrinks to fit. Display HDR depends on the display and macOS. Hold H to temporarily display SDR; releasing H restores the prior HDR Display preference, without changing output settings or rendering again.
-   **Crop and straighten:** click Crop in Tools beside Resolution. Drag a new rectangle, resize any edge or corner, or move the crop; choose Free, Original, or common landscape/portrait aspect ratios. Toggle the alignment grid and drag Straighten (±45°), or rotate 90° left/right. Straightening automatically avoids empty corners and reduces the effective native resolution rather than upscaling. Apply (or click Crop again) commits the edit; Cancel/Escape discards the draft, and Reset restores the entire original frame. The editor uses a full-frame edited proxy, with the original available while holding Space or Eye. Cropping changes the actual output geometry for JPEG and HEIC, including HDR gain maps, is undoable and saved in the per-photo settings and portable sidecar/CLI preset. The original RAW is never modified. Save is enabled again after Apply or Cancel.
+   **Crop and straighten:** click Crop in Tools beside Resolution. Drag a new rectangle, resize any edge or corner, or move the crop; choose Free, Original, or common landscape/portrait aspect ratios. Toggle the alignment grid and drag Straighten (±45°), or rotate 90° left/right. Straightening automatically avoids empty corners and reduces the effective native resolution rather than upscaling. Apply (or click Crop again) commits the edit; Cancel/Escape discards the draft, and Reset restores the entire original frame. The editor uses a full-frame edited proxy, with the original available while holding Space or Eye. Cropping changes the actual output geometry for JPEG and HEIC, including HDR gain maps, is undoable and saved in the per-photo settings and portable sidecar/CLI preset. The original source photo is never modified. Save is enabled again after Apply or Cancel.
 5. The live preview footer shows the original filename, file format and bytes on the
    left and the selected output format and bytes on the right; after exporting, click that output text to open the last export folder. The Space comparison hint precedes the original filename on the left; HDR Display is in the top toolbar immediately before the mode selector. Choose resolution
    2K/4K/8K/Native or manually edit width/height (Custom fit box, no upscale,
@@ -176,7 +176,7 @@ The app opens maximized to the available desktop area on its current screen, lea
    JPEG and HEIC may share a basename because their sidecars include the extension. Legacy stem-only files are left untouched.
    Subsequent saves replace only the exact pair created in this session,
    updating the photo and its sidecar together. Prior unrelated files and
-   the original RAW are never overwritten. A folder-picker export opens
+   the original source photo are never overwritten. A folder-picker export opens
    Finder and Preview; subsequent saves stay in Storage Saver Studio.
 
 ### Reuse exported settings

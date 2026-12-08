@@ -250,7 +250,7 @@ final class Model: ObservableObject {
         return true
     }
     private func reopenExports(_ urls:[URL])->Bool {
-        let known=filmstrip.entries.map(\.source)+urls.filter{!ExportedPhotoImport.isExport($0)}
+        let known=filmstrip.entries.map(\.source)+urls.filter{!ExportedPhotoImport.isExport($0) || ExportedPhotoImport.isJPEGSource($0)}
         let associated=filmstrip.entries.compactMap {entry -> (URL,URL)? in
             guard let exported=filmstripThumbnails[entry.id]?.exportedURL else{return nil}
             return (exported.standardizedFileURL,entry.source)
@@ -260,7 +260,10 @@ final class Model: ObservableObject {
             var missing:[ExportedPhotoImport]=[]
             var failures:[String]=[]
             for url in urls {
-                if !ExportedPhotoImport.isExport(url) {resolved.append((url,nil));continue}
+                if !ExportedPhotoImport.isExport(url) ||
+                    (ExportedPhotoImport.isJPEGSource(url) && ExportedPhotoImport.matchingSidecar(for:url)==nil) {
+                    resolved.append((url,nil));continue
+                }
                 do {
                     let imported=try ExportedPhotoImport(image:url)
                     let linked=associated.filter{$0.0==imported.image}.map{$0.1}
@@ -271,7 +274,7 @@ final class Model: ObservableObject {
             DispatchQueue.main.async {
                 for imported in missing {
                     let panel=NSOpenPanel()
-                    panel.title="Locate Original RAW"
+                    panel.title="Locate Original Photo"
                     panel.message="Locate "+imported.sourceName+" for "+imported.image.lastPathComponent
                     panel.canChooseFiles=true;panel.canChooseDirectories=false;panel.allowsMultipleSelection=false
                     panel.directoryURL=imported.image.deletingLastPathComponent()
@@ -297,6 +300,13 @@ final class Model: ObservableObject {
         let result=filmstrip.append(items.map(\.source),initialState:editState)
         guard let first=result.ids.first else{return}
         filmstrip.selectOnly(first)
+        // Ordinary JPEGs are already-developed sources. Do not apply the
+        // last RAW's look/crop to them, or overwrite existing photo edits.
+        let ordinaryJPEGs=Set(items.filter{$0.imported==nil && ExportedPhotoImport.isJPEGSource($0.source)}.map{$0.source.standardizedFileURL})
+        let neutral=editState.compressionDefaults
+        for entry in result.added where ordinaryJPEGs.contains(entry.source) {
+            filmstrip.applyImportedState(neutral,to:entry.id,at:ProcessInfo.processInfo.systemUptime)
+        }
         for item in items {
             guard let imported=item.imported,
                   let entry=filmstrip.entries.first(where:{$0.source==item.source.standardizedFileURL}) else{continue}
@@ -439,7 +449,7 @@ final class Model: ObservableObject {
             rawWidth=0;rawHeight=0;originalBytes=0;outputSizes=[:];sizesExact=false;sizesPending=false
             rawDevelopmentMS=nil;rawDevelopmentCached=false;previewMS=nil;previewEncodeMS=nil;previewFormat=""
             history=EditHistory<EditState>();publishHistoryAvailability()
-            name="No RAW selected";status="Drop file here"
+            name="No photo selected";status="Drop file here"
             UserDefaults.standard.removeObject(forKey:"lastRaw")
             if let next=replacement {selectFilmstrip(next)}
         }
@@ -1023,8 +1033,9 @@ final class Model: ObservableObject {
         focusObservers.removeAll()
         cancelComparison()
     }
-    @Published var name = "No RAW selected"
-    @Published var status = "Drop a RAW file to start"
+    var sourceIsJPEG:Bool {filmstrip.selectedID.flatMap{id in filmstrip.entries.first(where:{$0.id==id})}.map{NativePipeline.isJPEGSource($0.source)} ?? false}
+    @Published var name = "No photo selected"
+    @Published var status = "Drop a photo to start"
     @Published var busy = false
     @Published var ready = false
     @Published var exporting = false
@@ -1188,7 +1199,7 @@ final class Model: ObservableObject {
         guard !busy else {return}
         cancelCropEditor()
         renderDebouncer.cancel(); needsRender=false; generation += 1; loaded = false; ready = false
-        busy = true; status = "Developing RAW…"; name = url.lastPathComponent
+        busy = true; status = NativePipeline.isJPEGSource(url) ? "Decoding JPEG…":"Developing RAW…"; name = url.lastPathComponent
         let cachedThumbnail=filmstrip.selectedID.flatMap{filmstripThumbnails[$0]}
         photo=cachedThumbnail?.preview ?? cachedThumbnail?.exported ?? cachedThumbnail?.original
         originalPhoto=nil;sourceURL=nil;cancelComparison()
@@ -1238,13 +1249,13 @@ final class Model: ObservableObject {
                     self.rawDevelopmentMS=(response["development_ms"] as? NSNumber)?.intValue
                     self.rawWidth=(response["width"] as? NSNumber)?.intValue ?? 0
                     self.rawHeight=(response["height"] as? NSNumber)?.intValue ?? 0
-                    self.status = "RAW \(response["width"] ?? "?") × \(response["height"] ?? "?")"
+                    self.status = "\(NativePipeline.isJPEGSource(url) ? "JPEG":"RAW") \(response["width"] ?? "?") × \(response["height"] ?? "?")"
                     if !self.selectPendingFilmstrip() {self.schedule(delay:0)}
                 }
             } catch {DispatchQueue.main.async {
                 self.busy=false
                 if let id=itemID,!FileManager.default.fileExists(atPath:url.path),!self.exporting {self.removeCarouselPhotos([id]);return}
-                self.error=error.localizedDescription;self.status="RAW load failed";self.sizesPending=false
+                self.error=error.localizedDescription;self.status="Photo load failed";self.sizesPending=false
                 if let id=itemID,let revision=loadRevision {self.filmstripThumbnails[id,default:FilmstripThumbnail()].renderState.failed(revision)}
                 _=self.selectPendingFilmstrip()
             }}
@@ -1884,7 +1895,7 @@ struct ContentView: View {
                             .equatable().id(entry.id)
                     }
                     if m.filmstrip.entries.isEmpty {
-                        Text("Drop RAW photos here").font(.caption).foregroundStyle(.secondary)
+                        Text("Drop RAW or JPEG photos here").font(.caption).foregroundStyle(.secondary)
                             .frame(height:filmstripHeight).padding(.horizontal,12)
                     }
                 }.padding(.horizontal,10).padding(.vertical,8)
@@ -2349,7 +2360,7 @@ struct ContentView: View {
                     graphRevision+=1
                 }.controlSize(.small).focusEffectDisabled()
             }
-            section("RAW DEVELOPMENT", "camera.aperture") {
+            if !m.sourceIsJPEG {section("RAW DEVELOPMENT", "camera.aperture") {
                 Text("RAW changes re-develop the original (several seconds).").font(.caption).foregroundStyle(.secondary)
                 Picker("White balance",selection:$m.advanced.wb) {
                     Text("As Shot").tag("camera");Text("Auto").tag("auto");Text("Daylight").tag("daylight")
@@ -2372,6 +2383,7 @@ struct ContentView: View {
                 Knob(title:"Median filter passes",value:$m.advanced.median,range:0...5,multiplier:1,suffix:"")
                 Knob(title:"Red CA scale",value:$m.advanced.caRed,range:0.98...1.02,multiplier:1000,suffix:"‰",defaultValue:1)
                 Knob(title:"Blue CA scale",value:$m.advanced.caBlue,range:0.98...1.02,multiplier:1000,suffix:"‰",defaultValue:1)
+            }
             }
             section("INDIVIDUAL COLOR RANGES", "paintpalette") {
                 Text("12 interpolated OKLab hue sectors. Zero is unchanged.").font(.caption).foregroundStyle(.secondary)
@@ -2505,11 +2517,11 @@ struct ContentView: View {
                     ZoomablePreview(image:image,reference:reference,hdr:m.effectiveHDRDisplay && !m.showsOriginal,source:m.filmstrip.selectedID,controller:m.previewZoom)
                         .equatable()
                         .help("Pinch or scroll to zoom; drag or two-finger scroll to pan. Double-click to toggle fit and 1×.")
-                        .accessibilityLabel(m.showsOriginal ? "Original RAW preview" : "Edited preview")
+                        .accessibilityLabel(m.showsOriginal ? "Original photo preview" : "Edited preview")
                 } else {
                     VStack(spacing:12) {
                         Image(systemName:"photo.on.rectangle.angled").font(.system(size:40))
-                        if m.busy {Text("Developing RAW…")}
+                        if m.busy {Text(m.sourceIsJPEG ? "Decoding JPEG…":"Developing RAW…")}
                         else if !m.sizesPending {Text("Drop file here")}
                     }.foregroundStyle(.secondary)
                 }

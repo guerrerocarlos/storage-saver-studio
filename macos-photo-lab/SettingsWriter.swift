@@ -8,6 +8,16 @@ struct PhotoEditState:Codable,Equatable {
     var profile:UUID?
     var editTouched:Bool
     var curvesTouched:Bool
+    /// Already-developed sources start neutral, preserving compression and
+    /// resolution settings rather than applying the previous RAW look.
+    var compressionDefaults:Self {
+        var config=AdvancedSettings.defaults
+        OutputFavorite(advanced,hdrStrength:controls.hdr).restore(&config)
+        config.formatFavorites=advanced.formatFavorites
+        config.outputFormat=advanced.outputFamily=="HEIC" ? "heic_sdr":"jpeg_sdr"
+        config.syncFavorites(hdrStrength:1)
+        return Self(controls:Controls(),advanced:config,profile:UnsavedSettings.selectionID,editTouched:false,curvesTouched:false)
+    }
 }
 
 struct PersistedFilmstrip:Codable,Equatable {
