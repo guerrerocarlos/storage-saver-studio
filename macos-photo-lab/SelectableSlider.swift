@@ -4,19 +4,65 @@ import AppKit
 /// geometry, keyboard/accessibility actions, and mouse tracking.
 final class PhotoAdjustmentSliderCell:NSSliderCell {
     enum Palette:Equatable {
-        case neutral,temperature,tint
-        static func forTitle(_ title:String)->Self {
+        case neutral,temperature,tint,saturation,vibrance
+        case hueSaturation(Int),hueLuminance(Int),hueRotation(Int)
+
+        static func forTitle(_ title:String,hueSector:Int?=nil)->Self {
+            let sector=max(0,min(11,hueSector ?? 0))
             switch title {
             case "Warmth offset","Temperature":return .temperature
             case "Tint offset","Tint":return .tint
+            case "Saturation":return .saturation
+            case "Vibrance":return .vibrance
+            case "Hue saturation":return .hueSaturation(sector)
+            case "Hue luminance":return .hueLuminance(sector)
+            case "Hue rotation":return .hueRotation(sector)
             default:return .neutral
             }
         }
-        var colors:(NSColor,NSColor) {
+
+        /// Representative OKLab swatches use the same hue angles as the native
+        /// editing pipeline. Reduce chroma for out-of-gamut colors rather than
+        /// shifting the shown hue with independent channel clipping.
+        private static func swatch(angle:Double,lightness:Double,chroma:Double)->NSColor {
+            let radians=angle*Double.pi/180
+            var c=chroma
+            var rgb=(0.0,0.0,0.0)
+            for _ in 0..<20 {
+                let a=cos(radians)*c,b=sin(radians)*c
+                let l=pow(lightness+0.3963377774*a+0.2158037573*b,3)
+                let m=pow(lightness-0.1055613458*a-0.0638541728*b,3)
+                let s=pow(lightness-0.0894841775*a-1.2914855480*b,3)
+                rgb=(4.0767416621*l-3.3077115913*m+0.2309699292*s,
+                     -1.2684380046*l+2.6097574011*m-0.3413193965*s,
+                     -0.0041960863*l-0.7034186147*m+1.7076147010*s)
+                if [rgb.0,rgb.1,rgb.2].allSatisfy({$0>=0 && $0<=1}) {break}
+                c*=0.82
+            }
+            func gamma(_ value:Double)->CGFloat {
+                let v=max(0,min(1,value))
+                return CGFloat(v<=0.0031308 ? 12.92*v:1.055*pow(v,1/2.4)-0.055)
+            }
+            return NSColor(srgbRed:gamma(rgb.0),green:gamma(rgb.1),blue:gamma(rgb.2),alpha:1)
+        }
+
+        var colors:[NSColor] {
             switch self {
-            case .neutral:return (NSColor(white:0.30,alpha:1),NSColor(white:0.56,alpha:1))
-            case .temperature:return (NSColor(srgbRed:0.20,green:0.40,blue:0.78,alpha:1),NSColor(srgbRed:0.84,green:0.68,blue:0.22,alpha:1))
-            case .tint:return (NSColor(srgbRed:0.26,green:0.66,blue:0.32,alpha:1),NSColor(srgbRed:0.73,green:0.30,blue:0.73,alpha:1))
+            case .neutral:return [NSColor(white:0.30,alpha:1),NSColor(white:0.56,alpha:1)]
+            case .temperature:return [NSColor(srgbRed:0.20,green:0.40,blue:0.78,alpha:1),NSColor(srgbRed:0.84,green:0.68,blue:0.22,alpha:1)]
+            case .tint:return [NSColor(srgbRed:0.26,green:0.66,blue:0.32,alpha:1),NSColor(srgbRed:0.73,green:0.30,blue:0.73,alpha:1)]
+            case .saturation:
+                // These two global controls change intensity, not hue:
+                // a fixed representative hue gains chroma along the track.
+                return [0,0.08,0.20].map{Self.swatch(angle:25,lightness:0.65,chroma:$0)}
+            case .vibrance:
+                return [0,0.06,0.16].map{Self.swatch(angle:175,lightness:0.68,chroma:$0)}
+            case .hueSaturation(let sector):
+                return [0,0.07,0.13,0.20].map{Self.swatch(angle:Double(sector)*30,lightness:0.65,chroma:$0)}
+            case .hueLuminance(let sector):
+                return [0.30,0.65,0.90].map{Self.swatch(angle:Double(sector)*30,lightness:$0,chroma:0.12)}
+            case .hueRotation(let sector):
+                return [-60,-30,0,30,60].map{Self.swatch(angle:Double(sector)*30+Double($0),lightness:0.65,chroma:0.12)}
             }
         }
     }
@@ -28,9 +74,8 @@ final class PhotoAdjustmentSliderCell:NSSliderCell {
         let track=NSRect(x:rect.minX,y:rect.midY-height/2,width:rect.width,height:height)
         let path=NSBezierPath(roundedRect:track,xRadius:height/2,yRadius:height/2)
         if gradientCache?.palette != palette || gradientCache?.enabled != isEnabled {
-            let (start,end)=palette.colors
             let alpha:CGFloat=isEnabled ? 1:0.45
-            if let gradient=NSGradient(starting:start.withAlphaComponent(alpha),ending:end.withAlphaComponent(alpha)) {
+            if let gradient=NSGradient(colors:palette.colors.map{$0.withAlphaComponent(alpha)}) {
                 gradientCache=(palette,isEnabled,gradient)
             }
         }
@@ -84,9 +129,9 @@ final class SelectableNSSlider:NSSlider {
         get {PhotoAdjustmentSliderCell.self}
         set {}
     }
-    func setPalette(for title:String) {
+    func setPalette(for title:String,hueSector:Int?=nil) {
         guard let styled=cell as? PhotoAdjustmentSliderCell else{return}
-        let palette=PhotoAdjustmentSliderCell.Palette.forTitle(title)
+        let palette=PhotoAdjustmentSliderCell.Palette.forTitle(title,hueSector:hueSector)
         if styled.palette != palette {styled.palette=palette;needsDisplay=true}
     }
     var didSelect:(()->Bool)?

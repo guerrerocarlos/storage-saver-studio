@@ -1369,6 +1369,7 @@ struct ContinuousSlider: NSViewRepresentable {
     @Binding var value:Double
     let range:ClosedRange<Double>
     let title:String
+    var hueSector:Int?=nil
     let navigation:SliderNavigation
     let onSelect:()->Bool
     let onAdjust:(Double)->Void
@@ -1389,7 +1390,7 @@ struct ContinuousSlider: NSViewRepresentable {
     func makeCoordinator()->Coordinator { Coordinator(self) }
     func makeNSView(context:Context)->SelectableNSSlider {
         let slider=SelectableNSSlider(value:value,minValue:range.lowerBound,maxValue:range.upperBound,target:context.coordinator,action:#selector(Coordinator.changed(_:)))
-        slider.isContinuous=true;slider.controlSize = .small;slider.setPalette(for:title);slider.didSelect=onSelect
+        slider.isContinuous=true;slider.controlSize = .small;slider.setPalette(for:title,hueSector:hueSector);slider.didSelect=onSelect
         slider.didFinishTracking = {[weak coordinator=context.coordinator] in coordinator?.updates.flush()}
         navigation.nativeRegions.register(title,view:slider)
         return slider
@@ -1401,7 +1402,7 @@ struct ContinuousSlider: NSViewRepresentable {
         context.coordinator.parent=self
         navigation.nativeRegions.register(title,view:slider)
         slider.didSelect=onSelect
-        slider.setPalette(for:title)
+        slider.setPalette(for:title,hueSector:hueSector)
         if slider.minValue != range.lowerBound {slider.minValue=range.lowerBound}
         if slider.maxValue != range.upperBound {slider.maxValue=range.upperBound}
         // Never let a delayed SwiftUI reconciliation snap a live thumb back.
@@ -1445,6 +1446,7 @@ struct Knob: View {
     var multiplier = 100.0
     var suffix = "%"
     var defaultValue = 0.0
+    var hueSector:Int?=nil
     @State private var draft=""
     @FocusState private var editing:Bool
     var wholeUnits:Bool {multiplier != 1 || ["JPEG quality","HEIC quality","Target display peak","Gain map downsample","Gain map quality","Median filter passes","Wavelet noise threshold"].contains(title)}
@@ -1478,7 +1480,7 @@ struct Knob: View {
                     .accessibilityLabel(title+" value")
                 if !suffix.isEmpty {Text(suffix).font(.caption2).foregroundStyle(.secondary)}
             }
-            ContinuousSlider(value:$value,range:range,title:title,navigation:navigation,onSelect:{navigation.selectForClick(title)},onAdjust:{navigation.adjust(title,to:$0)}).frame(height:18).accessibilityLabel(title)
+            ContinuousSlider(value:$value,range:range,title:title,hueSector:hueSector,navigation:navigation,onSelect:{navigation.selectForClick(title)},onAdjust:{navigation.adjust(title,to:$0)}).frame(height:18).accessibilityLabel(title)
         }
         .padding(5)
         .background(navigation.selected==title ? navigation.selectionColor.opacity(0.10):Color.clear,in:RoundedRectangle(cornerRadius:6))
@@ -2074,9 +2076,9 @@ struct ContentView: View {
                     navigation.register("Hue luminance",value:$m.advanced.hueLuminance[v],range:-0.25...0.25,step:0.01)
                     navigation.register("Hue rotation",value:$m.advanced.hueShift[v],range:-60...60,step:0.01)
                 }
-                Knob(title:"Hue saturation",value:$m.advanced.hueSaturation[hueSector],range:-1...2)
-                Knob(title:"Hue luminance",value:$m.advanced.hueLuminance[hueSector],range:-0.25...0.25)
-                Knob(title:"Hue rotation",value:$m.advanced.hueShift[hueSector],range:-60...60,multiplier:1,suffix:"°")
+                Knob(title:"Hue saturation",value:$m.advanced.hueSaturation[hueSector],range:-1...2,hueSector:hueSector)
+                Knob(title:"Hue luminance",value:$m.advanced.hueLuminance[hueSector],range:-0.25...0.25,hueSector:hueSector)
+                Knob(title:"Hue rotation",value:$m.advanced.hueShift[hueSector],range:-60...60,multiplier:1,suffix:"°",hueSector:hueSector)
                 Button("Reset all hue sectors") {
                     m.advanced.hueSaturation=Array(repeating:0,count:12)
                     m.advanced.hueLuminance=Array(repeating:0,count:12)

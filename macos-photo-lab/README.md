@@ -84,7 +84,7 @@ the underlying pipeline. No network requests are made by the app.
    Horizontal two-finger scrolling selects and adjusts the slider under the
    pointer, or the last selected slider when not hovering one. It uses the same 100 ms idle delay as every other adjustment. Up/Down
    navigates sliders.
-   The interface remains grayscale apart from the status dot and subtle blue-to-gold Warmth and green-to-magenta Tint tracks.
+   The interface remains grayscale apart from the status dot and subtle blue-to-gold Warmth, green-to-magenta Tint, gray-to-coral Saturation and gray-to-teal Vibrance tracks. Individual hue saturation, luminance and rotation tracks update to represent the selected OKLab hue sector; rotation shows its ±60° range. Tonal, detail and encoder controls remain grayscale.
    Sliders have thin gradient tracks, round thumbs and borderless editable numeric labels; their native AppKit interaction is unchanged. The bottom-right status dot is green when idle, orange while waiting for adjustments to settle, and red while rendering; the last known output size remains in the preview
    footer. **Undo / Redo** (⌘Z / ⇧⌘Z)
    remains keyboard-only and restores the previous/next complete editing state, including Basic and

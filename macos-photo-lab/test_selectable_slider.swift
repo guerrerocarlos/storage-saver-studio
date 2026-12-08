@@ -14,6 +14,18 @@ import AppKit
         precondition((slider.cell as? PhotoAdjustmentSliderCell)?.palette == .temperature)
         slider.setPalette(for:"Tint offset")
         precondition((slider.cell as? PhotoAdjustmentSliderCell)?.palette == .tint)
+        slider.setPalette(for:"Saturation")
+        precondition((slider.cell as? PhotoAdjustmentSliderCell)?.palette == .saturation)
+        slider.setPalette(for:"Vibrance")
+        precondition((slider.cell as? PhotoAdjustmentSliderCell)?.palette == .vibrance)
+        for sector in 0..<12 {
+            slider.setPalette(for:"Hue rotation",hueSector:sector)
+            let palette=(slider.cell as? PhotoAdjustmentSliderCell)?.palette
+            precondition(palette == .hueRotation(sector) && palette?.colors.count==5)
+            precondition(PhotoAdjustmentSliderCell.Palette.hueSaturation(sector).colors.count==4)
+            precondition(PhotoAdjustmentSliderCell.Palette.hueLuminance(sector).colors.count==3)
+        }
+        precondition(PhotoAdjustmentSliderCell.Palette.hueRotation(0).colors != PhotoAdjustmentSliderCell.Palette.hueRotation(6).colors)
         slider.setPalette(for:"Exposure")
         precondition((slider.cell as? PhotoAdjustmentSliderCell)?.palette == .neutral)
         window.contentView?.addSubview(slider)
