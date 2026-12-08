@@ -324,7 +324,7 @@ final class Model: ObservableObject {
             state.advanced.migrateCurves()
             state.advanced.syncFavorites(hdrStrength:state.controls.hdr)
             return FilmstripSession<EditState>.Entry(id:record.id,source:record.source.standardizedFileURL,
-                state:state,opened:record.opened)
+                state:state,opened:record.opened,disposition:record.disposition ?? .unmarked)
         }
         filmstrip.restoreEntries(entries)
         for record in availableRecords {
@@ -364,6 +364,9 @@ final class Model: ObservableObject {
                 self.removeCarouselPhotos(missing)
             }
         }
+    }
+    func toggleDisposition(_ mark:PhotoDisposition) {
+        if filmstrip.toggleDisposition(mark) {persistSettings()}
     }
     func removeSelectedPhotos() {
         let selected=filmstrip.selectedIDs
@@ -493,6 +496,12 @@ final class Model: ObservableObject {
             if event.type == .leftMouseDown || (event.type == .scrollWheel && event.phase == .began) {self.historyBoundary();return event}
             if event.type == .keyDown {
                 let modifiers=event.modifierFlags.intersection([.command,.shift,.option,.control])
+                if modifiers.isEmpty,let key=event.charactersIgnoringModifiers?.lowercased(),
+                   ["p","x"].contains(key),!self.filmstrip.selectedIDs.isEmpty {
+                    if let responder=NSApp.keyWindow?.firstResponder as? NSTextView,responder.isEditable{return event}
+                    if !event.isARepeat {self.toggleDisposition(key=="p" ? .picked:.rejected)}
+                    return nil
+                }
                 if modifiers == .command,(event.keyCode==123 || event.keyCode==124),!self.filmstrip.entries.isEmpty {
                     if let responder=NSApp.keyWindow?.firstResponder as? NSTextView,responder.isEditable{return event}
                     self.switchPhoto(event.keyCode==123 ? -1:1)
@@ -729,7 +738,8 @@ final class Model: ObservableObject {
             let thumbnail=filmstripThumbnails[entry.id]
             return PersistedFilmstrip.Record(id:entry.id,source:entry.source,
                 state:entry.id==filmstrip.selectedID ? editState:entry.state,
-                opened:entry.opened,exportedURL:thumbnail?.exportedURL,rendered:thumbnail?.rendered ?? false)
+                opened:entry.opened,exportedURL:thumbnail?.exportedURL,rendered:thumbnail?.rendered ?? false,
+                disposition:entry.disposition == .unmarked ? nil:entry.disposition)
         }
         return PersistedFilmstrip(entries:records,selectedID:filmstrip.selectedID)
     }
@@ -1509,7 +1519,7 @@ private struct FilmstripCell:View,Equatable {
     let onSelect:()->Void
     @State private var hovering=false
     static func ==(lhs:Self,rhs:Self)->Bool {
-        lhs.entry.id==rhs.entry.id && lhs.entry.source==rhs.entry.source &&
+        lhs.entry.id==rhs.entry.id && lhs.entry.source==rhs.entry.source && lhs.entry.disposition==rhs.entry.disposition &&
         lhs.selected==rhs.selected && lhs.active==rhs.active && lhs.thumbnailHeight==rhs.thumbnailHeight &&
         lhs.thumbnails.original===rhs.thumbnails.original && lhs.thumbnails.preview===rhs.thumbnails.preview &&
         lhs.thumbnails.exported===rhs.thumbnails.exported && lhs.thumbnails.exportedURL==rhs.thumbnails.exportedURL &&
@@ -1521,33 +1531,71 @@ private struct FilmstripCell:View,Equatable {
         let size=(thumbnails.original ?? normal)?.size ?? NSSize(width:3,height:2)
         return max(32,min(thumbnailHeight*3,thumbnailHeight*size.width/max(1,size.height)))
     }
+    private var markDescription:String {entry.disposition == .unmarked ? "":", "+entry.disposition.label}
+    private var markBadge:some View {
+        Image(systemName:entry.disposition == .picked ? "heart.fill":"xmark")
+            .font(.system(size:max(9,min(16,thumbnailHeight*0.10)),weight:.semibold))
+            .foregroundStyle(entry.disposition == .picked ? Color(red:1,green:0.45,blue:0.53):Color.white)
+            .padding(5)
+            .background(Color.black.opacity(0.72),in:Circle())
+            .accessibilityHidden(true)
+    }
+    private var thumbnailView:some View {
+        ZStack {
+            Color.black
+            Group {
+                if let shown=shown {
+                    Image(nsImage:shown).resizable().scaledToFit()
+                } else {
+                    Image(systemName:"photo.on.rectangle.angled").font(.system(size:28)).foregroundStyle(.secondary)
+                }
+            }.opacity(entry.disposition == .rejected ? 0.5:1)
+        }.frame(width:imageWidth,height:thumbnailHeight)
+         .overlay(alignment:.topTrailing) {
+            if entry.disposition != .unmarked {markBadge.padding(4)}
+         }
+         .clipShape(RoundedRectangle(cornerRadius:4))
+    }
+    private var captionView:some View {
+        HStack(spacing:4) {
+            if thumbnails.renderState.visiblePhase != .original {
+                let phase=thumbnails.renderState.visiblePhase
+                Circle().fill(phase == .complete ? Color.green : (phase == .rendering ? Color.red:Color.gray))
+                    .frame(width:7,height:7)
+                    .accessibilityLabel(phase == .complete ? "Rendered" : (phase == .rendering ? "Rendering":"Pending render"))
+            }
+            Text(entry.source.lastPathComponent).lineLimit(1).truncationMode(.middle)
+        }.font(.caption2).foregroundStyle(selected ? .primary:.secondary)
+         .frame(width:imageWidth)
+    }
+    private var accessibleTitle:String {
+        var text=entry.source.lastPathComponent
+        text += thumbnails.exportedURL != nil ? ", exported":", queued"
+        switch thumbnails.renderState.visiblePhase {
+        case .rendering:text += ", rendering"
+        case .pending:text += ", pending render"
+        default:if thumbnails.rendered {text += ", rendered"}
+        }
+        text += markDescription
+        if selected {text += ", selected"}
+        if active {text += ", active"}
+        return text
+    }
+    private var tooltip:String {
+        let kind=thumbnails.exportedURL != nil ? " — Exported":" — Queued"
+        return entry.source.lastPathComponent+kind+markDescription+"; hover for original · P: Pick · X: Reject"
+    }
     var body:some View {
         Button(action:onSelect) {
             VStack(spacing:4) {
-                ZStack {
-                    Color.black
-                    if let shown=shown {
-                        Image(nsImage:shown).resizable().scaledToFit()
-                    } else {
-                        Image(systemName:"photo.on.rectangle.angled").font(.system(size:28)).foregroundStyle(.secondary)
-                    }
-                }.frame(width:imageWidth,height:thumbnailHeight).clipShape(RoundedRectangle(cornerRadius:4))
-                HStack(spacing:4) {
-                    if thumbnails.renderState.visiblePhase != .original {
-                        let phase=thumbnails.renderState.visiblePhase
-                        Circle().fill(phase == .complete ? Color.green : (phase == .rendering ? Color.red:Color.gray))
-                            .frame(width:7,height:7)
-                            .accessibilityLabel(phase == .complete ? "Rendered" : (phase == .rendering ? "Rendering":"Pending render"))
-                    }
-                    Text(entry.source.lastPathComponent).lineLimit(1).truncationMode(.middle)
-                }.font(.caption2).foregroundStyle(selected ? .primary:.secondary)
-                    .frame(width:imageWidth)
+                thumbnailView
+                captionView
             }.padding(.horizontal,4).padding(.vertical,6)
              .background(selected ? Color.white.opacity(active ? 0.22:0.13):Color.clear,in:RoundedRectangle(cornerRadius:7))
         }.buttonStyle(.plain).focusEffectDisabled()
          .onHover{hovering=$0}
-         .help(entry.source.lastPathComponent+(thumbnails.exportedURL != nil ? " — Exported":" — Queued")+"; hover for original")
-         .accessibilityLabel(entry.source.lastPathComponent+(thumbnails.exportedURL != nil ? ", exported":", queued")+(thumbnails.renderState.visiblePhase == .rendering ? ", rendering":(thumbnails.renderState.visiblePhase == .pending ? ", pending render":(thumbnails.rendered ? ", rendered":"")))+(selected ? ", selected":"")+(active ? ", active":""))
+         .help(tooltip)
+         .accessibilityLabel(accessibleTitle)
     }
 }
 struct ContentView: View {
@@ -2574,6 +2622,12 @@ struct StorageSaverStudioCommands:Commands {
                 .disabled(model?.filmstrip.selectedIDs.isEmpty != false)
             Button("Select All Photos") {model?.selectAllPhotos()}
                 .disabled(model?.filmstrip.entries.isEmpty != false)
+            Button("Mark Picked (P)") {model?.toggleDisposition(.picked)}
+                .disabled(model?.filmstrip.selectedIDs.isEmpty != false)
+            Button("Mark Rejected (X)") {model?.toggleDisposition(.rejected)}
+                .disabled(model?.filmstrip.selectedIDs.isEmpty != false)
+            Button("Clear Pick / Reject") {model?.toggleDisposition(.unmarked)}
+                .disabled(model?.filmstrip.selectedIDs.isEmpty != false)
             Button("Copy Photo Settings") {model?.copyPhotoSettings()}
                 .disabled(model?.filmstrip.entries.isEmpty != false)
             Button("Paste Photo Settings") {model?.pastePhotoSettings()}

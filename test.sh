@@ -28,7 +28,7 @@ run preview_cache PreviewCache.swift
 run vectorscope Vectorscope.swift
 run debounce PreviewDebouncer.swift
 run format_settings PhotoSettings.swift CurveMath.swift
-run settings_writer SettingsWriter.swift PhotoSettings.swift CurveMath.swift
+run settings_writer SettingsWriter.swift PhotoSettings.swift CurveMath.swift FilmstripSession.swift EditHistory.swift
 if [[ "${SSS_HEADLESS_CI:-0}" == 1 ]]; then
   echo 'Skipping window-server interaction tests on hosted headless CI (run locally with ./test.sh).'
 else

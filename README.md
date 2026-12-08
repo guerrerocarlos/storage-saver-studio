@@ -1,6 +1,6 @@
 # Storage Saver Studio
 
-Native macOS RAW editor and JPEG / HEIC HDR experimentation lab. No Luminar required. Opens maximized in the normal desktop Space; Curves includes a live Rec.709 vectorscope.
+Native macOS RAW editor and JPEG / HEIC HDR experimentation lab. No Luminar required. Opens maximized in the normal desktop Space; Curves includes a live Rec.709 vectorscope. Use P to pick photos and X to reject them in the carousel.
 
 ## Install from a release (macOS 15+)
 

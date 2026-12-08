@@ -44,6 +44,18 @@ struct ThumbnailRenderState {
     }
 }
 
+/// Carousel-only review marks, independent of rendering and exported settings.
+enum PhotoDisposition:String,Codable,Equatable {
+    case unmarked,picked,rejected
+    var label:String {
+        switch self {
+        case .unmarked:return ""
+        case .picked:return "Picked"
+        case .rejected:return "Rejected"
+        }
+    }
+}
+
 /// RAW queue; each source retains its own editable state and session history.
 struct FilmstripSession<State:Equatable> {
     struct Entry:Identifiable {
@@ -51,6 +63,7 @@ struct FilmstripSession<State:Equatable> {
         let source:URL
         var state:State
         var opened=false
+        var disposition:PhotoDisposition = .unmarked
         var history=EditHistory<State>()
     }
     private(set) var entries:[Entry]=[]
@@ -116,6 +129,18 @@ struct FilmstripSession<State:Equatable> {
         if entries.contains(where:{$0.id==id}) {selectedIDs=[id];selectionAnchor=id}
     }
     mutating func selectAll() {selectedIDs=Set(entries.map(\.id))}
+    /// A repeated mark clears it when all selected entries already share it.
+    /// A mixed selection is marked uniformly without changing active selection.
+    @discardableResult mutating func toggleDisposition(_ mark:PhotoDisposition)->Bool {
+        let indices=entries.indices.filter{selectedIDs.contains(entries[$0].id)}
+        guard !indices.isEmpty else{return false}
+        let next=indices.allSatisfy{entries[$0].disposition==mark} ? PhotoDisposition.unmarked:mark
+        var changed=false
+        for index in indices where entries[index].disposition != next {
+            entries[index].disposition=next;changed=true
+        }
+        return changed
+    }
     func neighbor(from id:UUID?,direction:Int)->UUID? {
         guard !entries.isEmpty,direction != 0 else{return nil}
         guard let index=entries.firstIndex(where:{$0.id==id}) else{return entries.first?.id}

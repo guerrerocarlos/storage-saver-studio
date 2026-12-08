@@ -48,17 +48,20 @@ import Foundation
         let reopened=SettingsWriter(defaults:defaults,filmstripURL:manifestURL)
         let loaded=try reopened.loadFilmstrip()
         precondition(loaded==manifest && loaded?.entries.count==2 && loaded?.selectedID==first)
+        precondition(loaded?.entries.allSatisfy{$0.disposition==nil}==true, "Legacy manifest without marks must decode")
         // Unavailable paths are preserved rather than silently discarded.
         precondition(loaded?.entries[1].source.path=="/Volumes/Offline/two.CR3")
         var newestState=state;newestState.controls.exposure=1
+        var rejected=manifest.entries[1];rejected.disposition = .rejected
         let updated=PersistedFilmstrip(entries:[
-            .init(id:first,source:manifest.entries[0].source,state:newestState,opened:true,exportedURL:manifest.entries[0].exportedURL,rendered:true),
-            manifest.entries[1]
+            .init(id:first,source:manifest.entries[0].source,state:newestState,opened:true,exportedURL:manifest.entries[0].exportedURL,rendered:true,disposition:.picked),
+            rejected
         ],selectedID:second)
         writer.submit(.init(controls:Controls(),advanced:.defaults,editTouched:false,curvesTouched:false,filmstrip:updated))
         writer.flush()
         let latest=try reopened.loadFilmstrip()
         precondition(latest==updated && latest?.entries[0].state.controls.exposure==1)
+        precondition(latest?.entries.map(\.disposition)==[.picked,.rejected])
         print("Coalesced settings, Last unsaved, full filmstrip and individual edits round trip verified")
     }
 }

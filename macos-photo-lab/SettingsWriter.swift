@@ -18,6 +18,8 @@ struct PersistedFilmstrip:Codable,Equatable {
         let opened:Bool
         let exportedURL:URL?
         let rendered:Bool
+        // Optional so manifests written before review marks remain readable.
+        var disposition:PhotoDisposition?=nil
     }
     let version:Int
     let entries:[Record]
