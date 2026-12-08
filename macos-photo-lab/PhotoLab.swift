@@ -1812,6 +1812,9 @@ struct ContentView: View {
     enum SidebarMode:Hashable {case curves,hdr,edit,hidden}
     @State private var sidebarMode:SidebarMode = .edit
     @State private var sidebarBeforeCrop:(SidebarMode,PhotoScopeMode)?
+    private var rightPanelVisible:Bool {
+        EditorPanelSizing.isVisible(editor:sidebarMode != .hidden,scope:scopeMode != .none,cropping:m.cropEditing,presentation:m.imageFullscreen)
+    }
     var body: some View {
         VStack(spacing:0) {
             if !m.imageFullscreen {
@@ -1826,7 +1829,7 @@ struct ContentView: View {
                     let width=EditorPanelSizing.clamped(editorPanelDragWidth ?? storedEditorPanelWidth,available:available)
                     HStack(spacing:0) {
                         previewArea.frame(maxWidth:.infinity)
-                        if EditorPanelSizing.isVisible(editor:sidebarMode != .hidden,scope:scopeMode != .none,cropping:m.cropEditing,presentation:m.imageFullscreen) {
+                        if rightPanelVisible {
                             editorPanelResizeHandle(width:width,available:available)
                             rightPanel(learned:baseline).frame(width:width)
                         }
@@ -1967,7 +1970,9 @@ struct ContentView: View {
          .accessibilityIdentifier("PhotoFilmstrip")
     }
     var previewArea:some View {
-        livePane.padding(m.imageFullscreen ? 0:12).frame(minHeight:140)
+        livePane.padding([.top,.bottom,.leading],m.imageFullscreen ? 0:12)
+            .padding(.trailing,EditorPanelSizing.viewerTrailingPadding(sidebarVisible:rightPanelVisible,presentation:m.imageFullscreen))
+            .frame(minHeight:140)
     }
     private func panelSegment(_ title:String,mode:SidebarMode)->some View {
         let selected=sidebarMode == mode
@@ -1998,7 +2003,7 @@ struct ContentView: View {
     private func editorPanelResizeHandle(width:Double,available:Double)->some View {
         ZStack {
             Color(white:0.065)
-            Capsule().fill(Color.white.opacity(0.25)).frame(width:1,height:24)
+            Capsule().fill(Color.white.opacity(0.25)).frame(width:2,height:36)
         }.frame(width:EditorPanelSizing.dividerWidth)
          .contentShape(Rectangle())
          .gesture(DragGesture(minimumDistance:1,coordinateSpace:.global)

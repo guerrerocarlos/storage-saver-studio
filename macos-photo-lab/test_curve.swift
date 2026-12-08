@@ -49,8 +49,11 @@ import Foundation
         let expanded=EditorPanelSizing.resized(from:340,horizontalDrag:-200,available:1440)
         precondition(expanded==540)
         precondition(EditorPanelSizing.resized(from:expanded,horizontalDrag:300,available:1440)==340)
-        precondition(EditorPanelSizing.dividerWidth==4)
-        precondition(EditorPanelSizing.clamped(900,available:1100)==776)
+        precondition(EditorPanelSizing.dividerWidth==3)
+        precondition(EditorPanelSizing.viewerTrailingPadding(sidebarVisible:true,presentation:false)==2)
+        precondition(EditorPanelSizing.viewerTrailingPadding(sidebarVisible:false,presentation:false)==12)
+        precondition(EditorPanelSizing.viewerTrailingPadding(sidebarVisible:false,presentation:true)==0)
+        precondition(EditorPanelSizing.clamped(900,available:1100)==777)
         precondition(EditorPanelSizing.clamped(900,available:1440)==900)
         precondition(EditorPanelSizing.clamped(.nan,available:1440)==340)
         for editor in [false,true] {
