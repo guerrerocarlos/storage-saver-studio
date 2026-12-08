@@ -130,7 +130,7 @@ final class Model: ObservableObject {
         // A new live-load revision invalidates any background response.
     }
     private func startBackgroundPreview() {
-        guard backgroundReady && !backgroundRendering && !exporting else{return}
+        guard backgroundReady && !backgroundRendering && !exporting && !cropEditing else{return}
         while !backgroundOrder.isEmpty {
             let id=backgroundOrder.removeFirst()
             guard let job=backgroundJobs.removeValue(forKey:id),id != filmstrip.selectedID else{continue}
@@ -619,6 +619,11 @@ final class Model: ObservableObject {
                     if !event.isARepeat {self.removeSelectedPhotos()}
                     return nil
                 }
+                if self.cropEditing,CropKeyCommands.isApply(keyCode:event.keyCode,modifiers:modifiers,
+                    editingText:(NSApp.keyWindow?.firstResponder as? NSTextView)?.isEditable==true) {
+                    if !event.isARepeat {self.cropApplyAction?()}
+                    return nil
+                }
                 if event.keyCode==53,modifiers.isEmpty,self.cropEditing {
                     if !event.isARepeat {self.cancelCropEditor()}
                     return nil
@@ -931,6 +936,7 @@ final class Model: ObservableObject {
         presentationWindow=nil;imageFullscreen=false
     }
 
+    var cropApplyAction:(()->Void)?
     @Published private(set) var cropEditing=false
     @Published private(set) var cropEditorImage:NSImage?
     private var cropEditorToken=UUID()
@@ -941,7 +947,14 @@ final class Model: ObservableObject {
         let token=UUID(),settings=controls.dictionary,advancedSettings=advanced.dictionary
         cropEditorToken=token
         if advanced.cropSelection.isIdentity,let id=filmstrip.selectedID,
-           previewCache.matching(id,key:timingKey) != nil,let photo=photo {cropEditorImage=photo}
+           previewCache.matching(id,key:timingKey) != nil,let photo=photo {
+            cropEditorImage=photo
+            // A current full-frame proxy is already the crop editor image.
+            // Avoid immediately starting another RAW/GPU job as dragging begins.
+            let available=photo.representations.map{max($0.pixelsWide,$0.pixelsHigh)}.max() ?? 0
+            let desired=min(1440,max(rawWidth,rawHeight))
+            if desired>0 && available>=desired-2 {return true}
+        }
         previewQueue.async {
             do {
                 if self.previewWorker==nil {self.previewWorker=try Worker()}
@@ -960,6 +973,7 @@ final class Model: ObservableObject {
     func cancelCropEditor() {
         guard cropEditing else{return}
         cropEditorToken=UUID();cropEditing=false;cropEditorImage=nil
+        DispatchQueue.main.asyncAfter(deadline:.now()+0.2){[weak self] in self?.startBackgroundPreview()}
     }
     func applyCrop(_ value:CropSettings) {
         guard cropEditing else{return}
@@ -1765,7 +1779,7 @@ struct ContentView: View {
     @StateObject private var scopeStore=ScopeStore()
     @AppStorage("photoScopeMode") private var scopeMode:PhotoScopeMode = .vectorscope
     @State private var hueSector=0
-    @State private var cropDraft:CropSettings?
+    @State private var cropSession=CropDraftSession()
     @State private var baseline: LearnedBaseline?
     @State private var graphRevision=0
     @State private var curvesTab=0
@@ -1821,8 +1835,8 @@ struct ContentView: View {
          .accentColor(Color(white:0.60))
          .onChange(of:sidebarMode){_,_ in updateOutputNavigation()}
          .onChange(of:curvesTab){_,_ in updateOutputNavigation()}
-         .onChange(of:m.cropEditing){_,active in if !active {cropDraft=nil}}
-         .onChange(of:m.filmstrip.selectedID){_,_ in if m.cropEditing {m.cancelCropEditor();cropDraft=nil}}
+         .onChange(of:m.cropEditing){_,active in if !active {cropSession.clear()}}
+         .onChange(of:m.filmstrip.selectedID){_,_ in if m.cropEditing {m.cancelCropEditor();cropSession.clear()}}
          .onChange(of:m.imageFullscreen){_,active in
              navigation.presentationActive=active
              if !active {updateOutputNavigation()}
@@ -1834,8 +1848,13 @@ struct ContentView: View {
          .focusedSceneObject(m)
          .onReceive(Timer.publish(every:2,on:.main,in:.common).autoconnect()){_ in m.checkMissingPhotos()}
          .onReceive(NotificationCenter.default.publisher(for:NSApplication.willTerminateNotification)){_ in m.flushSettings()}
-         .onAppear { m.start(); m.installSpaceMonitor();m.installHistoryMonitor();navigation.install();updateOutputNavigation() }
-         .onDisappear { m.removeSpaceMonitor();m.removeHistoryMonitor(); navigation.remove() }
+         .onAppear {
+             m.cropApplyAction={ [weak m, cropSession] in
+                 if let crop=cropSession.currentCrop {m?.applyCrop(crop)}
+             }
+             m.start();m.installSpaceMonitor();m.installHistoryMonitor();navigation.install();updateOutputNavigation()
+         }
+         .onDisappear { m.cropApplyAction=nil;m.removeSpaceMonitor();m.removeHistoryMonitor();navigation.remove() }
          .alert("Storage Saver Studio",isPresented:Binding(get:{m.error != nil},set:{if !$0 {m.error=nil}})) { Button("OK"){m.error=nil} } message:{Text(m.error ?? "")}
     }
     func selectSidebar(_ mode:SidebarMode) {
@@ -2109,9 +2128,10 @@ struct ContentView: View {
         }.labelsHidden().frame(width:80).controlSize(.small)
     }
     var resolutionControls:some View {
-                let actual=m.outputDimensions(for:cropDraft ?? m.advanced.cropSelection)
+        CropLiveReader(live:cropSession.live) {draft in
+                let actual=m.outputDimensions(for:draft ?? m.advanced.cropSelection)
                 let fields=m.resolutionChoice == -1 ? m.requestedDimensions:actual
-                return VStack(alignment:.leading,spacing:4) {
+                VStack(alignment:.leading,spacing:4) {
                     Text(m.resolutionChoice == -1 && fields != actual ? "RESOLUTION · \(actual.0) × \(actual.1)":"RESOLUTION").font(.caption2.weight(.semibold)).foregroundStyle(.secondary)
                     HStack(spacing:5) {
                         Picker("Resolution",selection:Binding(get:{m.resolutionChoice},set:{m.setResolution($0)})) {
@@ -2124,6 +2144,7 @@ struct ContentView: View {
                             .textFieldStyle(.roundedBorder).frame(width:54).monospacedDigit().help("Output fit-box height in pixels")
                     }
                 }.fixedSize(horizontal:true,vertical:false)
+        }
     }
     var outputSelectors:some View {
                 VStack(alignment:.leading,spacing:4) {
@@ -2158,8 +2179,8 @@ struct ContentView: View {
             HStack(spacing:5) {
                 Button {
                     if m.cropEditing {
-                        if let crop=cropDraft {m.applyCrop(crop)}
-                    } else if m.beginCropEditor() {cropDraft=m.advanced.cropSelection}
+                        if let crop=cropSession.currentCrop {m.applyCrop(crop)}
+                    } else if m.beginCropEditor() {cropSession.commit(m.advanced.cropSelection)}
                 } label:{
                     Label("Crop",systemImage:"crop")
                         .font(.system(size:12,weight:.medium))
@@ -2516,12 +2537,17 @@ struct ContentView: View {
         return VStack(spacing:8) {
             ZStack {
                 Color.black
-                if m.cropEditing,let draft=cropDraft,let full=(m.showsOriginal ? m.originalPhoto:m.cropEditorImage ?? m.originalPhoto) {
-                    CropEditorView(image:full,sourceSize:CGSize(width:max(2,m.rawWidth),height:max(2,m.rawHeight)),
-                        outputDimensions:m.outputDimensions(for:draft),crop:Binding(get:{cropDraft ?? draft},set:{cropDraft=$0}),
-                        onApply:{if let value=cropDraft {m.applyCrop(value)}},
-                        onCancel:{m.cancelCropEditor()})
-                        .padding(8)
+                if m.cropEditing,let full=(m.showsOriginal ? m.originalPhoto:m.cropEditorImage ?? m.originalPhoto) {
+                    CropCommittedReader(session:cropSession) {draft in
+                        if let draft=draft {
+                            CropEditorView(image:full,sourceSize:CGSize(width:max(2,m.rawWidth),height:max(2,m.rawHeight)),
+                                session:cropSession,outputDimensions:{m.outputDimensions(for:$0)},
+                                crop:Binding(get:{cropSession.draft ?? draft},set:{cropSession.commit($0)}),
+                                onApply:{if let value=cropSession.currentCrop {m.applyCrop(value)}},
+                                onCancel:{m.cancelCropEditor()})
+                                .padding(8)
+                        }
+                    }
                 } else if let image=image {
                     let reference=m.showsOriginal || (m.advanced.cropSelection.isIdentity && !m.previewHasCrop) ? (m.originalPhoto ?? image):image
                     ZoomablePreview(image:image,reference:reference,hdr:m.effectiveHDRDisplay && !m.showsOriginal,source:m.filmstrip.selectedID,controller:m.previewZoom)

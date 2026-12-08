@@ -27,10 +27,47 @@ struct EyeHoldButton:View {
     }
 }
 
+/// The main window owns this reference without observing its changes.
+/// Only the crop controls observe committed geometry; independent numeric
+/// readouts observe the throttled live geometry.
+final class CropLiveDraft:ObservableObject {
+    @Published private(set) var crop:CropSettings?
+    func update(_ value:CropSettings?) {
+        if value != crop {crop=value}
+    }
+}
+final class CropDraftSession:ObservableObject {
+    @Published private(set) var draft:CropSettings?
+    let live=CropLiveDraft()
+    weak var canvas:NativeCropCanvas?
+    var currentCrop:CropSettings? {canvas?.isDragging==true ? canvas?.currentCrop:draft}
+    func commit(_ value:CropSettings?) {
+        if value != draft {draft=value}
+        live.update(value)
+    }
+    func clear() {canvas=nil;commit(nil)}
+}
+struct CropLiveReader<Content:View>:View {
+    @ObservedObject var live:CropLiveDraft
+    @ViewBuilder let content:(CropSettings?)->Content
+    var body:some View {content(live.crop)}
+}
+struct CropCommittedReader<Content:View>:View {
+    @ObservedObject var session:CropDraftSession
+    @ViewBuilder let content:(CropSettings?)->Content
+    var body:some View {content(session.draft)}
+}
+enum CropKeyCommands {
+    static func isApply(keyCode:UInt16,modifiers:NSEvent.ModifierFlags,editingText:Bool)->Bool {
+        !editingText && (keyCode==36 || keyCode==76) && modifiers.intersection([.command,.shift,.option,.control]).isEmpty
+    }
+}
+
 struct CropEditorView:View {
     let image:NSImage
     let sourceSize:CGSize
-    let outputDimensions:(Int,Int)
+    let session:CropDraftSession
+    let outputDimensions:(CropSettings)->(Int,Int)
     @Binding var crop:CropSettings
     let onApply:()->Void
     let onCancel:()->Void
@@ -108,14 +145,18 @@ struct CropEditorView:View {
             GeometryReader {geo in
                 let scale=min(geo.size.width/max(1,orientedSize.width),geo.size.height/max(1,orientedSize.height))
                 let canvas=CGSize(width:max(1,orientedSize.width*scale),height:max(1,orientedSize.height*scale))
-                CropCanvas(image:image,sourceSize:sourceSize,canvas:canvas,crop:$crop,
+                CropCanvas(image:image,sourceSize:sourceSize,canvas:canvas,crop:$crop,session:session,
                            grid:grid,rotating:rotating,onFreeResize:{aspect = .current})
                     .frame(width:canvas.width,height:canvas.height)
                     .frame(maxWidth:.infinity,maxHeight:.infinity)
             }
-            let (w,h)=crop.nativeDimensions(width:Int(sourceSize.width),height:Int(sourceSize.height))
-            Text("Drag to resize · ⇧ change aspect · Crop \(w) × \(h) · Output \(outputDimensions.0) × \(outputDimensions.1)")
-                .font(.caption2).foregroundStyle(.secondary).lineLimit(1).minimumScaleFactor(0.65)
+            CropLiveReader(live:session.live) {live in
+                let value=live ?? crop
+                let (w,h)=value.nativeDimensions(width:Int(sourceSize.width),height:Int(sourceSize.height))
+                let output=outputDimensions(value)
+                Text("Drag to resize · ⇧ change aspect · ↩ apply · Crop \(w) × \(h) · Output \(output.0) × \(output.1)")
+                    .font(.caption2).foregroundStyle(.secondary).lineLimit(1).minimumScaleFactor(0.65)
+            }
         }
         .onChange(of:aspect){_,_ in if let ratio=normalizedAspect {crop.constrain(aspect:ratio)}}
     }
@@ -128,6 +169,7 @@ private struct CropCanvas:NSViewRepresentable {
     let sourceSize:CGSize
     let canvas:CGSize
     @Binding var crop:CropSettings
+    let session:CropDraftSession
     let grid:Bool
     let rotating:Bool
     let onFreeResize:()->Void
@@ -137,22 +179,26 @@ private struct CropCanvas:NSViewRepresentable {
     }
     func updateNSView(_ view:NativeCropCanvas,context:Context) {
         let binding=$crop
+        session.canvas=view
         view.onCropChange={binding.wrappedValue=$0}
+        view.onLiveCropChange={ [weak session] in session?.live.update($0)}
         view.onFreeResize=onFreeResize
         view.configure(image:image,sourceSize:sourceSize,crop:crop,grid:grid,rotating:rotating)
     }
 }
 
 /// A cached photo layer plus lightweight vector guide layers. Mouse events
-/// update the guides immediately; SwiftUI dimensions are coalesced to 15 Hz
-/// with an exact final update on mouse-up.
+/// update the guides immediately; isolated dimensions are coalesced to 15 Hz
+/// and the actual editor draft is committed only on mouse-up.
 final class NativeCropCanvas:NSView {
     static let publicationInterval=1.0/15.0
     private let photoLayer=CALayer()
-    private let shadeLayer=CAShapeLayer()
-    private let gridLayer=CAShapeLayer()
-    private let borderLayer=CAShapeLayer()
-    private let handlesLayer=CAShapeLayer()
+    // Solid, reusable rect layers are composited by Core Animation without
+    // tessellating or rasterizing a large mask/path on every pointer event.
+    private let shadeLayers=(0..<4).map{_ in CALayer()}
+    private let gridLayers=(0..<16).map{_ in CALayer()}
+    private let borderLayers=(0..<4).map{_ in CALayer()}
+    private let handleLayers=(0..<8).map{_ in CALayer()}
     private var photo:NSImage?
     private var sourceSize=CGSize.zero
     private var grid=true,rotating=false
@@ -161,6 +207,7 @@ final class NativeCropCanvas:NSView {
     private(set) var currentCrop=CropSettings.identity
     private var publishedCrop=CropSettings.identity
     var onCropChange:((CropSettings)->Void)?
+    var onLiveCropChange:((CropSettings)->Void)?
     var onFreeResize:(()->Void)?
     private struct DragState {
         var rect:CGRect
@@ -170,13 +217,14 @@ final class NativeCropCanvas:NSView {
         var shiftHeld:Bool
     }
     private var drag:DragState?
+    var isDragging:Bool {drag != nil}
     private var didMove=false
     private var freeResizePending=false
-    private var freeResizeNotified=false
     private var lastPublication=0.0
     private var pendingPublication:DispatchWorkItem?
     override var isFlipped:Bool {true}
     override var mouseDownCanMoveWindow:Bool {false}
+    override var acceptsFirstResponder:Bool {true}
     override func acceptsFirstMouse(for event:NSEvent?)->Bool {true}
 
     override init(frame:NSRect) {
@@ -189,13 +237,15 @@ final class NativeCropCanvas:NSView {
         photoLayer.contentsGravity = .resize
         photoLayer.minificationFilter = .linear
         photoLayer.magnificationFilter = .linear
-        shadeLayer.fillRule = .evenOdd
-        shadeLayer.fillColor=NSColor.black.withAlphaComponent(0.55).cgColor
-        gridLayer.fillColor=nil;gridLayer.lineWidth=0.7
-        borderLayer.fillColor=nil;borderLayer.strokeColor=NSColor.white.cgColor;borderLayer.lineWidth=1
-        handlesLayer.fillColor=NSColor.white.cgColor;handlesLayer.strokeColor=NSColor.black.withAlphaComponent(0.65).cgColor
-        handlesLayer.lineWidth=1
-        [photoLayer,shadeLayer,gridLayer,borderLayer,handlesLayer].forEach{root.addSublayer($0)}
+        shadeLayers.forEach{$0.backgroundColor=NSColor.black.withAlphaComponent(0.55).cgColor}
+        gridLayers.forEach{$0.backgroundColor=NSColor.white.withAlphaComponent(0.65).cgColor}
+        borderLayers.forEach{$0.backgroundColor=NSColor.white.cgColor}
+        handleLayers.forEach {
+            $0.backgroundColor=NSColor.white.cgColor
+            $0.borderColor=NSColor.black.withAlphaComponent(0.65).cgColor
+            $0.borderWidth=1;$0.cornerRadius=2
+        }
+        ([photoLayer]+shadeLayers+gridLayers+borderLayers+handleLayers).forEach{root.addSublayer($0)}
         setAccessibilityElement(true)
         setAccessibilityRole(.image)
         setAccessibilityLabel("Crop image")
@@ -238,42 +288,56 @@ final class NativeCropCanvas:NSView {
             photoLayer.bounds=CGRect(x:0,y:0,width:odd ? bounds.height:bounds.width,height:odd ? bounds.width:bounds.height)
             photoLayer.position=CGPoint(x:bounds.midX,y:bounds.midY)
             photoLayer.setAffineTransform(CGAffineTransform(rotationAngle:currentCrop.totalAngle*Double.pi/180).scaledBy(x:scale,y:scale))
-            for guide in [shadeLayer,gridLayer,borderLayer,handlesLayer] {guide.frame=bounds}
         }
     }
     private func updateGuides() {
         let rect=currentCrop.rect
         let r=CGRect(x:rect.minX*bounds.width,y:rect.minY*bounds.height,width:rect.width*bounds.width,height:rect.height*bounds.height)
-        let mask=CGMutablePath();mask.addRect(bounds);mask.addRect(r)
-        let lines=CGMutablePath()
-        if grid {
-            let count=rotating ? 9:3
-            for i in 1..<count {
-                let fraction=Double(i)/Double(count)
-                let x=r.minX+r.width*fraction,y=r.minY+r.height*fraction
-                lines.move(to:CGPoint(x:x,y:r.minY));lines.addLine(to:CGPoint(x:x,y:r.maxY))
-                lines.move(to:CGPoint(x:r.minX,y:y));lines.addLine(to:CGPoint(x:r.maxX,y:y))
-            }
-        }
-        let handles=CGMutablePath(),half=CropHandleLayout.size/2
-        for p in [CGPoint(x:r.minX,y:r.minY),CGPoint(x:r.midX,y:r.minY),CGPoint(x:r.maxX,y:r.minY),
-                  CGPoint(x:r.minX,y:r.midY),CGPoint(x:r.maxX,y:r.midY),
-                  CGPoint(x:r.minX,y:r.maxY),CGPoint(x:r.midX,y:r.maxY),CGPoint(x:r.maxX,y:r.maxY)] {
-            let x=min(max(half,p.x),max(half,bounds.width-half))
-            let y=min(max(half,p.y),max(half,bounds.height-half))
-            handles.addRoundedRect(in:CGRect(x:x-half,y:y-half,width:CropHandleLayout.size,height:CropHandleLayout.size),cornerWidth:2,cornerHeight:2)
-        }
+        let shadeFrames=[
+            CGRect(x:0,y:0,width:bounds.width,height:r.minY),
+            CGRect(x:0,y:r.maxY,width:bounds.width,height:max(0,bounds.height-r.maxY)),
+            CGRect(x:0,y:r.minY,width:r.minX,height:r.height),
+            CGRect(x:r.maxX,y:r.minY,width:max(0,bounds.width-r.maxX),height:r.height)
+        ]
+        let borderFrames=[
+            CGRect(x:r.minX,y:r.minY-0.5,width:r.width,height:1),
+            CGRect(x:r.minX,y:r.maxY-0.5,width:r.width,height:1),
+            CGRect(x:r.minX-0.5,y:r.minY,width:1,height:r.height),
+            CGRect(x:r.maxX-0.5,y:r.minY,width:1,height:r.height)
+        ]
+        let points=[CGPoint(x:r.minX,y:r.minY),CGPoint(x:r.midX,y:r.minY),CGPoint(x:r.maxX,y:r.minY),
+                    CGPoint(x:r.minX,y:r.midY),CGPoint(x:r.maxX,y:r.midY),
+                    CGPoint(x:r.minX,y:r.maxY),CGPoint(x:r.midX,y:r.maxY),CGPoint(x:r.maxX,y:r.maxY)]
+        let half=CropHandleLayout.size/2
+        let count=rotating ? 9:3
         withoutAnimation {
-            shadeLayer.path=mask
-            borderLayer.path=CGPath(rect:r,transform:nil)
-            gridLayer.path=lines
-            gridLayer.strokeColor=NSColor.white.withAlphaComponent(rotating ? 0.56:0.65).cgColor
-            handlesLayer.path=handles
+            for i in shadeLayers.indices {shadeLayers[i].frame=shadeFrames[i]}
+            for i in borderLayers.indices {borderLayers[i].frame=borderFrames[i]}
+            for i in gridLayers.indices {
+                let line=gridLayers[i],visible=grid && i<2*(count-1)
+                if line.isHidden==visible {line.isHidden = !visible}
+                guard visible else{continue}
+                let fraction=Double(i/2+1)/Double(count)
+                if i%2==0 {
+                    line.frame=CGRect(x:r.minX+r.width*fraction-0.35,y:r.minY,width:0.7,height:r.height)
+                } else {
+                    line.frame=CGRect(x:r.minX,y:r.minY+r.height*fraction-0.35,width:r.width,height:0.7)
+                }
+            }
+            for i in handleLayers.indices {
+                let p=points[i]
+                let x=min(max(half,p.x),max(half,bounds.width-half))
+                let y=min(max(half,p.y),max(half,bounds.height-half))
+                handleLayers[i].frame=CGRect(x:x-half,y:y-half,width:CropHandleLayout.size,height:CropHandleLayout.size)
+            }
         }
     }
     private func normalized(_ p:CGPoint)->CGPoint {CGPoint(x:p.x/max(1,bounds.width),y:p.y/max(1,bounds.height))}
     private func point(_ event:NSEvent)->CGPoint {normalized(convert(event.locationInWindow,from:nil))}
-    override func mouseDown(with event:NSEvent) {beginDrag(at:point(event),shiftHeld:event.modifierFlags.contains(.shift))}
+    override func mouseDown(with event:NSEvent) {
+        window?.makeFirstResponder(self)
+        beginDrag(at:point(event),shiftHeld:event.modifierFlags.contains(.shift))
+    }
     override func mouseDragged(with event:NSEvent) {dragTo(point(event),shiftHeld:event.modifierFlags.contains(.shift))}
     override func mouseUp(with event:NSEvent) {
         if didMove {dragTo(point(event),shiftHeld:event.modifierFlags.contains(.shift))}
@@ -285,7 +349,7 @@ final class NativeCropCanvas:NSView {
         let hit=CropHandle.hit(start,rect:rect,tolerance:tolerance)
         let handle=hit == .move && rect.width>=0.999 && rect.height>=0.999 ? CropHandle.new:hit
         drag=DragState(rect:rect,handle:handle,start:start,last:start,shiftHeld:shiftHeld)
-        didMove=false;freeResizePending=false;freeResizeNotified=false;lastPublication=ProcessInfo.processInfo.systemUptime
+        didMove=false;freeResizePending=false;lastPublication=ProcessInfo.processInfo.systemUptime
     }
     func dragTo(_ point:CGPoint,shiftHeld:Bool) {
         guard var state=drag else{return}
@@ -302,7 +366,7 @@ final class NativeCropCanvas:NSView {
         var next=currentCrop
         next.setRect(state.handle.dragged(rect:state.rect,start:state.start,end:point,aspect:locked))
         if next != currentCrop {
-            if shiftHeld && state.handle != .move && !freeResizeNotified {freeResizePending=true;freeResizeNotified=true}
+            if shiftHeld && state.handle != .move {freeResizePending=true}
             currentCrop=next
             updateGuides()
             schedulePublication()
@@ -312,26 +376,27 @@ final class NativeCropCanvas:NSView {
     func endDrag() {
         drag=nil;didMove=false
         pendingPublication?.cancel();pendingPublication=nil
-        publish()
+        publishLive()
+        if freeResizePending {freeResizePending=false;onFreeResize?()}
+        onCropChange?(currentCrop)
     }
     private func schedulePublication() {
         let delay=Self.publicationInterval-(ProcessInfo.processInfo.systemUptime-lastPublication)
         if delay<=0 {
-            pendingPublication?.cancel();pendingPublication=nil;publish()
+            pendingPublication?.cancel();pendingPublication=nil;publishLive()
         } else if pendingPublication==nil {
             let work=DispatchWorkItem{[weak self] in
                 guard let self=self else{return}
-                self.pendingPublication=nil;self.publish()
+                self.pendingPublication=nil;self.publishLive()
             }
             pendingPublication=work
             DispatchQueue.main.asyncAfter(deadline:.now()+delay,execute:work)
         }
     }
-    private func publish() {
+    private func publishLive() {
         lastPublication=ProcessInfo.processInfo.systemUptime
-        if freeResizePending {freeResizePending=false;onFreeResize?()}
         guard publishedCrop != currentCrop else{return}
-        publishedCrop=currentCrop;onCropChange?(currentCrop)
+        publishedCrop=currentCrop;onLiveCropChange?(currentCrop)
     }
     override func viewWillMove(toWindow newWindow:NSWindow?) {
         if newWindow==nil {pendingPublication?.cancel();pendingPublication=nil;drag=nil}
