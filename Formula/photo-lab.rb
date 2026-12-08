@@ -1,7 +1,7 @@
 class PhotoLab < Formula
   desc "Native macOS RAW editor and JPEG/HEIC HDR photo lab"
-  homepage "https://github.com/guerrerocarlos/photo-lab"
-  head "ssh://git@github.com/guerrerocarlos/photo-lab.git", branch: "main"
+  homepage "https://github.com/guerrerocarlos/storage-saver-studio"
+  head "ssh://git@github.com/guerrerocarlos/storage-saver-studio.git", branch: "main"
 
   depends_on "cmake" => :build
   depends_on "pkgconf" => :build

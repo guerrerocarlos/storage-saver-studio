@@ -7,7 +7,7 @@ Native macOS RAW editor and JPEG / HEIC HDR experimentation lab. No Luminar requ
 With [Homebrew](https://brew.sh) and Xcode Command Line Tools installed, run:
 
 ```sh
-brew tap guerrerocarlos/photo-lab git@github.com:guerrerocarlos/photo-lab.git
+brew tap guerrerocarlos/photo-lab git@github.com:guerrerocarlos/storage-saver-studio.git
 brew install --HEAD guerrerocarlos/photo-lab/photo-lab
 photo-lab
 ```
@@ -35,8 +35,8 @@ is available as `photolab-cli --help`.
 Install Xcode Command Line Tools and [Homebrew](https://brew.sh), then:
 
 ```sh
-git clone git@github.com:guerrerocarlos/photo-lab.git
-cd photo-lab
+git clone git@github.com:guerrerocarlos/storage-saver-studio.git
+cd storage-saver-studio
 ./setup.sh
 open "$HOME/Applications/Photo Lab.app"
 ```
