@@ -1,4 +1,4 @@
-# Photo Lab
+# Storage Saver Studio
 
 Native macOS RAW editor and JPEG / HEIC HDR experimentation lab. No Luminar required.
 
@@ -7,28 +7,33 @@ Native macOS RAW editor and JPEG / HEIC HDR experimentation lab. No Luminar requ
 With [Homebrew](https://brew.sh) and Xcode Command Line Tools installed, run:
 
 ```sh
-brew tap guerrerocarlos/photo-lab git@github.com:guerrerocarlos/storage-saver-studio.git
-brew install --HEAD guerrerocarlos/photo-lab/photo-lab
-photo-lab
+brew tap guerrerocarlos/storage-saver-studio git@github.com:guerrerocarlos/storage-saver-studio.git
+brew install --HEAD guerrerocarlos/storage-saver-studio/storage-saver-studio
+storage-saver-studio
 ```
 
 The repository is private, so your GitHub account needs SSH access. Homebrew
 builds the latest main branch and installs the native dependencies automatically;
 no Python installation is required. The app is installed in the Homebrew Cellar
-and `photo-lab` launches it. You can also open
-`$(brew --prefix photo-lab)/Photo Lab.app` in Finder.
+and `storage-saver-studio` launches it. You can also open
+`$(brew --prefix storage-saver-studio)/Storage Saver Studio.app` in Finder.
 
 To update or uninstall:
 
 ```sh
 brew update
-brew upgrade --fetch-HEAD guerrerocarlos/photo-lab/photo-lab
-brew uninstall guerrerocarlos/photo-lab/photo-lab
+brew upgrade --fetch-HEAD guerrerocarlos/storage-saver-studio/storage-saver-studio
+brew uninstall guerrerocarlos/storage-saver-studio/storage-saver-studio
 ```
 
 Uninstalling does not delete your photos or saved settings. Quit any existing
-Photo Lab instance before launching the Homebrew copy. The command-line exporter
-is available as `photolab-cli --help`.
+Storage Saver Studio or Photo Lab instance before launching the Homebrew copy. The command-line exporter
+is available as `storage-saver-studio-cli --help`.
+
+If you previously installed the `photo-lab` formula, the new package can be
+installed alongside it using the commands above. Your editing session and
+`.photolab.json` sidecars remain compatible. Use the new launcher going forward;
+the old package and manually installed app are not automatically deleted.
 
 ## Build from source (development)
 
@@ -38,17 +43,17 @@ Install Xcode Command Line Tools and [Homebrew](https://brew.sh), then:
 git clone git@github.com:guerrerocarlos/storage-saver-studio.git
 cd storage-saver-studio
 ./setup.sh
-open "$HOME/Applications/Photo Lab.app"
+open "$HOME/Applications/Storage Saver Studio.app"
 ```
 
 Rebuild after changing source: `./macos-photo-lab/build.sh`. Quit and reopen the app.
 Setup installs LibRaw, libjpeg-turbo and libheif, builds pinned libultrahdr v2.0.2 with dual ISO/XMP gain-map metadata, then compiles and signs the Swift/C++ app. The app bundles its native libraries and learned profile; no interpreter, virtual environment, helper subprocess, or repository checkout is needed at runtime. Build on the intended macOS version (Homebrew bottles can target newer macOS releases).
 No original photos or private reference images are included.
 
-Photo Lab was formerly SS Photo Lab. The bundle identifier remains
+Storage Saver Studio was formerly Photo Lab (and SS Photo Lab). The bundle identifier remains
 `com.ssphoto.lab`, and preferences and saved settings retain their existing
 locations for compatibility (including the legacy `SS Photo Lab` Application
-Support directory). If upgrading, quit the old app and open `Photo Lab.app`;
+Support directory). If upgrading, quit the old app and open `Storage Saver Studio.app`;
 the build does not remove the old app bundle.
 
 - [App documentation and controls](macos-photo-lab/README.md)
@@ -58,8 +63,8 @@ the build does not remove the old app bundle.
 
 Export (⌘S) writes a photo and its .photolab.json settings sidecar directly into the chosen folder; subsequent saves reuse the folder and replace that session’s exported pair. Use ⌘⇧S to choose a destination again. Drop the sidecar onto the viewer to reuse the settings, or drop an exported JPEG/HEIC with its matching sidecar to reopen the original RAW and restore its edits. New sidecars include the original local RAW path.
 
-Apply portable sidecars or legacy pipeline presets with `photolab-cli --help`
-(Homebrew) or `"$HOME/Applications/Photo Lab.app/Contents/MacOS/photolab-cli" --help`
+Apply portable sidecars or legacy pipeline presets with `storage-saver-studio-cli --help`
+(Homebrew) or `"$HOME/Applications/Storage Saver Studio.app/Contents/MacOS/storage-saver-studio-cli" --help`
 (source build).
 
 ## Resume the last editing session on another Mac

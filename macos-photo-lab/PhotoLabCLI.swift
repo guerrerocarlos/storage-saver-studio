@@ -2,12 +2,12 @@ import Foundation
 
 @main struct PhotoLabCLI {
     static func main() {
-        do {try run()}catch{fputs("Photo Lab: "+error.localizedDescription+"\n",stderr);exit(1)}
+        do {try run()}catch{fputs("Storage Saver Studio: "+error.localizedDescription+"\n",stderr);exit(1)}
     }
     static func run()throws {
         let args=Array(CommandLine.arguments.dropFirst())
         if args.isEmpty || args.contains("--help") {
-            print("Usage: photolab-cli --preset SIDE_CAR_OR_PIPELINE_JSON --source RAW [RAW ...] --out NEW_DIRECTORY")
+            print("Usage: storage-saver-studio-cli --preset SIDE_CAR_OR_PIPELINE_JSON --source RAW [RAW ...] --out NEW_DIRECTORY")
             return
         }
         func invalid(_ message:String)->NSError {NSError(domain:"PhotoLab.CLI",code:1,userInfo:[NSLocalizedDescriptionKey:message])}

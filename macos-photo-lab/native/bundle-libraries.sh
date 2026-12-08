@@ -31,10 +31,10 @@ bundle_one() {
 }
 # Start with a fresh dependency set so an update cannot reuse old libraries.
 for dylib in "$frameworks"/*.dylib; do [[ ! -e "$dylib" ]] || unlink "$dylib"; done
-bundle_one "$app/Contents/MacOS/PhotoLab"
-if [[ -f "$app/Contents/MacOS/photolab-cli" ]]; then bundle_one "$app/Contents/MacOS/photolab-cli"; fi
+bundle_one "$app/Contents/MacOS/StorageSaverStudio"
+if [[ -f "$app/Contents/MacOS/storage-saver-studio-cli" ]]; then bundle_one "$app/Contents/MacOS/storage-saver-studio-cli"; fi
 # Remove build-time search path; all dylibs now use self-contained paths.
-for binary in "$app/Contents/MacOS/PhotoLab" "$app/Contents/MacOS/photolab-cli"; do
+for binary in "$app/Contents/MacOS/StorageSaverStudio" "$app/Contents/MacOS/storage-saver-studio-cli"; do
   [[ -f "$binary" ]] || continue
   install_name_tool -delete_rpath "$uhdr" "$binary" 2>/dev/null || true
   codesign --force --sign - "$binary"

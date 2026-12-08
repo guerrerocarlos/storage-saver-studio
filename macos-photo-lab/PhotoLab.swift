@@ -619,7 +619,7 @@ final class Model: ObservableObject {
                 if settingsURL.lastPathComponent.lowercased().hasSuffix(".photolab.json") {
                     let sidecar=try JSONDecoder().decode(PhotoLabSidecar.self,from:data)
                     guard sidecar.photoLabSidecarVersion==1 else {
-                        throw NSError(domain:"PhotoLab",code:6,userInfo:[NSLocalizedDescriptionKey:"Unsupported Photo Lab sidecar version"])
+                        throw NSError(domain:"PhotoLab",code:6,userInfo:[NSLocalizedDescriptionKey:"Unsupported settings sidecar version"])
                     }
                     var snapshot=sidecar.editorSettings
                     snapshot.advanced.migrateCurves()
@@ -647,7 +647,7 @@ final class Model: ObservableObject {
     func openSettings() {
         guard !busy && !exporting else{return}
         let panel=NSOpenPanel()
-        panel.title="Load Photo Lab Settings"
+        panel.title="Load Storage Saver Studio Settings"
         panel.message="Choose an exported .photolab.json sidecar or a legacy settings folder."
         panel.canChooseFiles=true;panel.canChooseDirectories=true;panel.allowsMultipleSelection=false
         panel.allowedContentTypes=[.json,.directory]
@@ -1559,7 +1559,7 @@ struct ContentView: View {
          .onReceive(NotificationCenter.default.publisher(for:NSApplication.willTerminateNotification)){_ in m.flushSettings()}
          .onAppear { m.start(); m.installSpaceMonitor();m.installHistoryMonitor();navigation.install();updateOutputNavigation();navigation.influence=m.advanced.neighborInfluence ?? 0 }
          .onDisappear { m.removeSpaceMonitor();m.removeHistoryMonitor(); navigation.remove() }
-         .alert("Photo Lab",isPresented:Binding(get:{m.error != nil},set:{if !$0 {m.error=nil}})) { Button("OK"){m.error=nil} } message:{Text(m.error ?? "")}
+         .alert("Storage Saver Studio",isPresented:Binding(get:{m.error != nil},set:{if !$0 {m.error=nil}})) { Button("OK"){m.error=nil} } message:{Text(m.error ?? "")}
     }
     func selectSidebar(_ mode:SidebarMode) {
         if mode == .curves && baseline==nil {
@@ -2411,7 +2411,7 @@ struct BaselineEditor: View {
     }
 }
 
-struct PhotoLabCommands:Commands {
+struct StorageSaverStudioCommands:Commands {
     @FocusedObject private var model:Model?
     var body:some Commands {
         CommandGroup(replacing:.saveItem) {
@@ -2459,9 +2459,9 @@ struct PhotoLabCommands:Commands {
         }
     }
 }
-@main struct PhotoLabApp: App {
+@main struct StorageSaverStudioApp: App {
     var body: some Scene {
-        WindowGroup("Photo Lab") { ContentView() }.defaultSize(width:1280,height:780).restorationBehavior(.disabled)
-            .commands {PhotoLabCommands()}
+        WindowGroup("Storage Saver Studio") { ContentView() }.defaultSize(width:1280,height:780).restorationBehavior(.disabled)
+            .commands {StorageSaverStudioCommands()}
     }
 }

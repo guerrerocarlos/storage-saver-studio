@@ -18,4 +18,4 @@ git -C .deps/libultrahdr checkout --detach e5f5a022fe96fc4dc2ee35c19f733a50df807
 cmake -S .deps/libultrahdr -B .deps/build -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH="$(brew --prefix jpeg-turbo);$(brew --prefix libheif)" -DUHDR_BUILD_DEPS=OFF -DUHDR_BUILD_EXAMPLES=ON -DUHDR_BUILD_TESTS=OFF -DUHDR_ENABLE_GLES=OFF -DUHDR_ENABLE_HEIF=ON -DUHDR_WRITE_ISO=ON -DUHDR_WRITE_XMP=ON
 cmake --build .deps/build --parallel 4
 ./macos-photo-lab/build.sh
-echo 'Ready. Run: open "$HOME/Applications/Photo Lab.app"'
+echo 'Ready. Run: open "$HOME/Applications/Storage Saver Studio.app"'

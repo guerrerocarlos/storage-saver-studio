@@ -1,4 +1,4 @@
-# Photo Lab — experimental macOS client
+# Storage Saver Studio — experimental macOS client
 
 For standard installation, use the [Homebrew instructions](../README.md#install-with-homebrew-macos-15).
 The following commands build directly from a development checkout.
@@ -7,7 +7,7 @@ Build and install the native SwiftUI/AppKit app on macOS 15+:
 
 ```sh
 ./macos-photo-lab/build.sh
-open "$HOME/Applications/Photo Lab.app"
+open "$HOME/Applications/Storage Saver Studio.app"
 ```
 
 The optional first build argument specifies a different app bundle path.
@@ -66,7 +66,7 @@ the underlying pipeline. No network requests are made by the app.
    same-stem .photolab.json settings. New sidecars include the absolute RAW
    path (local path information); older sidecars resolve against known
    carousel sources or a RAW beside the export. If the source is missing
-   or ambiguous, Photo Lab asks you to locate it. Imported edits replace
+   or ambiguous, Storage Saver Studio asks you to locate it. Imported edits replace
    only that photo's settings, not the other selected photos.
    The manifest is stored locally in
    `~/Library/Application Support/SS Photo Lab/Filmstrip.json` and contains
@@ -169,7 +169,7 @@ the underlying pipeline. No network requests are made by the app.
    Subsequent saves replace only the exact pair created in this session,
    updating the photo and its sidecar together. Prior unrelated files and
    the original RAW are never overwritten. A folder-picker export opens
-   Finder and Preview; subsequent saves stay in Photo Lab.
+   Finder and Preview; subsequent saves stay in Storage Saver Studio.
 
 ### Reuse exported settings
 
@@ -184,7 +184,7 @@ Apply the exported sidecar or a legacy portable pipeline preset without
 the editor:
 
 ```sh
-"$HOME/Applications/Photo Lab.app/Contents/MacOS/photolab-cli" \
+"$HOME/Applications/Storage Saver Studio.app/Contents/MacOS/storage-saver-studio-cli" \
   --preset "/path/to/IMG_1234.photolab.json" --source "/path/to/photo.CR3" \
   --out "/path/to/new-output-folder"
 ```

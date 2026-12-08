@@ -1,4 +1,4 @@
-class PhotoLab < Formula
+class StorageSaverStudio < Formula
   desc "Native macOS RAW editor and JPEG/HEIC HDR photo lab"
   homepage "https://github.com/guerrerocarlos/storage-saver-studio"
   head "ssh://git@github.com/guerrerocarlos/storage-saver-studio.git", branch: "main"
@@ -35,28 +35,28 @@ class PhotoLab < Formula
                     "-DUHDR_WRITE_ISO=ON",
                     "-DUHDR_WRITE_XMP=ON"
     system "cmake", "--build", ".deps/build", "--parallel", ENV.make_jobs.to_s
-    system "/bin/bash", "macos-photo-lab/build.sh", prefix/"Photo Lab.app"
+    system "/bin/bash", "macos-photo-lab/build.sh", prefix/"Storage Saver Studio.app"
 
-    (bin/"photo-lab").write <<~SH
+    (bin/"storage-saver-studio").write <<~SH
       #!/bin/bash
-      exec /usr/bin/open "#{opt_prefix}/Photo Lab.app" "$@"
+      exec /usr/bin/open "#{opt_prefix}/Storage Saver Studio.app" "$@"
     SH
-    (bin/"photolab-cli").write <<~SH
+    (bin/"storage-saver-studio-cli").write <<~SH
       #!/bin/bash
-      exec "#{opt_prefix}/Photo Lab.app/Contents/MacOS/photolab-cli" "$@"
+      exec "#{opt_prefix}/Storage Saver Studio.app/Contents/MacOS/storage-saver-studio-cli" "$@"
     SH
   end
 
   def caveats
     <<~EOS
-      Launch Photo Lab from Terminal with:
-        photo-lab
+      Launch Storage Saver Studio from Terminal with:
+        storage-saver-studio
 
       Or open the application bundle:
-        open "#{opt_prefix}/Photo Lab.app"
+        open "#{opt_prefix}/Storage Saver Studio.app"
 
-      The application uses the existing Photo Lab settings and carousel.
-      Quit any other running Photo Lab instance before opening this copy.
+      The application uses the existing Photo Lab / Storage Saver Studio settings and carousel.
+      Quit any other running Storage Saver Studio or Photo Lab instance before opening this copy.
       To update to the latest main branch:
         brew upgrade --fetch-HEAD #{full_name}
     EOS
@@ -65,18 +65,18 @@ class PhotoLab < Formula
   # Homebrew's Mach-O fixups may invalidate the build-time signatures.
   # Sign the bundled native libraries and executables after installation.
   def post_install
-    app = prefix/"Photo Lab.app"
+    app = prefix/"Storage Saver Studio.app"
     (app/"Contents/Frameworks").glob("*.dylib").each do |library|
       system "/usr/bin/codesign", "--force", "--sign", "-", library
     end
-    %w[PhotoLab photolab-cli].each do |executable|
+    %w[StorageSaverStudio storage-saver-studio-cli].each do |executable|
       system "/usr/bin/codesign", "--force", "--sign", "-", app/"Contents/MacOS"/executable
     end
     system "/usr/bin/codesign", "--force", "--sign", "-", app
   end
 
   test do
-    assert_match "Usage: photolab-cli", shell_output("#{bin}/photolab-cli --help")
-    system "/usr/bin/codesign", "--verify", "--deep", "--strict", prefix/"Photo Lab.app"
+    assert_match "Usage: storage-saver-studio-cli", shell_output("#{bin}/storage-saver-studio-cli --help")
+    system "/usr/bin/codesign", "--verify", "--deep", "--strict", prefix/"Storage Saver Studio.app"
   end
 end

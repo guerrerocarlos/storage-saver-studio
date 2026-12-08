@@ -1,7 +1,7 @@
 #!/bin/bash
 set -euo pipefail
 root="$(cd "$(dirname "$0")/.." && pwd)"
-app="${1:-$HOME/Applications/Photo Lab.app}"
+app="${1:-$HOME/Applications/Storage Saver Studio.app}"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 cp "$root/profiles/manual-look-v1-experimental.json" "$app/Contents/Resources/"
 [[ ! -f "$app/Contents/Resources/repo-path.txt" ]] || unlink "$app/Contents/Resources/repo-path.txt"
@@ -11,17 +11,17 @@ cat > "$app/Contents/Info.plist" <<'PLIST'
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
-<key>CFBundleExecutable</key><string>PhotoLab</string>
+<key>CFBundleExecutable</key><string>StorageSaverStudio</string>
 <key>CFBundleIdentifier</key><string>com.ssphoto.lab</string>
-<key>CFBundleName</key><string>Photo Lab</string>
-<key>CFBundleDisplayName</key><string>Photo Lab</string>
+<key>CFBundleName</key><string>Storage Saver Studio</string>
+<key>CFBundleDisplayName</key><string>Storage Saver Studio</string>
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>CFBundleShortVersionString</key><string>1.0</string>
 <key>LSMinimumSystemVersion</key><string>15.0</string>
 <key>NSHighResolutionCapable</key><true/>
 <key>UTExportedTypeDeclarations</key><array><dict>
 <key>UTTypeIdentifier</key><string>com.ssphoto.lab.settings</string>
-<key>UTTypeDescription</key><string>Photo Lab Settings Folder</string>
+<key>UTTypeDescription</key><string>Storage Saver Studio Settings Folder</string>
 <key>UTTypeConformsTo</key><array><string>public.directory</string></array>
 <key>UTTypeTagSpecification</key><dict>
 <key>public.filename-extension</key><array><string>photolab</string></array>
@@ -29,8 +29,8 @@ cat > "$app/Contents/Info.plist" <<'PLIST'
 </dict></array>
 </dict></plist>
 PLIST
-swiftc -parse-as-library -swift-version 5 -O -target "$(uname -m)-apple-macosx15.0" -framework SwiftUI -framework AppKit "$root/macos-photo-lab/PhotoLab.swift" "$root/macos-photo-lab/ComparisonShortcut.swift" "$root/macos-photo-lab/PreviewZoom.swift" "$root/macos-photo-lab/PreviewCache.swift" "$root/macos-photo-lab/PhotoSettings.swift" "$root/macos-photo-lab/CurveMath.swift" "$root/macos-photo-lab/EditHistory.swift" "$root/macos-photo-lab/FilmstripSession.swift" "$root/macos-photo-lab/ExportSession.swift" "$root/macos-photo-lab/ExportedPhotoImport.swift" "$root/macos-photo-lab/PreviewDebouncer.swift" "$root/macos-photo-lab/SliderHitRegions.swift" "$root/macos-photo-lab/SelectableSlider.swift" "$root/macos-photo-lab/SettingsWriter.swift" "$root/macos-photo-lab/NativeWorker.swift" "${native_flags[@]}" -o "$app/Contents/MacOS/PhotoLab"
-swiftc -parse-as-library -swift-version 5 -O -target "$(uname -m)-apple-macosx15.0" "$root/macos-photo-lab/NativeWorker.swift" "$root/macos-photo-lab/PhotoLabCLI.swift" "${native_flags[@]}" -o "$app/Contents/MacOS/photolab-cli"
+swiftc -parse-as-library -swift-version 5 -O -target "$(uname -m)-apple-macosx15.0" -framework SwiftUI -framework AppKit "$root/macos-photo-lab/PhotoLab.swift" "$root/macos-photo-lab/ComparisonShortcut.swift" "$root/macos-photo-lab/PreviewZoom.swift" "$root/macos-photo-lab/PreviewCache.swift" "$root/macos-photo-lab/PhotoSettings.swift" "$root/macos-photo-lab/CurveMath.swift" "$root/macos-photo-lab/EditHistory.swift" "$root/macos-photo-lab/FilmstripSession.swift" "$root/macos-photo-lab/ExportSession.swift" "$root/macos-photo-lab/ExportedPhotoImport.swift" "$root/macos-photo-lab/PreviewDebouncer.swift" "$root/macos-photo-lab/SliderHitRegions.swift" "$root/macos-photo-lab/SelectableSlider.swift" "$root/macos-photo-lab/SettingsWriter.swift" "$root/macos-photo-lab/NativeWorker.swift" "${native_flags[@]}" -o "$app/Contents/MacOS/StorageSaverStudio"
+swiftc -parse-as-library -swift-version 5 -O -target "$(uname -m)-apple-macosx15.0" "$root/macos-photo-lab/NativeWorker.swift" "$root/macos-photo-lab/PhotoLabCLI.swift" "${native_flags[@]}" -o "$app/Contents/MacOS/storage-saver-studio-cli"
 "$root/macos-photo-lab/native/bundle-libraries.sh" "$app" "$root/.deps/build"
 codesign --force --sign - "$app"
 echo "$app"
