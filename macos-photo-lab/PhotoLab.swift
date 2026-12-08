@@ -85,7 +85,12 @@ final class Model: ObservableObject {
             _=filmstripThumbnails[id,default:FilmstripThumbnail()].renderState.complete(revision)
             return
         }
-        let revision=filmstripThumbnails[id,default:FilmstripThumbnail()].renderState.queue()
+        let revision:Int
+        if let state=filmstripThumbnails[id]?.renderState,state.phase == .pending {
+            revision=state.revision
+        } else {
+            revision=filmstripThumbnails[id,default:FilmstripThumbnail()].renderState.queue()
+        }
         if backgroundJobs[id]==nil {backgroundOrder.append(id)}
         backgroundJobs[id]=ThumbnailJob(id:id,source:entry.source,state:state,revision:revision)
         backgroundReady=false
@@ -527,7 +532,7 @@ final class Model: ObservableObject {
     @Published var savedProfiles:[SavedSettings]=[]
     private var profileLocations:[UUID:URL]=[:]
     @Published var activeSavedProfile:UUID?
-    @Published private(set) var lastUnsaved:UnsavedSettings?
+    private(set) var lastUnsaved:UnsavedSettings?
     @Published var savingProfile=false
     @Published var profileMessage=""
     var profileFolder:URL {
@@ -707,6 +712,7 @@ final class Model: ObservableObject {
     private lazy var settingsWriter=SettingsWriter(filmstripURL:PersistedFilmstrip.localURL,onFilmstripError:{[weak self] error in
         DispatchQueue.main.async {self?.error="Cannot remember carousel: "+error.localizedDescription}
     })
+    private let settingsSnapshotDebouncer=PreviewDebouncer()
     func flushSettings(){persistSettings();settingsWriter.flush()}
     private func filmstripSnapshot()->PersistedFilmstrip {
         let records=filmstrip.entries.map {entry in
@@ -717,9 +723,19 @@ final class Model: ObservableObject {
         }
         return PersistedFilmstrip(entries:records,selectedID:filmstrip.selectedID)
     }
-    private func persistSettings() {
+    private func persistSettings(deferred:Bool=false) {
         guard historyEnabled else{return}
+        // Keep the latest unsaved edit available immediately, but avoid
+        // recreating every carousel record for every pointer event.
         rememberUnsaved()
+        if deferred {
+            settingsSnapshotDebouncer.schedule(delay:0.2){[weak self] in self?.submitSettingsSnapshot()}
+        } else {
+            settingsSnapshotDebouncer.cancel()
+            submitSettingsSnapshot()
+        }
+    }
+    private func submitSettingsSnapshot() {
         settingsWriter.submit(.init(controls:controls,advanced:advanced,editTouched:editTouched,curvesTouched:curvesTouched,
             lastUnsaved:lastUnsaved,filmstrip:filmstripPersistenceEnabled ? filmstripSnapshot():nil))
     }
@@ -730,7 +746,7 @@ final class Model: ObservableObject {
             markTouched(before);recordEdit(before)
             if !applyingHistory {
                 syncSelectedEdits(before:before,after:editState)
-                persistSettings()
+                persistSettings(deferred:true)
             }
             schedule()
         }
@@ -742,7 +758,7 @@ final class Model: ObservableObject {
             markTouched(before);recordEdit(before)
             if !applyingHistory {
                 syncSelectedEdits(before:before,after:editState)
-                persistSettings()
+                persistSettings(deferred:true)
             }
             schedule()
         }
@@ -1092,7 +1108,9 @@ final class Model: ObservableObject {
             return
         }
         if sizesExact {sizesExact=false}
-        if let id=filmstrip.selectedID {filmstripThumbnails[id,default:FilmstripThumbnail()].renderState.queue()}
+        if let id=filmstrip.selectedID,filmstripThumbnails[id]?.renderState.phase != .pending {
+            filmstripThumbnails[id,default:FilmstripThumbnail()].renderState.queue()
+        }
         if delay>0 {
             // Supersede any older in-flight preview without signaling completion.
             // Its worker may finish, but no new render/indicator starts until idle.
@@ -1282,7 +1300,7 @@ final class SliderNavigation:ObservableObject {
     func adjust(_ name:String,to requested:Double) {
         guard let entry=entries[name] else{return}
         let value=max(entry.range.lowerBound,min(entry.range.upperBound,requested))
-        entry.set(value)
+        if abs(entry.get()-value)>1e-12 {entry.set(value)}
     }
     func select(_ name:String) {if selected != name {selected=name}}
     /// A first mouse-down only selects; a subsequent mouse-down can track.
@@ -1356,13 +1374,23 @@ struct ContinuousSlider: NSViewRepresentable {
     let onAdjust:(Double)->Void
     final class Coordinator: NSObject {
         var parent:ContinuousSlider
+        let updates=SliderInputCoalescer()
         init(_ parent:ContinuousSlider){self.parent=parent}
-        @objc func changed(_ sender:NSSlider){_ = parent.onSelect();parent.onAdjust(sender.doubleValue)}
+        @objc func changed(_ sender:NSSlider) {
+            _ = parent.onSelect()
+            if let slider=sender as? SelectableNSSlider,slider.isTrackingEdit {
+                updates.submit(sender.doubleValue,deliver:parent.onAdjust)
+            } else {
+                updates.flush()
+                parent.onAdjust(sender.doubleValue)
+            }
+        }
     }
     func makeCoordinator()->Coordinator { Coordinator(self) }
     func makeNSView(context:Context)->SelectableNSSlider {
         let slider=SelectableNSSlider(value:value,minValue:range.lowerBound,maxValue:range.upperBound,target:context.coordinator,action:#selector(Coordinator.changed(_:)))
         slider.isContinuous=true;slider.controlSize = .small;slider.setPalette(for:title);slider.didSelect=onSelect
+        slider.didFinishTracking = {[weak coordinator=context.coordinator] in coordinator?.updates.flush()}
         navigation.nativeRegions.register(title,view:slider)
         return slider
     }
@@ -1374,10 +1402,13 @@ struct ContinuousSlider: NSViewRepresentable {
         navigation.nativeRegions.register(title,view:slider)
         slider.didSelect=onSelect
         slider.setPalette(for:title)
-        slider.minValue=range.lowerBound;slider.maxValue=range.upperBound
-        if abs(slider.doubleValue-value)>1e-10 {slider.doubleValue=value}
+        if slider.minValue != range.lowerBound {slider.minValue=range.lowerBound}
+        if slider.maxValue != range.upperBound {slider.maxValue=range.upperBound}
+        // Never let a delayed SwiftUI reconciliation snap a live thumb back.
+        if !slider.isTrackingEdit,abs(slider.doubleValue-value)>1e-10 {slider.doubleValue=value}
     }
     static func dismantleNSView(_ slider:SelectableNSSlider,coordinator:Coordinator) {
+        coordinator.updates.cancel()
         coordinator.parent.navigation.nativeRegions.unregister(coordinator.parent.title,view:slider)
     }
 }
@@ -1457,7 +1488,7 @@ struct Knob: View {
         .onChange(of:value){_,_ in navigation.register(title,value:$value,range:range,step:step);if !editing {draft=formatted}}
     }
 }
-private struct FilmstripCell:View {
+private struct FilmstripCell:View,Equatable {
     let entry:FilmstripSession<Model.EditState>.Entry
     let thumbnails:Model.FilmstripThumbnail
     let selected:Bool
@@ -1465,6 +1496,13 @@ private struct FilmstripCell:View {
     let thumbnailHeight:CGFloat
     let onSelect:()->Void
     @State private var hovering=false
+    static func ==(lhs:Self,rhs:Self)->Bool {
+        lhs.entry.id==rhs.entry.id && lhs.entry.source==rhs.entry.source &&
+        lhs.selected==rhs.selected && lhs.active==rhs.active && lhs.thumbnailHeight==rhs.thumbnailHeight &&
+        lhs.thumbnails.original===rhs.thumbnails.original && lhs.thumbnails.preview===rhs.thumbnails.preview &&
+        lhs.thumbnails.exported===rhs.thumbnails.exported && lhs.thumbnails.exportedURL==rhs.thumbnails.exportedURL &&
+        lhs.thumbnails.renderState.visiblePhase==rhs.thumbnails.renderState.visiblePhase
+    }
     private var normal:NSImage? {thumbnails.preview ?? thumbnails.exported ?? thumbnails.original}
     private var shown:NSImage? {hovering ? thumbnails.original ?? normal:normal}
     private var imageWidth:CGFloat {
@@ -1630,7 +1668,7 @@ struct ContentView: View {
                     ForEach(m.filmstrip.entries) {entry in
                         FilmstripCell(entry:entry,thumbnails:m.filmstripThumbnails[entry.id] ?? Model.FilmstripThumbnail(),
                             selected:m.filmstrip.selectedIDs.contains(entry.id),active:m.filmstrip.selectedID==entry.id,thumbnailHeight:filmstripHeight,onSelect:{m.selectFilmstrip(entry.id,range:NSEvent.modifierFlags.contains(.shift))})
-                            .id(entry.id)
+                            .equatable().id(entry.id)
                     }
                     if m.filmstrip.entries.isEmpty {
                         Text("Drop RAW photos here").font(.caption).foregroundStyle(.secondary)
@@ -2146,6 +2184,7 @@ struct ContentView: View {
                 Color.black
                 if let image=image {
                     ZoomablePreview(image:image,reference:m.originalPhoto ?? m.photo ?? image,hdr:m.effectiveHDRDisplay && !m.showsOriginal,source:m.filmstrip.selectedID,controller:m.previewZoom)
+                        .equatable()
                         .help("Pinch or scroll to zoom; drag or two-finger scroll to pan. Double-click to toggle fit and 1×.")
                         .accessibilityLabel(m.showsOriginal ? "Original RAW preview" : "Edited preview")
                 } else {

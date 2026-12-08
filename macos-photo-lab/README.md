@@ -80,7 +80,7 @@ the underlying pipeline. No network requests are made by the app.
    Every slider's individual reset restores its true default only; resets
    do not propagate to neighbors. The last selected slider has a background highlight without an outline;
    the first click on a different slider selects it without changing its value;
-   dragging during that initial click adjusts it normally.
+   dragging during that initial click adjusts it normally. The native thumb tracks each pointer event; model updates are coalesced to 60 Hz and the exact final value is committed on mouse-up. Carousel settings snapshots wait for 200 ms of idle and unchanged preview/thumbnail views skip unnecessary updates.
    Horizontal two-finger scrolling selects and adjusts the slider under the
    pointer, or the last selected slider when not hovering one. It uses the same 100 ms idle delay as every other adjustment. Up/Down
    navigates sliders.

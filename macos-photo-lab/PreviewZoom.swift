@@ -61,6 +61,9 @@ final class ZoomablePreviewView:NSView {
     private var geometry=PreviewZoomGeometry()
     private var pixels=CGSize.zero
     private var source:UUID?
+    private weak var sizingReference:NSImage?
+    private var lastViewport=CGSize.zero
+    private var lastBacking:CGFloat=0
     private var dragging=false
     private var backing:CGFloat {window?.backingScaleFactor ?? 1}
     override var isFlipped:Bool {true}
@@ -74,22 +77,34 @@ final class ZoomablePreviewView:NSView {
     required init?(coder:NSCoder) {fatalError("init(coder:) has not been implemented")}
     override func hitTest(_ point:NSPoint)->NSView? {super.hitTest(point)==nil ? nil:self}
     func update(image:NSImage,hdr:Bool,reference:NSImage,source:UUID?) {
-        if self.source != source {self.source=source;geometry.select(.fit)}
-        let rep=reference.representations.max{a,b in a.pixelsWide*a.pixelsHigh < b.pixelsWide*b.pixelsHigh}
-        let size=rep.map{CGSize(width:$0.pixelsWide,height:$0.pixelsHigh)} ?? reference.size
-        if size.width>0,size.height>0 {pixels=size}
+        let sourceChanged=self.source != source
+        if sourceChanged {self.source=source;geometry.select(.fit)}
+        let sizeChanged=sizingReference !== reference
+        if sizeChanged {
+            sizingReference=reference
+            let rep=reference.representations.max{a,b in a.pixelsWide*a.pixelsHigh < b.pixelsWide*b.pixelsHigh}
+            let size=rep.map{CGSize(width:$0.pixelsWide,height:$0.pixelsHigh)} ?? reference.size
+            if size.width>0,size.height>0 {pixels=size}
+        }
         if hdr {
             if display.preferredImageDynamicRange != .high {display.preferredImageDynamicRange = .high}
         } else if display.preferredImageDynamicRange != .standard {display.preferredImageDynamicRange = .standard}
         if display.image !== image {display.image=image}
-        refresh()
+        if sourceChanged || sizeChanged {refresh()}
     }
     func select(_ preset:PreviewZoomGeometry.Preset) {geometry.select(preset);refresh()}
     override func layout() {super.layout();refresh()}
     override func viewDidChangeBackingProperties() {super.viewDidChangeBackingProperties();refresh()}
     private func refresh() {
-        display.frame=geometry.frame(pixels:pixels,viewport:bounds.size,backing:backing)
-        window?.invalidateCursorRects(for:self)
+        let viewport=bounds.size,scale=backing
+        let frame=geometry.frame(pixels:pixels,viewport:viewport,backing:scale)
+        let frameChanged=display.frame != frame
+        let viewportChanged=lastViewport != viewport || lastBacking != scale
+        if frameChanged {display.frame=frame}
+        if frameChanged || viewportChanged {
+            lastViewport=viewport;lastBacking=scale
+            window?.invalidateCursorRects(for:self)
+        }
     }
     private var canPan:Bool {display.frame.width>bounds.width+0.5 || display.frame.height>bounds.height+0.5}
     override func resetCursorRects() {
@@ -128,12 +143,16 @@ final class ZoomablePreviewView:NSView {
     }
 }
 
-struct ZoomablePreview:NSViewRepresentable {
+struct ZoomablePreview:NSViewRepresentable,Equatable {
     let image:NSImage
     let reference:NSImage
     let hdr:Bool
     let source:UUID?
     let controller:PreviewZoomController
+    static func ==(lhs:Self,rhs:Self)->Bool {
+        lhs.image===rhs.image && lhs.reference===rhs.reference && lhs.hdr==rhs.hdr &&
+        lhs.source==rhs.source && lhs.controller===rhs.controller
+    }
     func makeNSView(context:Context)->ZoomablePreviewView {
         let view=ZoomablePreviewView(frame:.zero)
         view.setContentCompressionResistancePriority(.defaultLow,for:.horizontal)

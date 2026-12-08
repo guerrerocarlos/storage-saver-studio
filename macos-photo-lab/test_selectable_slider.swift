@@ -26,14 +26,29 @@ import AppKit
             NSEvent.mouseEvent(with:type,location:slider.convert(NSPoint(x:x,y:13),to:nil),
                 modifierFlags:[],timestamp:0,windowNumber:window.windowNumber,context:nil,eventNumber:1,clickCount:1,pressure:1)!
         }
+        var finished=0;slider.didFinishTracking={finished+=1}
         slider.mouseDown(with:event(.leftMouseDown,20))
+        precondition(slider.isTrackingEdit)
         slider.mouseUp(with:event(.leftMouseUp,20))
-        precondition(selected && slider.doubleValue==0.5 && receiver.changes==0)
+        precondition(selected && slider.doubleValue==0.5 && receiver.changes==0 && !slider.isTrackingEdit && finished==1)
         selected=false
         slider.mouseDown(with:event(.leftMouseDown,20))
         slider.mouseDragged(with:event(.leftMouseDragged,180))
         precondition(selected && slider.doubleValue>0.6 && receiver.changes==1)
         slider.mouseUp(with:event(.leftMouseUp,180))
-        print("Custom native slider cell, contextual track palettes, first-click selection and initial-click drag verified")
+        precondition(!slider.isTrackingEdit && finished==2)
+        let gate=SliderInputCoalescer(interval:0.05)
+        var values:[Double]=[]
+        for i in 0..<100 {gate.submit(Double(i)){values.append($0)}}
+        precondition(values==[0],"Rapid input should not synchronously publish every event")
+        gate.flush()
+        precondition(values==[0,99],"Mouse-up must synchronously commit the final edit")
+        gate.submit(100){values.append($0)}
+        gate.submit(101){values.append($0)}
+        let until=Date().addingTimeInterval(0.10)
+        while Date()<until {_=RunLoop.main.run(mode:.eventTracking,before:until)}
+        precondition(values==[0,99,100,101],"Trailing value must publish during native tracking")
+        gate.cancel()
+        print("Custom slider style, first-click drag and coalesced model updates with exact final value verified")
     }
 }

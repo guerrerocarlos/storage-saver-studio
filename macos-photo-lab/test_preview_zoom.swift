@@ -29,6 +29,13 @@ import AppKit
         close(frame().width,600)
         let resized=g.frame(pixels:pixels,viewport:CGSize(width:300,height:500),backing:2)
         close(resized.width,300);close(resized.height,200)
-        print("Fit, actual pixel size, 2×–8×, anchored zoom, bounded pan and viewport resizing verified")
+        let image=NSImage(size:CGSize(width:100,height:80)),reference=NSImage(size:CGSize(width:100,height:80))
+        let id=UUID(),controller=PreviewZoomController()
+        let preview=ZoomablePreview(image:image,reference:reference,hdr:true,source:id,controller:controller)
+        precondition(preview==ZoomablePreview(image:image,reference:reference,hdr:true,source:id,controller:controller))
+        precondition(preview != ZoomablePreview(image:image,reference:reference,hdr:false,source:id,controller:controller))
+        precondition(preview != ZoomablePreview(image:NSImage(size:image.size),reference:reference,hdr:true,source:id,controller:controller))
+        precondition(preview != ZoomablePreview(image:image,reference:reference,hdr:true,source:UUID(),controller:controller))
+        print("Fit, actual pixel size, 2×–8×, anchored zoom, bounded pan and stable preview identity verified")
     }
 }

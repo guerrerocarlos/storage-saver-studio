@@ -21,14 +21,20 @@ final class PhotoAdjustmentSliderCell:NSSliderCell {
         }
     }
     var palette:Palette = .neutral
+    private var gradientCache:(palette:Palette,enabled:Bool,gradient:NSGradient)?
 
     override func drawBar(inside rect:NSRect,flipped:Bool) {
         let height:CGFloat=2.5
         let track=NSRect(x:rect.minX,y:rect.midY-height/2,width:rect.width,height:height)
         let path=NSBezierPath(roundedRect:track,xRadius:height/2,yRadius:height/2)
-        let (start,end)=palette.colors
-        let alpha:CGFloat=isEnabled ? 1:0.45
-        NSGradient(starting:start.withAlphaComponent(alpha),ending:end.withAlphaComponent(alpha))?.draw(in:path,angle:0)
+        if gradientCache?.palette != palette || gradientCache?.enabled != isEnabled {
+            let (start,end)=palette.colors
+            let alpha:CGFloat=isEnabled ? 1:0.45
+            if let gradient=NSGradient(starting:start.withAlphaComponent(alpha),ending:end.withAlphaComponent(alpha)) {
+                gradientCache=(palette,isEnabled,gradient)
+            }
+        }
+        gradientCache?.gradient.draw(in:path,angle:0)
     }
 
     override func drawKnob(_ knobRect:NSRect) {
@@ -37,6 +43,38 @@ final class PhotoAdjustmentSliderCell:NSSliderCell {
         NSColor(white:isHighlighted ? 0.86:0.72,alpha:isEnabled ? 1:0.48).setFill()
         NSBezierPath(ovalIn:rect).fill()
     }
+}
+
+/// AppKit moves the thumb immediately. Coalesce only model updates to at most
+/// one per frame, keeping the latest value and committing it on mouse-up.
+final class SliderInputCoalescer {
+    static let frameInterval:TimeInterval=1.0/60.0
+    private let interval:TimeInterval
+    private var lastDelivery:TimeInterval?
+    private var pending:(value:Double,deliver:(Double)->Void)?
+    private var timer:Timer?
+    init(interval:TimeInterval=SliderInputCoalescer.frameInterval) {self.interval=interval}
+
+    func submit(_ value:Double,deliver:@escaping(Double)->Void) {
+        pending=(value,deliver)
+        let now=ProcessInfo.processInfo.systemUptime
+        let remaining=interval-(now-(lastDelivery ?? -.infinity))
+        if remaining<=0 {deliverPending();return}
+        guard timer==nil else{return}
+        let timer=Timer(timeInterval:remaining,repeats:false){[weak self] _ in self?.deliverPending()}
+        self.timer=timer
+        RunLoop.main.add(timer,forMode:.common)
+        RunLoop.main.add(timer,forMode:.eventTracking)
+    }
+    private func deliverPending() {
+        timer?.invalidate();timer=nil
+        guard let pending=pending else{return}
+        self.pending=nil;lastDelivery=ProcessInfo.processInfo.systemUptime
+        pending.deliver(pending.value)
+    }
+    func flush() {deliverPending();lastDelivery=nil}
+    func cancel() {timer?.invalidate();timer=nil;pending=nil;lastDelivery=nil}
+    deinit {cancel()}
 }
 
 /// Native slider whose initial click selects without jumping. A deliberate
@@ -52,13 +90,17 @@ final class SelectableNSSlider:NSSlider {
         if styled.palette != palette {styled.palette=palette;needsDisplay=true}
     }
     var didSelect:(()->Bool)?
+    var didFinishTracking:(()->Void)?
+    private(set) var isTrackingEdit=false
     private var selectionDragStart:NSPoint?
     private var dragOffset:CGFloat=0
     private var selectionDragActive=false
 
     override func mouseDown(with event:NSEvent) {
         selectionDragStart=nil;selectionDragActive=false
+        isTrackingEdit=true
         if didSelect?() ?? true {
+            defer {finishTracking()}
             super.mouseDown(with:event)
             return
         }
@@ -92,8 +134,14 @@ final class SelectableNSSlider:NSSlider {
     override func mouseUp(with event:NSEvent) {
         if selectionDragStart != nil {
             selectionDragStart=nil;selectionDragActive=false
+            finishTracking()
             return
         }
         super.mouseUp(with:event)
+    }
+
+    private func finishTracking() {
+        isTrackingEdit=false
+        didFinishTracking?()
     }
 }
