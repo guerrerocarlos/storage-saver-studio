@@ -62,6 +62,19 @@ class PhotoLab < Formula
     EOS
   end
 
+  # Homebrew's Mach-O fixups may invalidate the build-time signatures.
+  # Sign the bundled native libraries and executables after installation.
+  def post_install
+    app = prefix/"Photo Lab.app"
+    (app/"Contents/Frameworks").glob("*.dylib").each do |library|
+      system "/usr/bin/codesign", "--force", "--sign", "-", library
+    end
+    %w[PhotoLab photolab-cli].each do |executable|
+      system "/usr/bin/codesign", "--force", "--sign", "-", app/"Contents/MacOS"/executable
+    end
+    system "/usr/bin/codesign", "--force", "--sign", "-", app
+  end
+
   test do
     assert_match "Usage: photolab-cli", shell_output("#{bin}/photolab-cli --help")
     system "/usr/bin/codesign", "--verify", "--deep", "--strict", prefix/"Photo Lab.app"
