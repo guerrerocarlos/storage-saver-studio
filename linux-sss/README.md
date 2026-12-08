@@ -14,7 +14,7 @@ Install the C++ compiler/OpenMP, LibRaw, libjpeg-turbo, LittleCMS and nlohmann/j
 /path/to/sss-cli --preset pipeline.json --source photo.CR3 --out new-directory --threads 4
 ```
 
-The build uses host CPU instruction tuning; rebuild on the target if moving between different CPU architectures. The CLI prints one JSON export receipt per source and creates a settings sidecar in the source-named output subdirectory. Multiple RAWs are processed sequentially, each using the specified OpenMP thread budget (1–16, default 4). Keep the output separate from the original archive. Run `./linux-sss/test.sh /path/to/sss-cli` for CLI guard and unsupported-input checks.
+The build uses host CPU instruction tuning; rebuild on the target if moving between different CPU architectures. The CLI prints one JSON export receipt per source and creates a settings sidecar in the source-named output subdirectory. By default RAWs are processed sequentially, each using the specified OpenMP thread budget (1–16, default 4). Add `--jobs 4 --threads 2` for four concurrently rendered photos with two OpenMP threads per photo. The product of jobs and threads cannot exceed the host’s detected logical CPUs. `--continue-on-error` emits an ordered per-source error receipt instead of aborting the batch, allowing the coordinator to verify and publish unaffected candidates. Without that option the CLI returns a nonzero status if any source failed. Keep the output separate from the original archive. Run `./linux-sss/test.sh /path/to/sss-cli` for CLI guard and unsupported-input checks.
 
 ## Validation
 
@@ -23,3 +23,9 @@ Do not substitute this engine into production merely because compilation succeed
 ### Initial Beelink validation (2026-12-08)
 
 Four CR3 files (including portrait, landscape, small and large RAWs) passed independent production validation and compared to the already verified Mac SSS files at 63.13–74.23 dB sampled SDR PSNR, identical sampled reconstructed HDR peaks, and mean absolute linear HDR error at most 0.000060. Two CR2 files also passed (63.76–65.48 dB). The final four-thread CR3 repeat took 15.88 s for the remote native renderer and 23.99 s including upload, download and local validation; same four inputs on the existing two-worker Python lane took 40.25 s including transport/validation. The native and Python configurations use different thread budgets; this is a small workload pilot, not a language microbenchmark. Libraries on the tested target: GCC 13.3, LibRaw 0.21.2, libultrahdr 2.0.2 pinned build, libjpeg-turbo, LittleCMS 2.14 and ExifTool 13.55.
+
+### Native independent verification
+
+Build `sss-verify` on the local publisher (macOS or Linux) using `./linux-sss/build-verify.sh LIBULTRAHDR_SOURCE LIBULTRAHDR_BUILD OUTPUT_BINARY`. Run `sss-verify SOURCE.CR3 CANDIDATE.jpg WIDTH HEIGHT` with the requested fit box: this probes source geometry via LibRaw, verifies ICC and full SDR JPEG decoding, reconstructs real linear HDR using libultrahdr, and checks finite stride-8 HDR samples. It returns dimensions, bytes and HDR peak as JSON, without writing a decoded pixel file or using Python image libraries. Capture tags/orientation, source/transfer hashes and exclusive publication remain independent coordinator checks.
+
+Parallel pilot: same eight CR3s, sequential four-thread 28.32 s, three concurrent three-thread 14.93 s, four concurrent two-thread 13.62 s. Final integrated native-only batch (including upload, digest and metadata checks, local native verification) 30.46 s, all eight validated.

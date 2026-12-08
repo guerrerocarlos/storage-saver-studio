@@ -7,6 +7,9 @@
 #include <cstdint>
 #include <cctype>
 #include <set>
+#include <atomic>
+#include <thread>
+#include <spawn.h>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
@@ -141,8 +144,8 @@ static void metadata(const fs::path& source,const fs::path& base){
     // ExifTool handles RAW capture metadata only; all image work is native.
     std::vector<std::string> args={"exiftool","-q","-q","-overwrite_original","-TagsFromFile",source.string(),"-EXIF:DateTimeOriginal","-EXIF:SubSecTimeOriginal","-EXIF:CreateDate","-EXIF:SubSecTimeDigitized","-EXIF:Make","-EXIF:Model","-EXIF:LensModel","-EXIF:FocalLength","-EXIF:FNumber","-EXIF:ExposureTime","-EXIF:ISO","-EXIF:ExposureCompensation","-GPS:all","-EXIF:Artist","-EXIF:Copyright","-Orientation#=1",base.string()};
     std::vector<char*> argv;for(auto& a:args)argv.push_back(a.data());argv.push_back(nullptr);
-    pid_t pid=fork();if(pid<0)throw std::runtime_error("ExifTool fork failed");
-    if(pid==0){execvp(argv[0],argv.data());_exit(127);}
+    extern char **environ; pid_t pid=0;
+    if(posix_spawnp(&pid,argv[0],nullptr,nullptr,argv.data(),environ)!=0)throw std::runtime_error("ExifTool spawn failed");
     int status=0;if(waitpid(pid,&status,0)!=pid||!WIFEXITED(status)||WEXITSTATUS(status)!=0)throw std::runtime_error("ExifTool metadata copy failed");
 }
 static json exportOne(const fs::path& source,const fs::path& out,const json& preset){
@@ -180,15 +183,16 @@ static json exportOne(const fs::path& source,const fs::path& out,const json& pre
 }
 int main(int argc,char** argv){
     try{
-        fs::path presetPath,out;std::vector<fs::path> sources;int threads=4;
+        fs::path presetPath,out;std::vector<fs::path> sources;int threads=4,jobs=1;bool continueOnError=false;
         for(int i=1;i<argc;i++){
             std::string a=argv[i];
-            if(a=="--help"){std::cout<<"Usage: sss-cli --preset JSON --source RAW [RAW ...] --out NEW_DIRECTORY [--threads 1-16]\nLinux pilot: CR2/CR3, JPEG SDR/Ultra HDR, identity crop only.\n";return 0;}
-            if(a=="--preset"||a=="--out"||a=="--threads"){if(++i==argc)throw std::runtime_error("Missing argument");if(a=="--preset")presetPath=argv[i];else if(a=="--out")out=argv[i];else threads=std::stoi(argv[i]);}
+            if(a=="--help"){std::cout<<"Usage: sss-cli --preset JSON --source RAW [RAW ...] --out NEW_DIRECTORY [--threads 1-16] [--jobs 1-4] [--continue-on-error]\nLinux pilot: CR2/CR3, JPEG SDR/Ultra HDR, identity crop only.\n";return 0;}
+            if(a=="--preset"||a=="--out"||a=="--threads"||a=="--jobs"){if(++i==argc)throw std::runtime_error("Missing argument");if(a=="--preset")presetPath=argv[i];else if(a=="--out")out=argv[i];else if(a=="--threads")threads=std::stoi(argv[i]);else jobs=std::stoi(argv[i]);}
+            else if(a=="--continue-on-error")continueOnError=true;
             else if(a=="--source"){while(i+1<argc&&std::string(argv[i+1]).rfind("--",0)!=0)sources.emplace_back(argv[++i]);}
             else throw std::runtime_error("Unknown argument "+a);
         }
-        if(presetPath.empty()||out.empty()||sources.empty()||threads<1||threads>16)throw std::runtime_error("Missing/invalid arguments; use --help");
+        if(presetPath.empty()||out.empty()||sources.empty()||threads<1||threads>16||jobs<1||jobs>4||jobs*threads>std::max(1,omp_get_num_procs()))throw std::runtime_error("Missing/invalid arguments; use --help");
         std::ifstream f(presetPath);json doc;f>>doc;json preset=doc.contains("pipeline_preset")?doc["pipeline_preset"]:doc;
         std::set<std::string> stems;
         for(const auto& source:sources){
@@ -197,7 +201,21 @@ int main(int argc,char** argv){
         }
         omp_set_dynamic(0);omp_set_num_threads(threads);
         if(fs::exists(out)||!fs::create_directories(out))throw std::runtime_error("Output directory already exists");
-        for(auto& source:sources)std::cout<<exportOne(fs::absolute(source),fs::absolute(out),preset).dump()<<std::endl;
-        return 0;
+        if(jobs==1&&!continueOnError){
+            for(auto& source:sources)std::cout<<exportOne(fs::absolute(source),fs::absolute(out),preset).dump()<<std::endl;
+            return 0;
+        }
+        std::atomic<size_t> next{0};std::vector<json> results(sources.size());std::vector<std::thread> pool;
+        for(int worker=0;worker<std::min(jobs,int(sources.size()));worker++)pool.emplace_back([&]{
+            omp_set_dynamic(0);omp_set_num_threads(threads);
+            while(true){
+                size_t i=next.fetch_add(1);if(i>=sources.size())break;
+                try{results[i]=exportOne(fs::absolute(sources[i]),fs::absolute(out),preset);}
+                catch(const std::exception& e){results[i]={{"source_file",sources[i].filename().string()},{"error",e.what()},{"engine","sss-linux-cpu"}};}
+            }
+        });
+        for(auto& worker:pool)worker.join();
+        bool failed=false;for(auto& r:results){if(r.contains("error"))failed=true;std::cout<<r.dump()<<std::endl;}
+        return failed&&!continueOnError?1:0;
     }catch(const std::exception& e){std::cerr<<"sss-cli: "<<e.what()<<'\n';return 1;}
 }

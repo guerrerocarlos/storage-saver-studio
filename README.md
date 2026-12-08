@@ -91,7 +91,7 @@ This opt-in batch policy keeps JPEGs neutral, uses existing calibrated HDR throu
 
 ## Experimental native Linux CLI
 
-The [Linux SSS pilot](linux-sss/README.md) ports the RAW-to-JPEG CPU path to C++17/OpenMP for x86-64 Linux/WSL, using the same native image equations and codec APIs. It accepts CR2/CR3, identity crop and SDR/Ultra HDR JPEG output only. It is a separately benchmarked experimental engine, not a drop-in replacement for the macOS app or Apple ImageIO auxiliary-map path.
+The [Linux SSS pilot](linux-sss/README.md) ports the RAW-to-JPEG CPU path to C++17/OpenMP for x86-64 Linux/WSL, using the same native image equations and codec APIs. It accepts CR2/CR3, identity crop and SDR/Ultra HDR JPEG output only. Supports bounded concurrent native rendering with `--jobs` and a portable independent `sss-verify` validator. It is a separately benchmarked experimental engine, not a drop-in replacement for the macOS app or Apple ImageIO auxiliary-map path.
 
 ## Resume the last editing session on another Mac
 
