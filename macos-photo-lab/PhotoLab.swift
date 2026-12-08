@@ -1593,7 +1593,7 @@ struct ContentView: View {
                 filmstripPanel
             }
         }.frame(minWidth:m.imageFullscreen ? 320:1100,minHeight:m.imageFullscreen ? 140:max(620,filmstripHeight+404))
-         .background(LaunchFullscreen().allowsHitTesting(false))
+         .background(LaunchMaximized().allowsHitTesting(false))
          .defaultFocus($exportFocused,true)
          .onChange(of:m.ready,initial:true){_,ready in
              if ready && !initialExportFocusApplied {

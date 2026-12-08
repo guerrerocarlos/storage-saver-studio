@@ -22,7 +22,7 @@ the underlying pipeline. No network requests are made by the app.
 
 ## Use
 
-The app opens in native macOS full screen with the editing interface visible. Use the green window button or the standard macOS full-screen command to return to a window; ⌘X remains the independent image-only presentation shortcut.
+The app opens maximized to the available desktop area on its current screen, leaving the menu bar and Dock accessible. It stays in the normal macOS Space; ⌘X remains the independent image-only full-screen presentation shortcut.
 
 1. Drag one or more camera RAW photos onto the live preview or the
    horizontally scrollable bottom filmstrip (native scrollbar hidden). Drag its top handle to resize

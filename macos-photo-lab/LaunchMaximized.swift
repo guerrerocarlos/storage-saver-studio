@@ -1,9 +1,9 @@
 import AppKit
 import SwiftUI
 
-/// Request native full screen once per newly opened editing window; this is
-/// deliberately independent of the Cmd+X image-only presentation state.
-struct LaunchFullscreen: NSViewRepresentable {
+/// Fill the current desktop’s available area once per newly opened window,
+/// without creating a full-screen Space or hiding the menu bar and Dock.
+struct LaunchMaximized: NSViewRepresentable {
     final class Anchor:NSView {
         private weak var requestedWindow:NSWindow?
         private var observer:NSObjectProtocol?
@@ -25,9 +25,9 @@ struct LaunchFullscreen: NSViewRepresentable {
             if let observer=observer {NotificationCenter.default.removeObserver(observer);self.observer=nil}
             DispatchQueue.main.async {[weak self,weak window] in
                 guard let self=self,let window=window,self.window===window,
-                      !window.styleMask.contains(.fullScreen) else{return}
-                window.collectionBehavior.insert(.fullScreenPrimary)
-                window.toggleFullScreen(nil)
+                      !window.styleMask.contains(.fullScreen),
+                      let screen=window.screen ?? NSScreen.main else{return}
+                window.setFrame(screen.visibleFrame,display:true,animate:false)
             }
         }
         override func hitTest(_ point:NSPoint)->NSView? {nil}
