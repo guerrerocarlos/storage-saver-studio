@@ -75,12 +75,24 @@ struct CropSettings:Codable,Equatable {
     }
 }
 
+enum CropHandleLayout {
+    static let size=14.0
+    static let hitRadius=20.0
+    static func aspect(preset:Double?,commandHeld:Bool,original:CGRect)->Double? {
+        if let preset=preset {return preset}
+        return commandHeld && original.height>0 ? original.width/original.height:nil
+    }
+}
+
 enum CropHandle:Equatable {
     case move,new,topLeft,top,topRight,left,right,bottomLeft,bottom,bottomRight
 
     static func hit(_ point:CGPoint,rect:CGRect,tolerance:CGSize)->Self {
-        let l=abs(point.x-rect.minX)<=tolerance.width,r=abs(point.x-rect.maxX)<=tolerance.width
-        let t=abs(point.y-rect.minY)<=tolerance.height,b=abs(point.y-rect.maxY)<=tolerance.height
+        let dl=abs(point.x-rect.minX),dr=abs(point.x-rect.maxX)
+        let dt=abs(point.y-rect.minY),db=abs(point.y-rect.maxY)
+        // A tight crop may have overlapping hit areas; favor the nearer edge.
+        let l=dl<=tolerance.width && dl<=dr,r=dr<=tolerance.width && dr<dl
+        let t=dt<=tolerance.height && dt<=db,b=db<=tolerance.height && db<dt
         if l&&t{return .topLeft};if r&&t{return .topRight}
         if l&&b{return .bottomLeft};if r&&b{return .bottomRight}
         if point.x>=rect.minX-tolerance.width && point.x<=rect.maxX+tolerance.width {

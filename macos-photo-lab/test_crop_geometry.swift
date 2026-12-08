@@ -34,6 +34,20 @@ import CoreGraphics
         close(locked.width,locked.height);close(locked.minX,rect.minX);close(locked.minY,rect.minY)
         let new=CropHandle.new.dragged(rect:rect,start:CGPoint(x:0.1,y:0.1),end:CGPoint(x:0.5,y:0.7))
         close(new.width,0.4);close(new.height,0.6)
+        let nonSquare=CGRect(x:0.15,y:0.2,width:0.6,height:0.4)
+        let ratio=CropHandleLayout.aspect(preset:nil,commandHeld:true,original:nonSquare)!
+        close(ratio,1.5)
+        precondition(CropHandleLayout.aspect(preset:nil,commandHeld:false,original:nonSquare)==nil)
+        close(CropHandleLayout.aspect(preset:0.8,commandHeld:true,original:nonSquare)!,0.8)
+        let commandCorner=CropHandle.bottomRight.dragged(rect:nonSquare,start:CGPoint(x:0.75,y:0.6),end:CGPoint(x:0.9,y:0.7),aspect:ratio)
+        close(commandCorner.width/commandCorner.height,ratio)
+        close(commandCorner.minX,nonSquare.minX);close(commandCorner.minY,nonSquare.minY)
+        let commandEdge=CropHandle.right.dragged(rect:nonSquare,start:CGPoint(x:0.75,y:0.4),end:CGPoint(x:0.95,y:0.4),aspect:ratio)
+        close(commandEdge.width/commandEdge.height,ratio);close(commandEdge.midY,nonSquare.midY)
+        let tol=CGSize(width:CropHandleLayout.hitRadius/800,height:CropHandleLayout.hitRadius/600)
+        precondition(CropHandle.hit(CGPoint(x:0.15+18/800.0,y:0.2+18/600.0),rect:nonSquare,tolerance:tol) == .topLeft)
+        let tight=CGRect(x:0.3,y:0.3,width:0.02,height:0.02)
+        precondition(CropHandle.hit(CGPoint(x:0.32,y:0.32),rect:tight,tolerance:tol) == .bottomRight)
         print("Crop bounds, aspect locking, quarter turns, straighten coverage, dimensions and portable settings verified")
     }
 }

@@ -112,7 +112,7 @@ struct CropEditorView:View {
                     .frame(maxWidth:.infinity,maxHeight:.infinity)
             }
             let (w,h)=crop.nativeDimensions(width:Int(sourceSize.width),height:Int(sourceSize.height))
-            Text("Drag edges or corners to crop · drag inside to move · drag outside to draw a new crop · \(w) × \(h)")
+            Text("Drag handles to crop · ⌘ drag to lock aspect · drag inside to move · \(w) × \(h)")
                 .font(.caption2).foregroundStyle(.secondary).lineLimit(1).minimumScaleFactor(0.65)
         }
         .onChange(of:aspect){_,_ in if let ratio=normalizedAspect {crop.constrain(aspect:ratio)}}
@@ -169,8 +169,13 @@ private struct CropCanvas:View {
             for p in [CGPoint(x:r.minX,y:r.minY),CGPoint(x:r.midX,y:r.minY),CGPoint(x:r.maxX,y:r.minY),
                       CGPoint(x:r.minX,y:r.midY),CGPoint(x:r.maxX,y:r.midY),
                       CGPoint(x:r.minX,y:r.maxY),CGPoint(x:r.midX,y:r.maxY),CGPoint(x:r.maxX,y:r.maxY)] {
-                let handle=CGRect(x:p.x-3,y:p.y-3,width:6,height:6)
-                context.fill(Path(handle),with:.color(.white))
+                let half=CropHandleLayout.size/2
+                let x=min(max(half,p.x),max(half,size.width-half))
+                let y=min(max(half,p.y),max(half,size.height-half))
+                let handle=CGRect(x:x-half,y:y-half,width:CropHandleLayout.size,height:CropHandleLayout.size)
+                let shape=Path(roundedRect:handle,cornerRadius:2)
+                context.fill(shape,with:.color(.white))
+                context.stroke(shape,with:.color(.black.opacity(0.65)),lineWidth:1)
             }
         }.allowsHitTesting(false)
     }
@@ -187,15 +192,18 @@ private struct CropCanvas:View {
             .onChanged{value in
                 if drag==nil {
                     let start=normalized(value.startLocation),rect=crop.sanitized.rect
-                    let tolerance=CGSize(width:12/max(1,canvas.width),height:12/max(1,canvas.height))
+                    let tolerance=CGSize(width:CropHandleLayout.hitRadius/max(1,canvas.width),height:CropHandleLayout.hitRadius/max(1,canvas.height))
                     let hit=CropHandle.hit(start,rect:rect,tolerance:tolerance)
                     let handle=hit == .move && rect.width>=0.999 && rect.height>=0.999 ? CropHandle.new:hit
                     drag=DragState(rect:rect,handle:handle,start:start)
                 }
                 guard let drag=drag else{return}
-                crop.setRect(drag.handle.dragged(rect:drag.rect,start:drag.start,end:normalized(value.location),aspect:aspect))
+                let locked=CropHandleLayout.aspect(preset:aspect,commandHeld:NSEvent.modifierFlags.contains(.command),original:drag.rect)
+                crop.setRect(drag.handle.dragged(rect:drag.rect,start:drag.start,end:normalized(value.location),aspect:locked))
             }
             .onEnded{_ in drag=nil})
         .accessibilityLabel("Crop image, drag handles to resize or drag inside to move")
+        .accessibilityHint("Hold Command during resizing to preserve the current aspect ratio")
+        .help("Drag handles to resize. Hold Command to preserve aspect ratio. Drag inside to move or outside to draw a new crop.")
     }
 }
