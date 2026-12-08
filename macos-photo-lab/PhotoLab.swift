@@ -271,6 +271,7 @@ final class Model: ObservableObject {
                     else {missing.append(imported)}
                 } catch {failures.append(url.lastPathComponent+": "+error.localizedDescription)}
             }
+            let hdrSources=Set(resolved.filter{$0.imported==nil && NativePipeline.isJPEGSource($0.source) && AuxiliaryImage.calibratedHDR($0.source) != nil}.map{$0.source.standardizedFileURL})
             DispatchQueue.main.async {
                 for imported in missing {
                     let panel=NSOpenPanel()
@@ -283,18 +284,18 @@ final class Model: ObservableObject {
                         else {failures.append("Expected "+imported.sourceName+"; the selected file was not used.")}
                     }
                 }
-                self.applyReopenedExports(resolved)
+                self.applyReopenedExports(resolved,hdrSources:hdrSources)
                 if !failures.isEmpty {self.error=failures.joined(separator:"\n")}
             }
         }
         return true
     }
-    private func applyReopenedExports(_ items:[(source:URL,imported:ExportedPhotoImport?)]) {
+    private func applyReopenedExports(_ items:[(source:URL,imported:ExportedPhotoImport?)],hdrSources:Set<URL>) {
         guard !items.isEmpty else{return}
         // If a RAW is loading, defer the whole import rather than modifying its
         // settings mid-development. The next main-queue check is inexpensive.
         if busy {
-            DispatchQueue.main.asyncAfter(deadline:.now()+0.2) {self.applyReopenedExports(items)}
+            DispatchQueue.main.asyncAfter(deadline:.now()+0.2) {self.applyReopenedExports(items,hdrSources:hdrSources)}
             return
         }
         let result=filmstrip.append(items.map(\.source),initialState:editState)
@@ -305,7 +306,9 @@ final class Model: ObservableObject {
         let ordinaryJPEGs=Set(items.filter{$0.imported==nil && ExportedPhotoImport.isJPEGSource($0.source)}.map{$0.source.standardizedFileURL})
         let neutral=editState.compressionDefaults
         for entry in result.added where ordinaryJPEGs.contains(entry.source) {
-            filmstrip.applyImportedState(neutral,to:entry.id,at:ProcessInfo.processInfo.systemUptime)
+            var state=neutral
+            if hdrSources.contains(entry.source) {state.advanced.outputFormat=state.advanced.outputFamily=="HEIC" ? "heic_adaptive":"jpeg_hdr";state.advanced.syncFavorites(hdrStrength:state.controls.hdr)}
+            filmstrip.applyImportedState(state,to:entry.id,at:ProcessInfo.processInfo.systemUptime)
         }
         for item in items {
             guard let imported=item.imported,
@@ -1174,6 +1177,7 @@ final class Model: ObservableObject {
     private var exportSession=ExportSession()
     private let profileQueue=DispatchQueue(label:"PhotoLab.profiles",qos:.utility)
     private var previewWorker:Worker?
+    var auxiliarySourceURL:URL? {sourceIsJPEG ? sourceURL:nil}
     private var sourceURL:URL?
     private let renderDebouncer=PreviewDebouncer()
     private var generation = 0
@@ -2191,6 +2195,7 @@ struct ContentView: View {
                  .help(m.cropEditing ? "Apply crop and straighten":"Crop and straighten image")
                  .accessibilityAddTraits(m.cropEditing ? .isSelected:[])
                 EyeHoldButton(enabled:m.originalPhoto != nil,onHold:m.setEyeHeld)
+                AuxiliaryMapButton(source:m.auxiliarySourceURL,hdrStrength:$m.controls.hdr)
             }
         }.fixedSize(horizontal:true,vertical:false)
     }

@@ -20,6 +20,10 @@ external rendering subprocess.
 See the [photo benchmark record](../docs/PHOTO_BENCHMARK_2023.md) for
 the underlying pipeline. No network requests are made by the app.
 
+## Embedded auxiliary maps
+
+The layered-map button beside Eye appears only when ImageIO can identify auxiliary data. Choose HDR gain map, depth/disparity, portrait effects or semantic mattes (skin, hair, teeth, glasses, sky, when present). Brightness, contrast, inversion and reset alter only the map preview and separately saved PNG. For calibrated HDR, the HDR strength slider changes the actual exported gain; non-HDR maps are not reattached to the compressed image. Save Original Container copies every original auxiliary image byte-for-byte. Uncalibrated maps remain viewable; native HDR export refuses to fabricate their calibration. `sss-cli --preserve-jpeg` uses an unchanged original-container fallback in that case and never adds a synthetic HDR map to ordinary SDR JPEGs. See the root README for the command.
+
 ## Use
 
 The app opens maximized to the available desktop area on its current screen, leaving the menu bar and Dock accessible. It stays in the normal macOS Space; ⌘X remains the independent image-only full-screen presentation shortcut.
@@ -69,7 +73,7 @@ The app opens maximized to the available desktop area on its current screen, lea
    path (local path information); older sidecars resolve against known
    carousel sources or an original photo beside the export. If the source is missing
    or ambiguous, Storage Saver Studio asks you to locate it. Imported edits replace
-   only that photo's settings, not the other selected photos. Ordinary .jpg/.jpeg files without a settings sidecar are also accepted as independent sources. They start with neutral edits and SDR output at the active compression quality and resolution; the RAW development controls are hidden. ImageIO honors EXIF orientation and converts the source color profile to sRGB before the native editing pipeline. Save produces a new JPEG or HEIC and a matching sidecar without modifying the original JPEG.
+   only that photo's settings, not the other selected photos. Ordinary .jpg/.jpeg files without a settings sidecar are also accepted as independent sources. They start with neutral edits and SDR output (or HDR if the original has a calibrated gain map) at the active compression quality and resolution; the RAW development controls are hidden. ImageIO honors EXIF orientation and converts the source color profile to sRGB before the native editing pipeline. Save produces a new JPEG or HEIC and a matching sidecar without modifying the original JPEG.
    The manifest is stored locally in
    `~/Library/Application Support/SS Photo Lab/Filmstrip.json` and contains
    references and settings, not photos. Undo history and the export folder

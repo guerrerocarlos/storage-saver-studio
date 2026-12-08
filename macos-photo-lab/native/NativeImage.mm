@@ -131,6 +131,20 @@ extern "C" PLImage *pl_from_srgb8(const unsigned char *rgba,int w,int h){
         return out.release();
     }catch(const std::exception&e){lastError=e.what();return nullptr;}
 }
+// Extended-linear source is stored divided by 64 so the existing bounded
+// Lanczos/crop paths preserve HDR without clipping it to SDR white.
+extern "C" PLImage *pl_from_linear_rgba(const float *rgba,int w,int h,float scale){
+    try{
+        if(!rgba||w<2||h<2||!std::isfinite(scale)||scale<=0)throw std::runtime_error("Invalid linear image");
+        auto out=std::make_unique<PLImage>(w,h);auto o=out.get();
+        rows(h,^(int y){for(int x=0;x<w;x++){
+            size_t i=size_t(y)*w+x;auto p=rgba+i*4;
+            auto value=[&](float v){return std::isfinite(v)?clip(v/scale):0.f;};
+            o->pixels[i]={value(p[0]),value(p[1]),value(p[2])};
+        }});
+        return out.release();
+    }catch(const std::exception&e){lastError=e.what();return nullptr;}
+}
 extern "C" PLImage *pl_develop(const char *path,const char *options,int edge,int *fw,int *fh){
     @autoreleasepool{try{
         configureLibRawThreads();NSDictionary *d=json(options);auto rawOwner=std::make_unique<LibRaw>();auto &raw=*rawOwner;checkRaw(raw.open_file(path));auto &p=raw.imgdata.params;
@@ -222,12 +236,25 @@ static std::vector<uint8_t> heif(const PLImage *p,NSDictionary *ex,const void *i
     std::vector<uint8_t> result;heif_writer w{1,heifWrite};checkHeif(heif_context_write(c.get(),&w,&result));return result;
 }
 static void checkHDR(uhdr_error_info_t e){if(e.error_code!=UHDR_CODEC_OK)throw std::runtime_error(e.has_detail?e.detail:"Ultra HDR encode error");}
-static std::vector<uint8_t> hdr(const PLImage *raw,const PLImage *p,NSDictionary *preset,const std::vector<uint8_t>& base){
+static std::vector<uint8_t> hdr(const PLImage *raw,const PLImage *p,NSDictionary *preset,const std::vector<uint8_t>& base,const PLImage *sourceHDR=nullptr){
     auto h=dict(preset,@"hdr_options");float cap=num(h,@"headroom",4),scale=num(h,@"scene_scale",4),threshold=num(h,@"threshold",.65),transition=num(h,@"transition",.35),strength=num(preset,@"hdr_strength",1);
     PixelStorage<uint8_t> sdr(p->pixels.size()*4);PixelStorage<__fp16> hdr(p->pixels.size()*4);auto s=sdr.data();auto t=hdr.data();
     auto aBuffer=raw->pixels.buffer(),bBuffer=p->pixels.buffer(),sBuffer=sdr.buffer(),hBuffer=hdr.buffer();
     struct {uint32_t count;float cap,scale,threshold,transition,strength;} params{(uint32_t)p->pixels.size(),cap,scale,threshold,transition,strength};
-    bool generated=aBuffer&&bBuffer&&sBuffer&&hBuffer&&metal().run(@"hdrPixels",p->pixels.size(),^(id<MTLComputeCommandEncoder> e){[e setBuffer:aBuffer offset:0 atIndex:0];[e setBuffer:bBuffer offset:0 atIndex:1];[e setBuffer:sBuffer offset:0 atIndex:2];[e setBuffer:hBuffer offset:0 atIndex:3];[e setBytes:&params length:sizeof(params) atIndex:4];});
+    if(sourceHDR&&(sourceHDR->w!=p->w||sourceHDR->h!=p->h||raw->w!=p->w||raw->h!=p->h))throw std::runtime_error("HDR source geometry differs");
+    bool generated=!sourceHDR&&aBuffer&&bBuffer&&sBuffer&&hBuffer&&metal().run(@"hdrPixels",p->pixels.size(),^(id<MTLComputeCommandEncoder> e){[e setBuffer:aBuffer offset:0 atIndex:0];[e setBuffer:bBuffer offset:0 atIndex:1];[e setBuffer:sBuffer offset:0 atIndex:2];[e setBuffer:hBuffer offset:0 atIndex:3];[e setBytes:&params length:sizeof(params) atIndex:4];});
+    if(sourceHDR) {
+        // Apply the original reconstructed linear HDR/SDR ratio to the
+        // edited SDR base. Strength 1 preserves the original gain; no
+        // scene-brightness heuristic is used for already-rendered JPEGs.
+        rows(p->h,^(int y){for(int x=0;x<p->w;x++){
+            size_t i=size_t(y)*p->w+x;auto v=p->pixels[i],l=lin(v),a=raw->pixels[i],h=sourceHDR->pixels[i];
+            float exposure=clip(strength,0,4);
+            float gain=powf(clip((lum(h)*64.f+1e-4f)/(lum(a)+1e-4f),1.f/64.f,64.f),exposure);
+            s[i*4]=lrintf(v.r*255);s[i*4+1]=lrintf(v.g*255);s[i*4+2]=lrintf(v.b*255);s[i*4+3]=255;
+            t[i*4]=clip(l.r*gain,0,64);t[i*4+1]=clip(l.g*gain,0,64);t[i*4+2]=clip(l.b*gain,0,64);t[i*4+3]=1;
+        }});
+    } else
     if(!generated) rows(p->h,^(int y){for(int x=0;x<p->w;x++){size_t i=size_t(y)*p->w+x;auto v=p->pixels[i],l=lin(v);float light=lum(l),scene=lum(raw->pixels[i])*scale,w=clip((scene-threshold)/std::max(transition,1e-6f));w=w*w*(3-2*w);float gain=clip((light+strength*w*std::max(scene-light,0.f))/std::max(light,1e-5f),1,cap);s[i*4]=lrintf(v.r*255);s[i*4+1]=lrintf(v.g*255);s[i*4+2]=lrintf(v.b*255);s[i*4+3]=255;t[i*4]=clip(l.r*gain,0,cap);t[i*4+1]=clip(l.g*gain,0,cap);t[i*4+2]=clip(l.b*gain,0,cap);t[i*4+3]=1;}});
     std::unique_ptr<uhdr_codec_private_t,decltype(&uhdr_release_encoder)> enc(uhdr_create_encoder(),uhdr_release_encoder);auto e=enc.get();
     uhdr_raw_image_t a{};a.fmt=UHDR_IMG_FMT_64bppRGBAHalfFloat;a.cg=UHDR_CG_BT_709;a.ct=UHDR_CT_LINEAR;a.range=UHDR_CR_FULL_RANGE;a.w=p->w;a.h=p->h;a.planes[0]=t;a.stride[0]=p->w;checkHDR(uhdr_enc_set_raw_image(e,&a,UHDR_HDR_IMG));
@@ -239,6 +266,16 @@ static std::vector<uint8_t> hdr(const PLImage *raw,const PLImage *p,NSDictionary
 }
 extern "C" PLBytes pl_encode(const PLImage *raw,const PLImage *styled,const char *preset,const char *format,const void *icc,size_t iccN,const void *meta,size_t metaN){
     @autoreleasepool{try{auto p=json(preset);auto ex=dict(p,@"export_options");std::string f(format);std::vector<uint8_t> data;if(f=="heic_sdr")data=heif(styled,ex,icc,iccN,meta,metaN);else{data=jpeg(styled,ex,icc,iccN,meta,metaN);if(f!="jpeg_sdr")data=hdr(raw,styled,p,data);}return bytes(data.data(),data.size());}catch(const std::exception&e){lastError=e.what();return {};}}
+}
+extern "C" PLBytes pl_encode_preserved_hdr(const PLImage *raw,const PLImage *styled,const PLImage *originalHDR,const char *preset,const char *format,const void *icc,size_t iccN,const void *meta,size_t metaN){
+    @autoreleasepool{try{
+        if(!originalHDR)throw std::runtime_error("Missing genuine HDR source");
+        auto p=json(preset);auto ex=dict(p,@"export_options");std::string f(format);
+        if(f=="jpeg_sdr"||f=="heic_sdr")return pl_encode(raw,styled,preset,format,icc,iccN,meta,metaN);
+        auto base=jpeg(styled,ex,icc,iccN,meta,metaN);
+        auto data=hdr(raw,styled,p,base,originalHDR);
+        return bytes(data.data(),data.size());
+    }catch(const std::exception&e){lastError=e.what();return {};}}
 }
 extern "C" PLImage *pl_test_image(int w,int h){try{auto p=new PLImage(w,h);for(int y=0;y<h;y++)for(int x=0;x<w;x++){float v=float(x)/(w-1);p->pixels[size_t(y)*w+x]={v,v*.95f,v*.8f};}return p;}catch(...){return nullptr;}}
 

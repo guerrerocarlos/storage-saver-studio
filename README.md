@@ -40,7 +40,7 @@ brew uninstall guerrerocarlos/storage-saver-studio/storage-saver-studio
 
 Uninstalling does not delete your photos or saved settings. Quit any existing
 Storage Saver Studio or Photo Lab instance before launching the Homebrew copy. The command-line exporter
-is available as `storage-saver-studio-cli --help`.
+is available as `sss-cli --help` (also `storage-saver-studio-cli --help`).
 
 If you previously installed the `photo-lab` formula, the new package can be
 installed alongside it using the commands above. Your editing session and
@@ -78,6 +78,16 @@ Save (⌘S) writes a photo into the chosen folder and its format-specific settin
 Apply portable sidecars or legacy pipeline presets with `storage-saver-studio-cli --help`
 (Homebrew) or `"$HOME/Applications/Storage Saver Studio.app/Contents/MacOS/storage-saver-studio-cli" --help`
 (source build).
+
+### Apple/ISO auxiliary JPEGs
+
+JPEG imports with calibrated embedded HDR start in HDR output mode; ordinary JPEGs start neutral SDR. The auxiliary-map button beside Eye shows embedded gain, depth/disparity and portrait/semantic mattes when present. It provides brightness, contrast, invert, separate PNG export and an exact original-container copy. For calibrated HDR, the HDR strength control adjusts the rendered export. Non-HDR map edits are standalone; the original portrait container is not modified or reconstructed in compressed exports.
+
+```sh
+sss-cli --preset settings.json --source photo.jpg --out new-folder --preserve-jpeg
+```
+
+This opt-in batch policy keeps JPEGs neutral, uses existing calibrated HDR through ImageIO/Core Image (then re-encodes it with native JPEG/HEIC output), and never synthesizes HDR for ordinary SDR JPEGs. If an embedded map exists but cannot be calibrated, the original JPEG container is copied unchanged with receipt `hdr_source: uncalibrated_original_preserved`, even if it exceeds the requested resolution. RAW presets remain unchanged. No originals are deleted or modified.
 
 ## Resume the last editing session on another Mac
 

@@ -125,6 +125,22 @@ import Darwin
         try fm.createDirectory(at:tmp,withIntermediateDirectories:false);defer{try? fm.removeItem(at:tmp)}
         // Use an actual encoded JPEG, not a disguised RAW fixture. Check
         // color-managed decode, row orientation, preview, crop and publication.
+        // Existing HDR sources must use their actual gain, not RAW scene synthesis.
+        let hdrSource=tmp.appendingPathComponent("existing-hdr.jpg")
+        let (hdrFixture,_)=try NativePipeline.encode(raw:raw,styled:styled,preset:preset,format:"jpeg_hdr",allowFallback:false)
+        try hdrFixture.write(to:hdrSource)
+        if !headless {
+            precondition(AuxiliaryImage.hasHDR(hdrSource))
+            precondition(AuxiliaryImage.calibratedHDR(hdrSource) != nil)
+            let originalSDR=try AuxiliaryImage.decodedPixels(hdrSource,width:320,height:240,hdr:false)
+            let originalHDR=try AuxiliaryImage.decodedPixels(hdrSource,width:320,height:240,hdr:true)
+            let neutralHDR=try originalSDR.styled(preset,stage:0).styled(preset,stage:1)
+            let (preserved,_)=try NativePipeline.encode(raw:originalSDR,styled:neutralHDR,preset:preset,format:"jpeg_hdr",allowFallback:false,sourceHDR:originalHDR)
+            precondition(preserved.withUnsafeBytes{pl_test_uhdr_decode($0.baseAddress,$0.count,320,240)}==1)
+            precondition(AuxiliaryImage.available(hdrSource).contains(.hdr))
+            precondition(AuxiliaryImage.map(hdrSource,kind:.hdr)?.png() != nil)
+            print("Original HDR native decoding, gain map inspection and re-encoding verified")
+        }
         let jpegSource=tmp.appendingPathComponent("ordinary.JPG")
         let jpegContext=CGContext(data:nil,width:320,height:240,bitsPerComponent:8,bytesPerRow:1280,
             space:NativePipeline.srgb,bitmapInfo:CGImageAlphaInfo.premultipliedLast.rawValue)!
@@ -142,6 +158,8 @@ import Darwin
         let (oriented,ow,oh)=try NativePipeline.develop(rotatedJPEG,options:[:],edge:0)
         precondition(ow==240 && oh==320 && oriented.width==240 && oriented.height==320)
         let originalJPEG=try Data(contentsOf:jpegSource)
+        precondition(!AuxiliaryImage.hasHDR(jpegSource))
+        precondition(NativePipeline.preserveJPEG(preset,source:jpegSource)["output_selection"] as? String=="jpeg_sdr")
         let (decodedJPEG,jw,jh)=try NativePipeline.develop(jpegSource,options:[:],edge:0)
         precondition(jw==320 && jh==240 && decodedJPEG.width==320 && decodedJPEG.height==240)
         let originalRGB=try NativePipeline.data(pl_rgb8(decodedJPEG.pointer,1))

@@ -41,6 +41,10 @@ class StorageSaverStudio < Formula
       #!/bin/bash
       exec /usr/bin/open "#{opt_prefix}/Storage Saver Studio.app" "$@"
     SH
+    (bin/"sss-cli").write <<~SH
+      #!/bin/bash
+      exec "#{opt_prefix}/Storage Saver Studio.app/Contents/MacOS/storage-saver-studio-cli" "$@"
+    SH
     (bin/"storage-saver-studio-cli").write <<~SH
       #!/bin/bash
       exec "#{opt_prefix}/Storage Saver Studio.app/Contents/MacOS/storage-saver-studio-cli" "$@"

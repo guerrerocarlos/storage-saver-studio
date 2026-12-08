@@ -7,17 +7,19 @@ import Foundation
     static func run()throws {
         let args=Array(CommandLine.arguments.dropFirst())
         if args.isEmpty || args.contains("--help") {
-            print("Usage: storage-saver-studio-cli --preset SIDE_CAR_OR_PIPELINE_JSON --source PHOTO [PHOTO ...] --out NEW_DIRECTORY")
+            print("Usage: storage-saver-studio-cli --preset SIDE_CAR_OR_PIPELINE_JSON --source PHOTO [PHOTO ...] --out NEW_DIRECTORY [--preserve-jpeg]")
             return
         }
         func invalid(_ message:String)->NSError {NSError(domain:"PhotoLab.CLI",code:1,userInfo:[NSLocalizedDescriptionKey:message])}
         var presetPath:String?,outPath:String?,sources:[String]=[]
+        var preserveJPEG=false
         var i=0
         while i<args.count {
             switch args[i] {
             case "--preset","--out":
                 guard i+1<args.count else{throw invalid("Missing value for "+args[i])}
                 if args[i]=="--preset"{presetPath=args[i+1]}else{outPath=args[i+1]};i+=2
+            case "--preserve-jpeg":preserveJPEG=true;i+=1
             case "--source":
                 i+=1
                 while i<args.count,!args[i].hasPrefix("--"){sources.append(args[i]);i+=1}
@@ -40,7 +42,9 @@ import Foundation
                 let folder=output.appendingPathComponent(source.deletingPathExtension().lastPathComponent)
                 try fm.createDirectory(at:folder,withIntermediateDirectories:false)
                 let worker=try Worker(quality:.utility,cpuBudget:budget)
-                return try worker.export(source,preset:preset,folder:folder,editor:doc["editor_settings"] ?? NSNull())
+                let effective=preserveJPEG && NativePipeline.isJPEGSource(source) ? NativePipeline.preserveJPEG(preset,source:source):preset
+                if preserveJPEG && NativePipeline.isJPEGSource(source) && AuxiliaryImage.hasHDR(source) && AuxiliaryImage.calibratedHDR(source)==nil {return try worker.preserveOriginal(source,preset:effective,folder:folder)}
+                return try worker.export(source,preset:effective,folder:folder,editor:preserveJPEG && NativePipeline.isJPEGSource(source) ? NSNull():doc["editor_settings"] ?? NSNull())
             }
         }
         for result in results {
