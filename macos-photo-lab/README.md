@@ -76,7 +76,7 @@ the underlying pipeline. No network requests are made by the app.
    RGB baseline, every adjustment, per-format output configurations, 4K/Q40
    and zero neighbor influence. Current editing settings are remembered
    privately across restarts. There is no separate Save Settings toolbar;
-   **Export** (⌘S) saves both the photo and its reusable settings.
+   **Save** (⌘S) saves both the photo and its reusable settings.
    Every slider's individual reset restores its true default only; resets
    do not propagate to neighbors. The last selected slider has a background highlight without an outline;
    the first click on a different slider selects it without changing its value;
@@ -84,7 +84,7 @@ the underlying pipeline. No network requests are made by the app.
    Horizontal two-finger scrolling selects and adjusts the slider under the
    pointer, or the last selected slider when not hovering one. It uses the same 100 ms idle delay as every other adjustment. Up/Down
    navigates sliders.
-   The interface, including Export, remains grayscale while rendering, except for the status dot at the bottom right.
+   The interface, including Save, remains grayscale while rendering, except for the status dot at the bottom right.
    Sliders keep their grayscale appearance. The bottom-right status dot is green when idle, orange while waiting for adjustments to settle, and red while rendering; the last known output size remains in the preview
    footer. **Undo / Redo** (⌘Z / ⇧⌘Z)
    remains keyboard-only and restores the previous/next complete editing state, including Basic and
@@ -93,7 +93,7 @@ the underlying pipeline. No network requests are made by the app.
    the redo branch. History is session-local and does not undo file exports
    or settings sidecar creation.
    Light controls precede Color, then all advanced sections in the same
-   scrollable sidebar (native scrollbar hidden). A pill-shaped segmented Curves / HDR / Edit / None selector immediately left of Export chooses
+   scrollable sidebar (native scrollbar hidden). A pill-shaped segmented Curves / HDR / Edit / None selector immediately left of Save chooses
    the right panel; None hides it. Curves opens a resizable split with the
    editor initially using half the view. A dot beside HDR indicates HDR output is enabled; Curves and Edit also
    indicate modified curves and at least one non-default Edit adjustment,
@@ -121,9 +121,9 @@ the underlying pipeline. No network requests are made by the app.
    **Format** remembers independent JPEG and HEIC configurations: resolution,
    quality, HDR variant, mapping and encoding settings. Choose JPEG (SDR or Ultra HDR) or HEIC
    (8-bit or 10-bit SDR, adaptive HDR or 10-bit PQ HDR) using its format/bit-depth dropdown. Quality (Q10–Q100 in tens) is shown when adjustable, and chroma is shown only for JPEG and SDR HEIC. JPEG-only Opt. and Prog. are hidden in HEIC. HDR HEIC uses the bit depth and chroma of the selected Apple encoder variant.
-   The HDR segment beside Export swaps the sidebar to HDR settings; its internal
+   The HDR segment beside Save swaps the sidebar to HDR settings; its internal
    Enable HDR switch controls HDR output independently of panel visibility.
-   The compact toolbar is ordered Format, Resolution, HDR Display, panel selector, Export; the pill-shaped Export button receives startup keyboard focus. The codec row
+   The compact toolbar is ordered Format, Resolution, HDR Display, panel selector, Save; the medium pill-shaped Save button receives startup keyboard focus. The codec row
    exposes actual encoder controls: SDR HEIC (x265) supports all ten
    speed presets, psnr/ssim/grain/fastdecode tuning, optional TU intra depth
    and complexity, 4:2:0/4:2:2/4:4:4 and codec lossless mode. x265's worker pool and LibRaw's OpenMP work are sized to the CPU budget rather than restricted to one worker. JPEG supports
@@ -149,7 +149,7 @@ the underlying pipeline. No network requests are made by the app.
    export of the exact settings. Changing settings clears the displayed
    matching export measurement until that configuration has been exported;
    switching back restores the matching session measurement.
-6. **Export** or **⌘S** opens a native destination-folder picker on the
+6. **Save** or **⌘S** opens a native destination-folder picker on the
    first save of the app session. Subsequent saves reuse that folder;
    if all photos are selected with ⌘A, ⌘S exports every selected photo
    using its own edits or the latest active edits for unopened photos. Batch
@@ -157,7 +157,8 @@ the underlying pipeline. No network requests are made by the app.
    bounded by CPU count and physical memory; an 8-core, 16 GiB Mac runs up to
    two exports at a time. Each worker receives a share of the background CPU
    budget, reserving headroom for live editing. Paired file publication is serialized.
-   **⌘⇧S** (Export As) chooses a folder again. Export
+   **⌘⇧S** (Save As) chooses a folder again and saves the selected photos.
+   The Save dropdown includes **Set Save Path** (choose the session destination without writing anything), **Save All** (save every carousel photo without changing selection), and **Save As**. Save
    writes exactly two files directly into the selected folder: for a source
    `IMG_1234.CR3`, the selected image is `IMG_1234.jpg` or `IMG_1234.heic`,
    and `IMG_1234.photolab.json` contains the complete editor settings

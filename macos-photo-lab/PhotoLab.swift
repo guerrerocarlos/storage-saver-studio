@@ -1156,19 +1156,25 @@ final class Model: ObservableObject {
         let family:String
         let overwrite:ExportSession.Target?
     }
-    func export(chooseDestination:Bool=false) {
+    /// Choose a session save folder without writing any photo.
+    @discardableResult func setSavePath()->Bool {
+        guard !exporting else{return false}
+        let panel=NSOpenPanel();panel.title="Set Save Path"
+        panel.message="Choose the destination folder for photos and .photolab.json settings."
+        panel.prompt="Choose"
+        panel.canChooseDirectories=true;panel.canChooseFiles=false;panel.canCreateDirectories=true
+        panel.directoryURL=exportSession.destination
+        guard panel.runModal() == .OK,let url=panel.url else{return false}
+        exportSession.chooseDestination(url)
+        return true
+    }
+    func export(chooseDestination:Bool=false,all:Bool=false) {
         guard ready && !exporting else{return}
-        let items=filmstrip.exportItems(activeState:editState)
+        let items=filmstrip.exportItems(activeState:editState,all:all)
         guard !items.isEmpty else{return}
         let requestedPicker=chooseDestination || exportSession.destination==nil
         if requestedPicker {
-            let panel=NSOpenPanel();panel.title=items.count==1 ? "Export Photo":"Export Photos"
-            panel.message="Choose the destination folder for the photo and .photolab.json settings."
-            panel.prompt="Export"
-            panel.canChooseDirectories=true;panel.canChooseFiles=false;panel.canCreateDirectories=true
-            panel.directoryURL=exportSession.destination
-            guard panel.runModal() == .OK,let url=panel.url else{return}
-            exportSession.chooseDestination(url)
+            guard setSavePath() else{return}
         }
         guard let url=exportSession.destination else{return}
         let jobs=items.map {item in
@@ -1179,7 +1185,7 @@ final class Model: ObservableObject {
                 key:RenderKey(source:source,controls:state.controls,advanced:state.advanced.renderIdentity),
                 family:family,overwrite:exportSession.target(source:source,folder:url,family:family))
         }
-        exporting=true;status="Exporting selected output…"
+        exporting=true;status="Saving output…"
         for job in jobs {filmstripThumbnails[job.id,default:FilmstripThumbnail()].renderState.exportActivity = .pending}
         exportQueue.async {
             let workers=PerformanceBudget.exportWorkers(jobs:jobs.count)
@@ -1236,7 +1242,7 @@ final class Model: ObservableObject {
                 self.startBackgroundPreview()
                 for job in jobs {self.filmstripThumbnails[job.id,default:FilmstripThumbnail()].renderState.exportActivity=nil}
                 if !self.sizesPending && self.status != "Waiting for adjustments to settle…" {
-                    self.status=errors.isEmpty ? (jobs.count==1 ? "Selected export verified":"\(outputs.count) photos exported") : "Export failed"
+                    self.status=errors.isEmpty ? (jobs.count==1 ? "Photo saved":"\(outputs.count) photos saved") : "Save failed"
                 }
                 if !errors.isEmpty {self.error=errors.joined(separator:"\n")}
                 if requestedPicker && !outputs.isEmpty {
@@ -1798,11 +1804,34 @@ struct ContentView: View {
             Toggle("HDR display",isOn:Binding(get:{m.effectiveHDRDisplay},set:{m.hdrDisplay=$0})).toggleStyle(.switch).controlSize(.small)
                 .help("Hold H to temporarily disable HDR display; release to restore the previous setting.")
             panelSelector
-            Button("Export"){m.export()}
-                .buttonStyle(.borderedProminent).buttonBorderShape(.capsule).tint(Color(white:0.48))
-                .focusable(true)
-                .focused($exportFocused)
-                .disabled(!m.ready || m.exporting).fixedSize()
+            HStack(spacing:3) {
+                Button("Save"){m.export()}
+                    .buttonStyle(.borderedProminent).buttonBorderShape(.capsule).tint(Color(white:0.48))
+                    .controlSize(.regular)
+                    .focusable(true)
+                    .focused($exportFocused)
+                    .disabled(!m.ready || m.exporting)
+                    .fixedSize()
+                    .help("Save selected photos (⌘S)")
+                Menu {
+                    Button("Set Save Path…"){m.setSavePath()}
+                    Divider()
+                    Button("Save All"){m.export(all:true)}
+                        .disabled(!m.ready || m.filmstrip.entries.isEmpty)
+                    Button("Save As…"){m.export(chooseDestination:true)}
+                        .disabled(!m.ready)
+                } label:{
+                    Image(systemName:"chevron.down")
+                        .font(.system(size:10,weight:.semibold))
+                        .accessibilityLabel("Save options")
+                }
+                .menuStyle(.borderlessButton)
+                .menuIndicator(.hidden)
+                .controlSize(.regular)
+                .fixedSize()
+                .disabled(m.exporting)
+                .help("Save options")
+            }
         }.fixedSize(horizontal:true,vertical:false)
     }
     var jpegEncodingChecks:some View {
@@ -2426,12 +2455,16 @@ struct StorageSaverStudioCommands:Commands {
     @FocusedObject private var model:Model?
     var body:some Commands {
         CommandGroup(replacing:.saveItem) {
-            Button("Export") {model?.export()}
+            Button("Save") {model?.export()}
                 .keyboardShortcut("s",modifiers:.command)
                 .disabled(model?.ready != true || model?.exporting == true)
-            Button("Export As…") {model?.export(chooseDestination:true)}
+            Button("Save As…") {model?.export(chooseDestination:true)}
                 .keyboardShortcut("s",modifiers:[.command,.shift])
                 .disabled(model?.ready != true || model?.exporting == true)
+            Button("Save All") {model?.export(all:true)}
+                .disabled(model?.ready != true || model?.exporting == true || model?.filmstrip.entries.isEmpty != false)
+            Button("Set Save Path…") {model?.setSavePath()}
+                .disabled(model == nil || model?.exporting == true)
         }
         CommandMenu("Zoom") {
             Button(model?.imageFullscreen==true ? "Exit Image Full Screen":"Show Image Full Screen") {model?.toggleImageFullscreen()}

@@ -147,8 +147,8 @@ struct FilmstripSession<State:Equatable> {
     }
     /// Active edits are current; previously opened photos retain their own
     /// state. Unopened photos use the latest active adjustments.
-    func exportItems(activeState:State)->[(entry:Entry,state:State)] {
-        entries.filter{selectedIDs.contains($0.id)}.map {
+    func exportItems(activeState:State,all:Bool=false)->[(entry:Entry,state:State)] {
+        entries.filter{all || selectedIDs.contains($0.id)}.map {
             ($0, $0.id==selectedID || !$0.opened ? activeState:$0.state)
         }
     }
