@@ -110,7 +110,7 @@ struct CropEditorView:View {
             }
         }
         .padding(8)
-        .studioGlassSurface(darkness:0.30,cornerRadius:7)
+        .studioTranslucentSurface(darkness:0.60,cornerRadius:7)
     }
     private var aspectControls:some View {
         HStack(spacing:5) {

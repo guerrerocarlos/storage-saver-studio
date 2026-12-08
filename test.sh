@@ -34,7 +34,7 @@ run settings_writer SettingsWriter.swift PhotoSettings.swift CropGeometry.swift 
 if [[ "${SSS_HEADLESS_CI:-0}" == 1 ]]; then
   echo 'Skipping window-server interaction tests on hosted headless CI (run locally with ./test.sh).'
 else
-  run crop_canvas CropGeometry.swift CropEditor.swift StudioGlass.swift
+  run crop_canvas CropGeometry.swift CropEditor.swift StudioTranslucency.swift
   run preview_backdrop PreviewZoom.swift
   run selectable_slider SelectableSlider.swift
   run slider_hit_regions SliderHitRegions.swift

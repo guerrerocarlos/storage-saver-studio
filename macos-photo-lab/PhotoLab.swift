@@ -1964,7 +1964,7 @@ struct ContentView: View {
             }
         }.frame(height:filmstripHeight+44)
          .frame(maxWidth:.infinity,alignment:.leading)
-         .studioGlassSurface(darkness:0.42,cornerRadius:10)
+         .studioTranslucentSurface(darkness:0.66,cornerRadius:10)
          .background(SliderRowRegion(title:"Filmstrip",registry:navigation.filmstripRegions).allowsHitTesting(false))
          .overlay {Rectangle().strokeBorder(filmstripDropTargeted ? Color.white:Color.clear,lineWidth:2).allowsHitTesting(false)}
          .dropDestination(for:URL.self) {urls,_ in handleFileDrop(urls)} isTargeted:{filmstripDropTargeted=$0}
@@ -2069,7 +2069,7 @@ struct ContentView: View {
                     Spacer(minLength:0)
                 }
             }.frame(maxWidth:.infinity,maxHeight:.infinity,alignment:.top)
-        }.studioGlassSurface(darkness:0.30,cornerRadius:10)
+        }.studioTranslucentSurface(darkness:0.60,cornerRadius:10)
     }
     func curvesPanel(_ learned:LearnedBaseline)->some View {
         let original=learned.forProfile(defaultProfile:m.advanced.isDefault)
@@ -2347,7 +2347,7 @@ struct ContentView: View {
                 }
             }
             if m.advanced.outputSelection=="heic_sdr" {codecSettingsRow}
-        }.padding(.horizontal,15).padding(.vertical,7).studioGlassSurface(darkness:0.27,cornerRadius:10)
+        }.padding(.horizontal,15).padding(.vertical,7).studioTranslucentSurface(darkness:0.56,cornerRadius:10)
          .onChange(of:m.advanced.outputSelection){_,_ in updateOutputNavigation()}
     }
     var hdrSettingsPanel:some View {
@@ -2604,7 +2604,7 @@ struct ContentView: View {
             .dropDestination(for:URL.self) {urls,_ in handleFileDrop(urls)} isTargeted:{rawDropTargeted=$0}
             if !m.imageFullscreen {
                 previewFileSummary.padding(.horizontal,6).padding(.vertical,3)
-                    .studioGlassSurface(darkness:0.35,cornerRadius:7)
+                    .studioTranslucentSurface(darkness:0.60,cornerRadius:7)
             }
         }.frame(maxWidth:.infinity,maxHeight:.infinity)
     }
