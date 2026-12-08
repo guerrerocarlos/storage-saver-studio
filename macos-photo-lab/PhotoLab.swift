@@ -1755,6 +1755,9 @@ struct ContentView: View {
     @State private var filmstripDropTargeted=false
     @AppStorage("filmstripThumbnailHeight") private var storedFilmstripHeight=FilmstripSizing.initial
     @State private var filmstripResizeStart:Double?
+    @AppStorage("editorPanelWidth") private var storedEditorPanelWidth=EditorPanelSizing.initial
+    @State private var editorPanelResizeStart:Double?
+    @State private var editorPanelDragWidth:Double?
     @FocusState private var exportFocused:Bool
     @State private var initialExportFocusApplied=false
     private var filmstripHeight:CGFloat {CGFloat(FilmstripSizing.clamped(storedFilmstripHeight))}
@@ -1769,17 +1772,14 @@ struct ContentView: View {
             GeometryReader {geo in
                 if m.imageFullscreen {
                     previewArea
-                } else if sidebarMode == .curves,let learned=baseline {
-                    HSplitView {
-                        previewArea.frame(minWidth:320,idealWidth:geo.size.width/2,maxWidth:.infinity)
-                        rightPanel(learned:learned).frame(minWidth:420,idealWidth:geo.size.width/2,maxWidth:.infinity)
-                    }
                 } else {
+                    let available=Double(geo.size.width)
+                    let width=EditorPanelSizing.clamped(editorPanelDragWidth ?? storedEditorPanelWidth,available:available)
                     HStack(spacing:0) {
-                        previewArea
+                        previewArea.frame(maxWidth:.infinity)
                         if sidebarMode != .hidden || scopeMode != .none {
-                            Divider()
-                            rightPanel(learned:nil).frame(width:340)
+                            editorPanelResizeHandle(width:width,available:available)
+                            rightPanel(learned:baseline).frame(width:width)
                         }
                     }
                 }
@@ -1929,6 +1929,35 @@ struct ContentView: View {
          .accessibilityLabel("Panel")
          .help("Choose right-hand panel. Dots indicate enabled HDR output, non-default Edit adjustments, or Curves modified since loading/resetting the preset.")
     }
+    private func editorPanelResizeHandle(width:Double,available:Double)->some View {
+        ZStack {
+            Color(white:0.075)
+            Capsule().fill(Color.white.opacity(0.25)).frame(width:2,height:36)
+        }.frame(width:EditorPanelSizing.dividerWidth)
+         .contentShape(Rectangle())
+         .gesture(DragGesture(minimumDistance:1,coordinateSpace:.global)
+            .onChanged {value in
+                if editorPanelResizeStart==nil {editorPanelResizeStart=width}
+                editorPanelDragWidth=EditorPanelSizing.resized(from:editorPanelResizeStart ?? width,horizontalDrag:Double(value.translation.width),available:available)
+            }
+            .onEnded {value in
+                storedEditorPanelWidth=EditorPanelSizing.resized(from:editorPanelResizeStart ?? width,horizontalDrag:Double(value.translation.width),available:available)
+                editorPanelResizeStart=nil
+                editorPanelDragWidth=nil
+            })
+         .onHover{inside in if inside {NSCursor.resizeLeftRight.set()} else {NSCursor.arrow.set()}}
+         .accessibilityElement(children:.ignore)
+         .accessibilityLabel("Editing panel width")
+         .accessibilityValue("\(Int(width)) points")
+         .accessibilityAdjustableAction {direction in
+            switch direction {
+            case .increment:storedEditorPanelWidth=EditorPanelSizing.clamped(width+16,available:available)
+            case .decrement:storedEditorPanelWidth=EditorPanelSizing.clamped(width-16,available:available)
+            @unknown default:break
+            }
+         }
+         .help("Drag horizontally to resize the editing panel")
+    }
     private var scopeHeader:some View {
         HStack(spacing:8) {
             Text("SCOPE").font(.caption2.weight(.semibold)).foregroundStyle(.secondary)
@@ -2024,7 +2053,7 @@ struct ContentView: View {
                 }
                 }
                 .id(sidebarMode)
-                .frame(width:340).background(.regularMaterial)
+                .frame(maxWidth:.infinity).background(.regularMaterial)
     }
     func byteLabel(_ bytes:Int64)->String {
         if bytes>=1_000_000{return String(format:"%.2f MB",Double(bytes)/1_000_000)}

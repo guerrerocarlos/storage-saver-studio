@@ -45,6 +45,14 @@ import Foundation
         precondition(CurvePanelLayout.horizontalTicks(luminance:false,width:340)==[0,3,6,9,12])
         precondition(CurvePanelLayout.horizontalTicks(luminance:false,width:500).count==13)
         precondition(CurvePanelLayout.horizontalTicks(luminance:true,width:340)==[0,1,2,3,4])
+        precondition(EditorPanelSizing.clamped(EditorPanelSizing.initial,available:1440)==340)
+        let expanded=EditorPanelSizing.resized(from:340,horizontalDrag:-200,available:1440)
+        precondition(expanded==540)
+        precondition(EditorPanelSizing.resized(from:expanded,horizontalDrag:300,available:1440)==340)
+        precondition(EditorPanelSizing.clamped(900,available:1100)==772)
+        precondition(EditorPanelSizing.clamped(900,available:1440)==900)
+        precondition(EditorPanelSizing.clamped(.nan,available:1440)==340)
+        print("Shared sidebar default, manual resize and window constraints verified")
         print("Bézier insertion error \(maxSplit), direct bake error \(maxBake), \(xs.count) direct knots")
     }
 }

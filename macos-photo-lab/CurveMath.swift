@@ -131,3 +131,19 @@ enum CurvePanelLayout {
         return width>=430 ? Array(0...12):[0,3,6,9,12]
     }
 }
+
+
+// A single sidebar width applies to all editing modes. Resizing the window
+// temporarily constrains the visible width without discarding the preference.
+enum EditorPanelSizing {
+    static let initial=340.0
+    static let dividerWidth=8.0
+    static let minimumPreviewWidth=320.0
+    static func clamped(_ width:Double,available:Double)->Double {
+        let maximum=max(initial,available-minimumPreviewWidth-dividerWidth)
+        return min(maximum,max(initial,width.isFinite ? width:initial))
+    }
+    static func resized(from width:Double,horizontalDrag:Double,available:Double)->Double {
+        clamped(width-horizontalDrag,available:available)
+    }
+}
