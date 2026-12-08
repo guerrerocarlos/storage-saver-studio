@@ -49,7 +49,8 @@ import Foundation
         let expanded=EditorPanelSizing.resized(from:340,horizontalDrag:-200,available:1440)
         precondition(expanded==540)
         precondition(EditorPanelSizing.resized(from:expanded,horizontalDrag:300,available:1440)==340)
-        precondition(EditorPanelSizing.clamped(900,available:1100)==772)
+        precondition(EditorPanelSizing.dividerWidth==4)
+        precondition(EditorPanelSizing.clamped(900,available:1100)==776)
         precondition(EditorPanelSizing.clamped(900,available:1440)==900)
         precondition(EditorPanelSizing.clamped(.nan,available:1440)==340)
         for editor in [false,true] {

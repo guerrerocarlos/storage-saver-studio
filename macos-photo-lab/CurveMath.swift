@@ -137,7 +137,7 @@ enum CurvePanelLayout {
 // temporarily constrains the visible width without discarding the preference.
 enum EditorPanelSizing {
     static let initial=340.0
-    static let dividerWidth=8.0
+    static let dividerWidth=4.0
     static let minimumPreviewWidth=320.0
     // Crop and presentation only suppress visibility; they do not change
     // the user's panel or scope selection.

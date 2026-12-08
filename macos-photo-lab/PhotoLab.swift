@@ -1998,7 +1998,7 @@ struct ContentView: View {
     private func editorPanelResizeHandle(width:Double,available:Double)->some View {
         ZStack {
             Color(white:0.065)
-            Capsule().fill(Color.white.opacity(0.25)).frame(width:2,height:36)
+            Capsule().fill(Color.white.opacity(0.25)).frame(width:1,height:24)
         }.frame(width:EditorPanelSizing.dividerWidth)
          .contentShape(Rectangle())
          .gesture(DragGesture(minimumDistance:1,coordinateSpace:.global)
@@ -2613,7 +2613,7 @@ struct ContentView: View {
         VStack(alignment:.leading,spacing:10) {
             Label(title,systemImage:icon).font(.caption2.weight(.semibold)).foregroundStyle(.primary)
             content()
-        }.padding(12).background(Color(white:0.105))
+        }.padding(12).background(Color(white:0.105),in:RoundedRectangle(cornerRadius:10))
     }
 }
 final class GraphTrackingView:NSView {
@@ -2908,7 +2908,7 @@ struct BaselineEditor: View {
                 .lineLimit(1).minimumScaleFactor(0.75).help(readout)
             Spacer(minLength:2)
             if activeSelection != nil {Button("Reset point"){resetSelected()}.focusEffectDisabled()}
-        }.padding(6).background(Color(white:0.105))
+        }.padding(6).background(Color(white:0.105),in:RoundedRectangle(cornerRadius:6))
     }
     private var restoreRow:some View {
         HStack(spacing:6) {
@@ -2941,7 +2941,7 @@ struct BaselineEditor: View {
         GeometryReader { geo in
             let size=geo.size
             ZStack {
-                Color(white:0.035)
+                RoundedRectangle(cornerRadius:6).fill(Color(white:0.035))
                 Canvas { ctx,sz in
                     for i in 0...4 {
                         let x=sz.width*Double(i)/4,y=sz.height*Double(i)/4

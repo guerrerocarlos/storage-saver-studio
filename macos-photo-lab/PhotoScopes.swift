@@ -157,7 +157,7 @@ struct PhotoScopePlot:View {
     var body:some View {
         VStack(spacing:3) {
             ZStack {
-                Color(white:0.035)
+                RoundedRectangle(cornerRadius:6).fill(Color(white:0.035))
                 Canvas {ctx,size in
                     switch mode {
                     case .none:break
