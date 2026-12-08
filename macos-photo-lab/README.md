@@ -29,7 +29,7 @@ The app opens maximized to the available desktop area on its current screen, lea
    thumbnails from 50 to 256 points (128 by default). Click any thumbnail
    to select it; **⌘←** and **⌘→** switch to the previous and next photo. Shift-click selects a range and **⌘A** selects all photos.
    Press **Delete** or **⌘Delete** to remove selected photos from the carousel
-   without deleting their files. Press **P** to mark the selected photos Picked (heart badge) or **X** to mark them Rejected (X badge and 50%-dimmed thumbnail). Press the same key again to clear that mark. Review marks persist across restarts and do not change edits, exported files, or save selection.
+   without deleting their files. Press **P** to mark the selected photos Picked (white heart) or **X** to mark them Rejected (white X and 50%-dimmed thumbnail). Both marks are unframed at the thumbnail’s bottom left. Press the same key again to clear that mark. Review marks persist across restarts and do not change edits, exported files, or save selection.
    Adjustments changed on the active photo are synchronized to the other
    selected photos, preserving unrelated settings. **⌘C** copies the active
    photo settings and **⌘V** pastes the full settings to all selected photos.

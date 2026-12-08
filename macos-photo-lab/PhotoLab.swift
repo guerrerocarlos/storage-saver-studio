@@ -1535,9 +1535,8 @@ private struct FilmstripCell:View,Equatable {
     private var markBadge:some View {
         Image(systemName:entry.disposition == .picked ? "heart.fill":"xmark")
             .font(.system(size:max(9,min(16,thumbnailHeight*0.10)),weight:.semibold))
-            .foregroundStyle(entry.disposition == .picked ? Color(red:1,green:0.45,blue:0.53):Color.white)
-            .padding(5)
-            .background(Color.black.opacity(0.72),in:Circle())
+            .foregroundStyle(Color.white)
+            .shadow(color:.black.opacity(0.55),radius:1,x:0,y:1)
             .accessibilityHidden(true)
     }
     private var thumbnailView:some View {
@@ -1551,8 +1550,8 @@ private struct FilmstripCell:View,Equatable {
                 }
             }.opacity(entry.disposition == .rejected ? 0.5:1)
         }.frame(width:imageWidth,height:thumbnailHeight)
-         .overlay(alignment:.topTrailing) {
-            if entry.disposition != .unmarked {markBadge.padding(4)}
+         .overlay(alignment:.bottomLeading) {
+            if entry.disposition != .unmarked {markBadge.padding(6)}
          }
          .clipShape(RoundedRectangle(cornerRadius:4))
     }
