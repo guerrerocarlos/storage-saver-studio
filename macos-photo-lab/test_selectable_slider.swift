@@ -9,6 +9,13 @@ import AppKit
         _=NSApplication.shared
         let window=NSWindow(contentRect:NSRect(x:0,y:0,width:260,height:60),styleMask:[.titled],backing:.buffered,defer:false)
         let slider=SelectableNSSlider(value:0.5,minValue:0,maxValue:1,target:nil,action:nil)
+        precondition(slider.cell is PhotoAdjustmentSliderCell,"Native slider must use the custom-drawn cell")
+        slider.setPalette(for:"Warmth offset")
+        precondition((slider.cell as? PhotoAdjustmentSliderCell)?.palette == .temperature)
+        slider.setPalette(for:"Tint offset")
+        precondition((slider.cell as? PhotoAdjustmentSliderCell)?.palette == .tint)
+        slider.setPalette(for:"Exposure")
+        precondition((slider.cell as? PhotoAdjustmentSliderCell)?.palette == .neutral)
         window.contentView?.addSubview(slider)
         slider.frame=NSRect(x:10,y:15,width:240,height:26)
         let receiver=Receiver()
@@ -27,6 +34,6 @@ import AppKit
         slider.mouseDragged(with:event(.leftMouseDragged,180))
         precondition(selected && slider.doubleValue>0.6 && receiver.changes==1)
         slider.mouseUp(with:event(.leftMouseUp,180))
-        print("First-click selection and initial-click drag verified")
+        print("Custom native slider cell, contextual track palettes, first-click selection and initial-click drag verified")
     }
 }

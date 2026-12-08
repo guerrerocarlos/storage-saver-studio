@@ -84,8 +84,8 @@ the underlying pipeline. No network requests are made by the app.
    Horizontal two-finger scrolling selects and adjusts the slider under the
    pointer, or the last selected slider when not hovering one. It uses the same 100 ms idle delay as every other adjustment. Up/Down
    navigates sliders.
-   The interface, including Save, remains grayscale while rendering, except for the status dot at the bottom right.
-   Sliders keep their grayscale appearance. The bottom-right status dot is green when idle, orange while waiting for adjustments to settle, and red while rendering; the last known output size remains in the preview
+   The interface remains grayscale apart from the status dot and subtle blue-to-gold Warmth and green-to-magenta Tint tracks.
+   Sliders have thin gradient tracks, round thumbs and borderless editable numeric labels; their native AppKit interaction is unchanged. The bottom-right status dot is green when idle, orange while waiting for adjustments to settle, and red while rendering; the last known output size remains in the preview
    footer. **Undo / Redo** (⌘Z / ⇧⌘Z)
    remains keyboard-only and restores the previous/next complete editing state, including Basic and
    Advanced settings, graph edits, per-format output configurations and preset selections.

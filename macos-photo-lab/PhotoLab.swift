@@ -1362,7 +1362,7 @@ struct ContinuousSlider: NSViewRepresentable {
     func makeCoordinator()->Coordinator { Coordinator(self) }
     func makeNSView(context:Context)->SelectableNSSlider {
         let slider=SelectableNSSlider(value:value,minValue:range.lowerBound,maxValue:range.upperBound,target:context.coordinator,action:#selector(Coordinator.changed(_:)))
-        slider.isContinuous=true;slider.controlSize = .small;slider.trackFillColor=NSColor(white:0.58,alpha:1);slider.didSelect=onSelect
+        slider.isContinuous=true;slider.controlSize = .small;slider.setPalette(for:title);slider.didSelect=onSelect
         navigation.nativeRegions.register(title,view:slider)
         return slider
     }
@@ -1373,6 +1373,7 @@ struct ContinuousSlider: NSViewRepresentable {
         context.coordinator.parent=self
         navigation.nativeRegions.register(title,view:slider)
         slider.didSelect=onSelect
+        slider.setPalette(for:title)
         slider.minValue=range.lowerBound;slider.maxValue=range.upperBound
         if abs(slider.doubleValue-value)>1e-10 {slider.doubleValue=value}
     }
@@ -1424,20 +1425,27 @@ struct Knob: View {
         draft=formatted
     }
     var body: some View {
-        VStack(alignment:.leading, spacing:3) {
-            HStack { Text(title).font(.system(size:12,weight:.medium)).foregroundStyle(navigation.selected==title ? navigation.selectionColor:Color.primary); Spacer()
-                TextField(title,text:$draft).labelsHidden().textFieldStyle(.roundedBorder)
-                    .font(.system(size:11,design:.monospaced)).multilineTextAlignment(.trailing)
-                    .frame(width:wholeUnits ? 45:53).focused($editing)
+        VStack(alignment:.leading, spacing:1) {
+            HStack(spacing:4) {
+                Text(title)
+                    .font(.system(size:13,weight:.regular))
+                    .foregroundStyle(navigation.selected==title ? navigation.selectionColor:Color.secondary)
+                Spacer()
+                Button { navigation.select(title);value=defaultValue } label: {
+                    Image(systemName:"arrow.counterclockwise").font(.system(size:10,weight:.medium))
+                }.buttonStyle(.plain).foregroundStyle(abs(value-defaultValue)<0.000001 ? Color.secondary.opacity(0.45) : Color(white:0.72))
+                 .help("Reset "+title+" to its default")
+                 .accessibilityLabel("Reset "+title)
+                TextField(title,text:$draft).labelsHidden().textFieldStyle(.plain)
+                    .font(.system(size:13).monospacedDigit()).multilineTextAlignment(.trailing)
+                    .foregroundStyle(editing ? Color.primary:Color.secondary)
+                    .padding(.vertical,2)
+                    .background(editing ? Color.white.opacity(0.08):Color.clear,in:RoundedRectangle(cornerRadius:3))
+                    .frame(width:wholeUnits ? 43:53).focused($editing)
                     .onSubmit {commit();editing=false}
                     .onChange(of:editing){_,active in if active {navigation.select(title);draft=formatted} else {commit()}}
                     .accessibilityLabel(title+" value")
                 if !suffix.isEmpty {Text(suffix).font(.caption2).foregroundStyle(.secondary)}
-                Button { navigation.select(title);value=defaultValue } label: {
-                    Image(systemName:"arrow.counterclockwise").font(.system(size:11,weight:.medium))
-                }.buttonStyle(.plain).foregroundStyle(abs(value-defaultValue)<0.000001 ? Color.secondary : Color(white:0.72))
-                 .help("Reset "+title+" to its default")
-                 .accessibilityLabel("Reset "+title)
             }
             ContinuousSlider(value:$value,range:range,title:title,navigation:navigation,onSelect:{navigation.selectForClick(title)},onAdjust:{navigation.adjust(title,to:$0)}).frame(height:18).accessibilityLabel(title)
         }
