@@ -39,6 +39,13 @@ enum NativePipeline {
     static let srgb=CGColorSpace(name:CGColorSpace.sRGB)!
     static let linear=CGColorSpace(name:CGColorSpace.extendedLinearSRGB)!
     static let icc=CGColorSpace(name:CGColorSpace.sRGB)!.copyICCData()! as Data
+    private static let metalDevice=MTLCreateSystemDefaultDevice()
+    private static func makeContext(background:Bool)->CIContext {
+        let options:[CIContextOption:Any]=[.workingColorSpace:linear,.cacheIntermediates:false,.priorityRequestLow:background]
+        return metalDevice.map{CIContext(mtlDevice:$0,options:options)} ?? CIContext(options:options)
+    }
+    private static let interactiveContext=makeContext(background:false)
+    private static let backgroundContext=makeContext(background:true)
     static func data(_ b:PLBytes)throws->Data {
         guard let p=b.data,b.size>0 else {throw bridgeFailure()}
         defer {pl_free_bytes(b)}
@@ -138,7 +145,8 @@ enum NativePipeline {
               var hdr=CIImage(data:jpeg,options:[.expandToHDR:true]),
               let pq=CGColorSpace(name:CGColorSpace.itur_2100_PQ) else{throw nativeFailure("Cannot decode Ultra HDR renditions")}
         if !metadata.isEmpty {sdr=sdr.settingProperties(metadata);hdr=hdr.settingProperties(metadata)}
-        let ctx=MTLCreateSystemDefaultDevice().map{CIContext(mtlDevice:$0,options:[.workingColorSpace:linear])} ?? CIContext(options:[.workingColorSpace:linear])
+        let qos=Thread.current.qualityOfService
+        let ctx=(qos == .utility || qos == .background) ? backgroundContext:interactiveContext
         func peak(_ image:CIImage)->Float {
             let scale=min(1,640/image.extent.width),small=image.transformed(by:CGAffineTransform(scaleX:scale,y:scale)),rect=small.extent.integral
             let w=Int(rect.width),h=Int(rect.height)
@@ -150,16 +158,16 @@ enum NativePipeline {
         }
         guard peak(hdr)>1 else{throw nativeFailure("Image has no brighter-than-white HDR highlights")}
         let compression=CIImageRepresentationOption(rawValue:kCGImageDestinationLossyCompressionQuality as String)
-        let target=FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString+".heic")
-        defer {try? FileManager.default.removeItem(at:target)}
+        let output:Data
         if format=="heic_adaptive" {
-            try ctx.writeHEIFRepresentation(of:sdr,to:target,format:.RGBA8,colorSpace:srgb,options:[compression:quality,.hdrImage:hdr])
-            guard CIImage(contentsOf:target,options:[.auxiliaryHDRGainMap:true]) != nil else{throw nativeFailure("Adaptive HEIC lacks gain map")}
+            guard let data=ctx.heifRepresentation(of:sdr,format:.RGBA8,colorSpace:srgb,options:[compression:quality,.hdrImage:hdr]),
+                  CIImage(data:data,options:[.auxiliaryHDRGainMap:true]) != nil else{throw nativeFailure("Adaptive HEIC lacks gain map")}
+            output=data
         } else {
-            try ctx.writeHEIF10Representation(of:hdr,to:target,colorSpace:pq,options:[compression:quality])
+            output=try ctx.heif10Representation(of:hdr,colorSpace:pq,options:[compression:quality])
         }
-        guard let expanded=CIImage(contentsOf:target,options:[.expandToHDR:true]),expanded.extent==hdr.extent,peak(expanded)>1 else{throw nativeFailure("HEIC did not retain HDR")}
-        return try Data(contentsOf:target)
+        guard let expanded=CIImage(data:output,options:[.expandToHDR:true]),expanded.extent==hdr.extent,peak(expanded)>1 else{throw nativeFailure("HEIC did not retain HDR")}
+        return output
     }
 
     static func preset(settings:[String:Any],advanced:[String:Any],baseline:[String:Any])->[String:Any] {
@@ -188,15 +196,53 @@ enum NativePipeline {
 
 /// One instance per existing dedicated serial preview/export/thumbnail queue.
 /// No subprocesses, JSON-lines transport, or interpreter.
+enum PerformanceBudget {
+    static func exportWorkers(jobs:Int,cores:Int=ProcessInfo.processInfo.activeProcessorCount,memory:UInt64=ProcessInfo.processInfo.physicalMemory)->Int {
+        // RAW development holds full-resolution sensor and working buffers.
+        // Budget at least 8 GiB per concurrent RAW; leave CPU headroom for the viewer.
+        max(1,min(jobs,4,max(1,cores/4),max(1,Int(memory/(8*1024*1024*1024)))))
+    }
+    static func exportCPUThreads(workers:Int,cores:Int=ProcessInfo.processInfo.activeProcessorCount)->Int {
+        max(1,(cores-max(1,cores/4))/max(1,workers))
+    }
+}
+
+/// The coordinator waits off the main thread. Each operation gets its own
+/// native engine and a bounded CPU budget; results retain the drop order.
+enum BoundedBatch {
+    private final class Results<T>: @unchecked Sendable {
+        let lock=NSLock()
+        var values:[T?]
+        init(count:Int){values=Array(repeating:nil,count:count)}
+        func store(_ value:T,at index:Int){lock.lock();values[index]=value;lock.unlock()}
+    }
+    static func run<Input,Output>(_ items:[Input],workers:Int,work:@escaping(Input)->Output)->[Output] {
+        guard !items.isEmpty else{return []}
+        let queue=OperationQueue();queue.qualityOfService = .utility
+        queue.maxConcurrentOperationCount=max(1,workers)
+        let results=Results<Output>(count:items.count)
+        for (index,item) in items.enumerated() {
+            queue.addOperation{autoreleasepool{results.store(work(item),at:index)}}
+        }
+        queue.waitUntilAllOperationsAreFinished()
+        return results.values.compactMap{$0}
+    }
+}
+
 final class Worker {
     private let baseline:[String:Any]
+    private let cpuBudget:Int
     private var source:URL?
     private var raw:NativePixels?
     private var baselinePixels:NativePixels?
     private var edited:NativePixels?
     private var rawKey=Data(),baseKey=Data(),editKey=Data()
     private var width=0,height=0,edge=0,developMS=0
-    init(quality:QualityOfService = .userInitiated)throws {baseline=try NativePipeline.loadBaseline()}
+    init(quality:QualityOfService = .userInitiated,cpuBudget:Int?=nil)throws {
+        baseline=try NativePipeline.loadBaseline()
+        let cores=ProcessInfo.processInfo.activeProcessorCount
+        self.cpuBudget=cpuBudget ?? ((quality == .utility || quality == .background) ? max(1,cores/2):cores)
+    }
     private func size(_ url:URL)throws->Int64 {try FileManager.default.attributesOfItem(atPath:url.path)[.size] as? Int64 ?? 0}
     private func load(_ url:URL,options:[String:Any],edge:Int)throws {
         let start=now
@@ -246,6 +292,7 @@ final class Worker {
     }
 
     func request(_ q:[String:Any])throws->[String:Any] {
+        pl_set_cpu_budget(Int32(cpuBudget));defer{pl_set_cpu_budget(0)}
         let op=q["op"] as? String ?? "",advanced=dictionary(q,"advanced")
         let url=(q["path"] as? String).map{URL(fileURLWithPath:$0).standardizedFileURL} ?? source
         let preset=NativePipeline.preset(settings:dictionary(q,"settings"),advanced:advanced,baseline:baseline)
@@ -275,6 +322,7 @@ final class Worker {
     }
 
     func export(_ url:URL,preset:[String:Any],folder:URL,editor:Any,overwrite:[String:String]?=nil)throws->[String:Any] {
+        pl_set_cpu_budget(Int32(cpuBudget));defer{pl_set_cpu_budget(0)}
         let started=now,source=url.resolvingSymlinksInPath()
         let before=try size(source),format=preset["output_selection"] as? String ?? "jpeg_hdr"
         let (full,fw,fh)=try NativePipeline.develop(source,options:dictionary(preset,"raw_options"),edge:0)
@@ -299,7 +347,9 @@ final class Worker {
 }
 
 enum ExportPairWriter {
+    private static let publicationLock=NSLock()
     static func publish(source:URL,folder:URL,stem:String,ext:String,image:Data,overwrite:[String:String]?,sidecar:(String)throws->Data)throws->(URL,URL) {
+        publicationLock.lock();defer{publicationLock.unlock()}
         let fm=FileManager.default,folder=folder.resolvingSymlinksInPath()
         guard (try folder.resourceValues(forKeys:[.isDirectoryKey])).isDirectory==true else{throw nativeFailure("Choose an existing destination folder")}
         func pair(_ name:String)->(URL,URL){(folder.appendingPathComponent(name+ext),folder.appendingPathComponent(name+".photolab.json"))}

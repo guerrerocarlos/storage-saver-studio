@@ -100,7 +100,7 @@ final class Model: ObservableObject {
         // A new live-load revision invalidates any background response.
     }
     private func startBackgroundPreview() {
-        guard backgroundReady && !backgroundRendering else{return}
+        guard backgroundReady && !backgroundRendering && !exporting else{return}
         while !backgroundOrder.isEmpty {
             let id=backgroundOrder.removeFirst()
             guard let job=backgroundJobs.removeValue(forKey:id),id != filmstrip.selectedID else{continue}
@@ -1169,13 +1169,12 @@ final class Model: ObservableObject {
         exporting=true;status="Exporting selected output…"
         for job in jobs {filmstripThumbnails[job.id,default:FilmstripThumbnail()].renderState.exportActivity = .pending}
         exportQueue.async {
-            var failures:[String]=[]
-            var successful:[URL]=[]
-            do {
-                let worker=try Worker(quality:.utility)
-                for job in jobs {
+            let workers=PerformanceBudget.exportWorkers(jobs:jobs.count)
+            let threads=PerformanceBudget.exportCPUThreads(workers:workers)
+            let results=BoundedBatch.run(jobs,workers:workers){job -> Result<URL?,Error> in
                     DispatchQueue.main.async {self.filmstripThumbnails[job.id,default:FilmstripThumbnail()].renderState.exportActivity = .rendering}
                     do {
+                        let worker=try Worker(quality:.utility,cpuBudget:threads)
                         let editorSettings=try JSONSerialization.jsonObject(with:JSONEncoder().encode(job.snapshot))
                         var request:[String:Any]=["op":"export","path":job.source.path,"settings":job.snapshot.controls.dictionary,
                             "advanced":job.snapshot.advanced.dictionary,"destination":url.path,"editor_settings":editorSettings]
@@ -1183,7 +1182,6 @@ final class Model: ObservableObject {
                         let r=try worker.request(request)
                         let exportedURL=(r["file"] as? String).map{URL(fileURLWithPath:$0)}
                         let thumb=exportedURL.flatMap{thumbnailImage(url:$0)}
-                        if let exportedURL=exportedURL {successful.append(exportedURL)}
                         DispatchQueue.main.async {
                             if let photo=exportedURL,let path=r["sidecar"] as? String {
                                 self.exportSession.remember(source:job.source,folder:url,family:job.family,file:photo,sidecar:URL(fileURLWithPath:path))
@@ -1210,15 +1208,19 @@ final class Model: ObservableObject {
                             if let folder=r["folder"] as? String {self.lastOutput=URL(fileURLWithPath:folder)}
                             if let exportedURL=exportedURL {self.lastJPEG=exportedURL}
                         }
+                        return .success(exportedURL)
                     } catch {
-                        failures.append(job.source.lastPathComponent+": "+error.localizedDescription)
                         DispatchQueue.main.async {self.filmstripThumbnails[job.id,default:FilmstripThumbnail()].renderState.exportActivity=nil}
+                        return .failure(error)
                     }
-                }
-            } catch {failures.append(error.localizedDescription)}
-            let errors=failures,outputs=successful
+            }
+            let errors=zip(jobs,results).compactMap{job,result -> String? in
+                if case .failure(let error)=result {return job.source.lastPathComponent+": "+error.localizedDescription};return nil
+            }
+            let outputs=results.compactMap{try? $0.get()}
             DispatchQueue.main.async {
                 self.exporting=false
+                self.startBackgroundPreview()
                 for job in jobs {self.filmstripThumbnails[job.id,default:FilmstripThumbnail()].renderState.exportActivity=nil}
                 if !self.sizesPending && self.status != "Waiting for adjustments to settle…" {
                     self.status=errors.isEmpty ? (jobs.count==1 ? "Selected export verified":"\(outputs.count) photos exported") : "Export failed"
@@ -1251,14 +1253,6 @@ final class SliderNavigation:ObservableObject {
     let filmstripRegions=SliderHitRegions()
     let previewRegions=SliderHitRegions()
     private var monitor:Any?
-    var influence=0.0
-    private let groups=[["Saturation","Vibrance","Warmth offset","Tint offset"],
-        ["Exposure","Contrast","Highlights","Shadows"],
-        ["Tone curve strength","RGB transform strength","RGB residual limit"],
-        ["RAW exposure","Preserve highlights","Maximum adjustment","Wavelet noise threshold","Median filter passes","Red CA scale","Blue CA scale"],
-        ["Hue saturation","Hue luminance","Hue rotation"],["Sharpen","Smoothing"],
-        ["Highlight boost","Maximum headroom","RAW scene scale","Highlight threshold","Transition width"],
-        ["Target display peak","Gain map downsample","Gain map quality","Gain map gamma"]]
     private let basic=["Exposure","Contrast","Highlights","Shadows","Saturation","Vibrance","Warmth offset","Tint offset"]
     private let expert=["Tone curve strength","RGB transform strength","RGB residual limit","RAW exposure","Preserve highlights","Maximum adjustment","Wavelet noise threshold","Median filter passes","Red CA scale","Blue CA scale","Hue saturation","Hue luminance","Hue rotation","Sharpen","Smoothing"]
     var order:[String] {(adjustmentsVisible ? basic+expert:[])+outputNames+(graphInfluenceVisible ? ["Neighbor influence"]:[])}
@@ -1269,19 +1263,7 @@ final class SliderNavigation:ObservableObject {
     func adjust(_ name:String,to requested:Double) {
         guard let entry=entries[name] else{return}
         let value=max(entry.range.lowerBound,min(entry.range.upperBound,requested))
-        let width=entry.range.upperBound-entry.range.lowerBound
-        let delta=(value-entry.get())/max(width,1e-12)
         entry.set(value)
-        guard influence>0,abs(delta)>1e-12,name != "Neighbor influence",
-              let group=groups.first(where:{$0.contains(name)}),let center=group.firstIndex(of:name) else{return}
-        for (i,other) in group.enumerated() where other != name && order.contains(other) {
-            guard let target=entries[other] else{continue}
-            let w=NeighborInfluence.weight(distance:abs(i-center),amount:influence)
-            if w>0 {
-                let new=target.get()+delta*w*(target.range.upperBound-target.range.lowerBound)
-                target.set(max(target.range.lowerBound,min(target.range.upperBound,new)))
-            }
-        }
     }
     func select(_ name:String) {if selected != name {selected=name}}
     /// A first mouse-down only selects; a subsequent mouse-down can track.
@@ -1552,12 +1534,11 @@ struct ContentView: View {
          .onReceive(NotificationCenter.default.publisher(for:NSWindow.didEnterFullScreenNotification)){m.presentationDidEnterNative($0)}
          .onReceive(NotificationCenter.default.publisher(for:NSWindow.didExitFullScreenNotification)){m.presentationDidExitNative($0)}
          .onChange(of:m.historyRevision){_,_ in graphRevision+=1}
-         .onChange(of:m.advanced.neighborInfluence){_,v in navigation.influence=v ?? 0}
          .environmentObject(navigation)
          .focusedSceneObject(m)
          .onReceive(Timer.publish(every:2,on:.main,in:.common).autoconnect()){_ in m.checkMissingPhotos()}
          .onReceive(NotificationCenter.default.publisher(for:NSApplication.willTerminateNotification)){_ in m.flushSettings()}
-         .onAppear { m.start(); m.installSpaceMonitor();m.installHistoryMonitor();navigation.install();updateOutputNavigation();navigation.influence=m.advanced.neighborInfluence ?? 0 }
+         .onAppear { m.start(); m.installSpaceMonitor();m.installHistoryMonitor();navigation.install();updateOutputNavigation() }
          .onDisappear { m.removeSpaceMonitor();m.removeHistoryMonitor(); navigation.remove() }
          .alert("Storage Saver Studio",isPresented:Binding(get:{m.error != nil},set:{if !$0 {m.error=nil}})) { Button("OK"){m.error=nil} } message:{Text(m.error ?? "")}
     }
@@ -2239,7 +2220,7 @@ struct BaselineEditor: View {
             let lower=i==0 ? 0 : draft.toneIn![i-1]+1e-9
             let upper=i==draft.toneIn!.count-1 ? 1 : draft.toneIn![i+1]-1e-9
             draft.toneIn![i]=max(lower,min(upper,unscaleX(x)))
-            draft.toneOut=NeighborInfluence.moveCurve(draft.toneOut!,index:i,to:y,amount:navigation.influence)
+            draft.toneOut=NeighborInfluence.moveCurve(draft.toneOut!,index:i,to:y,amount:influence)
         } else {
             draft.coefficients![id.row][id.channel]=max(-10,min(10,(2*y-1)*rgbRange))
         }
@@ -2247,7 +2228,7 @@ struct BaselineEditor: View {
     func increment(_ amount:Double) {
         guard hovering,let id=activeSelection else{return}
         if tab==0 {
-            draft.toneOut=NeighborInfluence.moveCurve(draft.toneOut!,index:id.row,to:draft.toneOut![id.row]+amount*0.0025,amount:navigation.influence)
+            draft.toneOut=NeighborInfluence.moveCurve(draft.toneOut!,index:id.row,to:draft.toneOut![id.row]+amount*0.0025,amount:influence)
         }
         else { draft.coefficients![id.row][id.channel]=max(-10,min(10,draft.coefficients![id.row][id.channel]+amount*rgbRange/250)) }
     }
@@ -2279,7 +2260,7 @@ struct BaselineEditor: View {
                     Spacer(minLength:6)
                     Knob(title:"Neighbor influence",value:$influence,range:0...1)
                         .frame(width:200)
-                        .help("Spread movement into adjacent luminance points and nearby sliders")
+                        .help("Spread movement into adjacent luminance curve points only")
                         .onAppear{navigation.graphInfluenceVisible=true}
                         .onDisappear{navigation.graphInfluenceVisible=false;navigation.repairSelection()}
                     Picker("Input scale",selection:$logarithmic){

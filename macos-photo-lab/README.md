@@ -102,17 +102,16 @@ the underlying pipeline. No network requests are made by the app.
    Curve marks persist across restarts and reset when loading/saving a preset or resetting settings. The grayscale chrome does not alter
    preview pixels; RGB graphs use neutral solid/dashed/dotted lines.
 3. Open the inline luminance graph to adjust **Neighbor influence**; the
-   control is visible only there, never in the RGB graph/sidebar. Movement
-   affects nearby sliders within their logical section by relative range
-   and falloff, and the graph spreads luminance output changes across
-   adjacent points. Zero is independent; at higher settings the radius and
+   control is visible only there, never in the RGB graph/sidebar. It spreads
+   luminance output changes across adjacent curve points only; every other
+   adjustment slider remains independent. Zero is independent; at higher settings the radius and
    weight increase. RGB coefficients remain independent. The graph uses
    direct values only; previous Bézier edits are baked to direct samples
    on migration. Editing resets do not propagate.
 4. A dedicated user-initiated native preview queue caches RAW development at up to
    1440 pixels and reuses styled pixels for encoder-only changes. Full export
    and preset compilation use independent lower-priority native engine instances
-   and queues, so they do not block subsequent previews. The filmstrip uses separate low-priority thumbnail and full-size edited-preview workers for queued RAWs; switching photos during export does not change the exported source. Preference writes
+   and queues, so they do not block subsequent previews. Metal compute accelerates Lanczos resizing, tone and RGB curves, relative light, OKLab saturation/hue, detail filtering and HDR pixel generation. Shared reusable buffers avoid unnecessary CPU/GPU copies on Apple Silicon; CPU fallback preserves the same operations when Metal is unavailable (or `SSS_DISABLE_METAL=1` is set). HDR HEIC reuses Core Image contexts and encodes in memory. The filmstrip uses separate low-priority thumbnail and full-size edited-preview workers for queued RAWs; background filmstrip renders yield to batch exports. Switching photos during export does not change the exported source. Preference writes
    coalesce on a utility queue; unchanged preview images are not reassigned
    to AppKit on each slider update. All slider
    changes start a render only after 100 uninterrupted milliseconds without another
@@ -127,7 +126,7 @@ the underlying pipeline. No network requests are made by the app.
    The compact toolbar is ordered Format, Resolution, HDR Display, panel selector, Export; Export receives startup keyboard focus. The codec row
    exposes actual encoder controls: SDR HEIC (x265) supports all ten
    speed presets, psnr/ssim/grain/fastdecode tuning, optional TU intra depth
-   and complexity, 4:2:0/4:2:2/4:4:4 and codec lossless mode; JPEG supports
+   and complexity, 4:2:0/4:2:2/4:4:4 and codec lossless mode. x265's worker pool and LibRaw's OpenMP work are sized to the CPU budget rather than restricted to one worker. JPEG supports
    optimized Huffman tables and progressive scans (side by side as Opt. and Prog. in Format, with full-name tooltips). Ultra HDR uses
    Realtime/Best quality, and Apple HDR HEIC uses its automatic encoder
    (not x265). These settings are saved per output format. Lossless HEVC
@@ -153,7 +152,11 @@ the underlying pipeline. No network requests are made by the app.
 6. **Export** or **⌘S** opens a native destination-folder picker on the
    first save of the app session. Subsequent saves reuse that folder;
    if all photos are selected with ⌘A, ⌘S exports every selected photo
-   using its own edits or the latest active edits for unopened photos.
+   using its own edits or the latest active edits for unopened photos. Batch
+   exports (including the CLI) run concurrently, with up to four workers
+   bounded by CPU count and physical memory; an 8-core, 16 GiB Mac runs up to
+   two exports at a time. Each worker receives a share of the background CPU
+   budget, reserving headroom for live editing. Paired file publication is serialized.
    **⌘⇧S** (Export As) chooses a folder again. Export
    writes exactly two files directly into the selected folder: for a source
    `IMG_1234.CR3`, the selected image is `IMG_1234.jpg` or `IMG_1234.heic`,

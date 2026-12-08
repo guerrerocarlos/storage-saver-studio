@@ -1,6 +1,7 @@
 import Foundation
 import CoreImage
 import ImageIO
+import Metal
 
 @main struct NativePipelineTests {
     private final class BackgroundResult: @unchecked Sendable {
@@ -17,6 +18,25 @@ import ImageIO
         let advanced:[String:Any]=["baseline_profile":"default","output_selection":"jpeg_hdr","export_options":["jpeg_quality":50,"heic_quality":50,"heic_bit_depth":10,"heic_chroma":"420"],"hdr_options":["scene_scale":4,"headroom":4,"threshold":0.3,"transition":0.2]]
         let preset=NativePipeline.preset(settings:["hdr":1],advanced:advanced,baseline:baseline)
         let styled=try raw.styled(preset,stage:0).styled(preset,stage:1)
+        if MTLCreateSystemDefaultDevice() != nil,ProcessInfo.processInfo.environment["SSS_DISABLE_METAL"]==nil {
+            precondition(pl_metal_available() != 0,"Metal shaders must compile on a supported Mac")
+            var rich=preset
+            rich["live_light"]=["exposure":0.35,"contrast":0.1,"highlights":-0.2,"shadows":0.15,"warmth":0.1,"tint":-0.1]
+            rich["slider_approximation"]=["saturation_response":1.2,"vibrance_response":0.9]
+            rich["detail_options"]=["sharpen":0.4,"smooth":0.1]
+            rich["hue_adjustments"]=["saturation":Array(repeating:0.1,count:12),"luminance":Array(repeating:0.01,count:12),"shift":Array(repeating:8.0,count:12)]
+            let before=pl_metal_dispatch_count()
+            let gpu=try raw.resized(256,192).styled(rich,stage:0).styled(rich,stage:1)
+            let gpuRGB=try NativePipeline.data(pl_rgb8(gpu.pointer,0))
+            precondition(pl_metal_dispatch_count()>=before+5,"Resize, baseline, edit and detail must execute Metal kernels")
+            pl_set_cpu_only(1)
+            let cpu=try raw.resized(256,192).styled(rich,stage:0).styled(rich,stage:1)
+            let cpuRGB=try NativePipeline.data(pl_rgb8(cpu.pointer,0))
+            pl_set_cpu_only(0)
+            let maxError=zip(gpuRGB,cpuRGB).map{abs(Int($0)-Int($1))}.max() ?? 0
+            precondition(maxError<=2,"Metal and CPU adjustments differ by more than two 8-bit levels")
+            print("Metal resize, tone, color, light and detail verified; maximum CPU/GPU RGB difference: \(maxError)")
+        }
         var narrow=preset
         narrow["tone_in"]=[0.0,0.09283122420310974,0.09283122520310974,1.0]
         narrow["tone_out"]=[0.0,0.05,0.1,1.0]
@@ -25,8 +45,10 @@ import ImageIO
         let edited=try raw.styled(brighter,stage:0).styled(brighter,stage:1)
         let originalPNG=try NativePipeline.neutral(styled),editedPNG=try NativePipeline.neutral(edited);precondition(originalPNG != editedPNG)
         for format in ["jpeg_sdr","jpeg_hdr","heic_sdr","heic_adaptive","heic_pq"] {
+            let before=pl_metal_dispatch_count()
             let (bytes,actual)=try NativePipeline.encode(raw:raw,styled:styled,preset:preset,format:format,allowFallback:false)
             precondition(actual==format)
+            if format=="jpeg_hdr",pl_metal_available() != 0 {precondition(pl_metal_dispatch_count()>before,"HDR generation must execute on Metal")}
             guard let src=CGImageSourceCreateWithData(bytes as CFData,nil),
                   let props=CGImageSourceCopyPropertiesAtIndex(src,0,nil) as? [String:Any] else{fatalError("Unreadable "+format)}
             precondition((props[kCGImagePropertyPixelWidth as String] as? Int)==320)
@@ -50,6 +72,15 @@ import ImageIO
         _=try ExportPairWriter.publish(source:source,folder:tmp,stem:"test",ext:".jpg",image:Data([6]),overwrite:["file":first.0.lastPathComponent,"sidecar":first.1.lastPathComponent]){_ in Data([7])}
         let firstBytes=try Data(contentsOf:first.0),secondBytes=try Data(contentsOf:second.0),sourceBytes=try Data(contentsOf:source)
         precondition(firstBytes==Data([6]) && secondBytes==Data([4]) && sourceBytes==Data([1]))
+        precondition(PerformanceBudget.exportWorkers(jobs:10,cores:8,memory:16*1024*1024*1024)==2)
+        precondition(PerformanceBudget.exportWorkers(jobs:10,cores:8,memory:8*1024*1024*1024)==1)
+        precondition(PerformanceBudget.exportCPUThreads(workers:2,cores:8)==3)
+        let concurrent=BoundedBatch.run(Array(0..<4),workers:2){n in
+            try! ExportPairWriter.publish(source:source,folder:tmp,stem:"parallel",ext:".jpg",image:Data([UInt8(n)]),overwrite:nil){_ in Data([9])}
+        }
+        precondition(Set(concurrent.map{$0.0}).count==4 && Set(concurrent.map{$0.1}).count==4)
+        for (n,pair) in concurrent.enumerated(){let payload=try Data(contentsOf:pair.0);precondition(payload==Data([UInt8(n)]))}
+        print("Bounded parallel exports and collision-safe publication verified")
         print("Native adjustments, dimensions, five codecs, and export collision/overwrite safety verified")
         if let path=ProcessInfo.processInfo.environment["PHOTO_LAB_TEST_RAW"] {
             try awaitBackground {
@@ -62,6 +93,7 @@ import ImageIO
             let second=try worker.request(["op":"preview","path":path,"advanced":options,"settings":edited])
             precondition(second["image"] is Data && second["development_cached"] as? Bool==true)
             precondition(first["image"] as? Data != second["image"] as? Data)
+            print("Real preview timing: \(second["ms"] ?? "?") ms (encode \(second["encode_ms"] ?? "?") ms), Metal dispatches: \(pl_metal_dispatch_count())")
             print("Real LibRaw source, neutral comparison, edited native preview and development reuse verified")
             }
         }

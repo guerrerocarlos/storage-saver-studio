@@ -12,11 +12,18 @@
 #include <stdexcept>
 #include <setjmp.h>
 #include <dispatch/dispatch.h>
+#include "NativeMetal.h"
+#include <thread>
+#include <dlfcn.h>
 
 struct RGB { float r,g,b; };
-struct PLImage { int w,h; std::vector<RGB> pixels; PLImage(int w,int h):w(w),h(h),pixels(size_t(w)*h){} };
+struct PLImage { int w,h; PixelStorage<RGB> pixels; PLImage(int w,int h):w(w),h(h),pixels(size_t(w)*h){} };
 static thread_local std::string lastError;
 extern "C" const char *pl_error(){return lastError.c_str();}
+extern "C" int pl_metal_available(){return metal().available();}
+extern "C" unsigned long long pl_metal_dispatch_count(){return metalDispatches.load();}
+extern "C" void pl_set_cpu_only(int enabled){cpuOnly=enabled!=0;}
+extern "C" void pl_set_cpu_budget(int threads){cpuBudget=threads;}
 extern "C" void pl_release(PLImage *p){delete p;}
 extern "C" void pl_free_bytes(PLBytes b){free(b.data);}
 extern "C" int pl_width(const PLImage *p){return p?p->w:0;}
@@ -41,7 +48,24 @@ static float interp(const std::vector<double>& a,const std::vector<double>& b,do
 static float hueValue(const std::vector<float>& v,float angle){if(v.empty())return 0;float pos=(angle<0?angle+2*M_PI:angle)*v.size()/(2*M_PI);int i=int(pos)%v.size();float f=pos-floorf(pos);return v[i]*(1-f)+v[(i+1)%v.size()]*f;}
 static std::vector<double> curveArray(id v){std::vector<double> a;if([v isKindOfClass:[NSArray class]])for(id x in v)a.push_back([x doubleValue]);return a;}
 static bool any(const std::vector<float>& v){return std::any_of(v.begin(),v.end(),[](float x){return x!=0;});}
-static void rows(int h,void (^f)(int)){dispatch_apply(h,dispatch_get_global_queue(qos_class_self() == QOS_CLASS_UTILITY || qos_class_self() == QOS_CLASS_BACKGROUND ? QOS_CLASS_UTILITY : QOS_CLASS_USER_INITIATED,0),^(size_t y){f(int(y));});}
+static int cpuThreads(){
+    int cores=std::max(1u,std::thread::hardware_concurrency());
+    return std::clamp(cpuBudget>0?cpuBudget:(backgroundQoS()?std::max(1,cores/2):cores),1,cores);
+}
+static void rows(int h,void (^f)(int)){
+    int workers=std::min(h,cpuThreads());
+    if(workers<=1){for(int y=0;y<h;y++)f(y);return;}
+    dispatch_apply(workers,dispatch_get_global_queue(backgroundQoS()?QOS_CLASS_UTILITY:QOS_CLASS_USER_INITIATED,0),^(size_t i){
+        for(int y=int(i)*h/workers;y<int(i+1)*h/workers;y++)f(y);
+    });
+}
+static void configureLibRawThreads(){
+    // LibRaw is OpenMP-enabled in the bundled Homebrew build. Its OpenMP
+    // control variable is local to this calling thread, not process-global.
+    using SetThreads=void(*)(int);
+    static auto setThreads=(SetThreads)dlsym(RTLD_DEFAULT,"omp_set_num_threads");
+    if(setThreads)setThreads(cpuThreads());
+}
 static int even(double n,int cap){return std::max(2,std::min(int(2*nearbyint(n/2)),cap/2*2));}
 // Separable Lanczos-3 with antialiasing for downsampling.
 struct Weight{int index;float w;};
@@ -50,16 +74,27 @@ static std::vector<std::vector<Weight>> weights(int a,int b){
     auto sinc=[](double x){return fabs(x)<1e-9?1.:sin(M_PI*x)/(M_PI*x);};
     for(int j=0;j<b;j++){double center=(j+.5)*scale-.5,sum=0;for(int i=std::max(0,int(ceil(center-3*filter)));i<=std::min(a-1,int(floor(center+3*filter)));i++){double x=(i-center)/filter,v=sinc(x)*sinc(x/3);map[j].push_back({i,float(v)});sum+=v;}for(auto &w:map[j])w.w/=sum;}return map;
 }
+static bool metalResize(const PLImage *src,PLImage *dst,const std::vector<std::vector<Weight>>& map,bool vertical) {
+    auto a=src->pixels.buffer(),b=dst->pixels.buffer();if(!a||!b||cpuOnly)return false;
+    std::vector<uint32_t> offsets{0};std::vector<Weight> flat;
+    for(auto &row:map){flat.insert(flat.end(),row.begin(),row.end());offsets.push_back((uint32_t)flat.size());}
+    auto o=inputBuffer(offsets.data(),offsets.size()*sizeof(uint32_t)),v=inputBuffer(flat.data(),flat.size()*sizeof(Weight));
+    if(!o||!v)return false;
+    struct {uint32_t srcW,dstW,dstH,vertical;} params{(uint32_t)src->w,(uint32_t)dst->w,(uint32_t)dst->h,(uint32_t)vertical};
+    return metal().run(@"resizePass",dst->pixels.size(),^(id<MTLComputeCommandEncoder> e){
+        [e setBuffer:a offset:0 atIndex:0];[e setBuffer:b offset:0 atIndex:1];[e setBuffer:o offset:0 atIndex:2];[e setBuffer:v offset:0 atIndex:3];[e setBytes:&params length:sizeof(params) atIndex:4];
+    });
+}
 static PLImage *resizeImage(const PLImage *src,int w,int h){
     if(w==src->w&&h==src->h)return new PLImage(*src);
     auto wx=weights(src->w,w),wy=weights(src->h,h);auto tmp=std::make_unique<PLImage>(w,src->h);auto out=std::make_unique<PLImage>(w,h);auto t=tmp.get();auto o=out.get();
-    rows(src->h,^(int y){for(int x=0;x<w;x++){RGB v{};for(auto k:wx[x]){auto p=src->pixels[size_t(y)*src->w+k.index];v.r+=p.r*k.w;v.g+=p.g*k.w;v.b+=p.b*k.w;}t->pixels[size_t(y)*w+x]=v;}});
-    rows(h,^(int y){for(int x=0;x<w;x++){RGB v{};for(auto k:wy[y]){auto p=t->pixels[size_t(k.index)*w+x];v.r+=p.r*k.w;v.g+=p.g*k.w;v.b+=p.b*k.w;}o->pixels[size_t(y)*w+x]={clip(v.r),clip(v.g),clip(v.b)};}});return out.release();
+    if(!metalResize(src,t,wx,false)) rows(src->h,^(int y){for(int x=0;x<w;x++){RGB v{};for(auto k:wx[x]){auto p=src->pixels[size_t(y)*src->w+k.index];v.r+=p.r*k.w;v.g+=p.g*k.w;v.b+=p.b*k.w;}t->pixels[size_t(y)*w+x]=v;}});
+    if(!metalResize(t,o,wy,true)) rows(h,^(int y){for(int x=0;x<w;x++){RGB v{};for(auto k:wy[y]){auto p=t->pixels[size_t(k.index)*w+x];v.r+=p.r*k.w;v.g+=p.g*k.w;v.b+=p.b*k.w;}o->pixels[size_t(y)*w+x]={clip(v.r),clip(v.g),clip(v.b)};}});return out.release();
 }
 extern "C" PLImage *pl_resize(const PLImage *p,int w,int h){try{if(!p||w<2||h<2)throw std::runtime_error("Invalid dimensions");return resizeImage(p,w,h);}catch(const std::exception&e){lastError=e.what();return nullptr;}}
 extern "C" PLImage *pl_develop(const char *path,const char *options,int edge,int *fw,int *fh){
     @autoreleasepool{try{
-        NSDictionary *d=json(options);auto rawOwner=std::make_unique<LibRaw>();auto &raw=*rawOwner;checkRaw(raw.open_file(path));auto &p=raw.imgdata.params;
+        configureLibRawThreads();NSDictionary *d=json(options);auto rawOwner=std::make_unique<LibRaw>();auto &raw=*rawOwner;checkRaw(raw.open_file(path));auto &p=raw.imgdata.params;
         NSString *wb=str(d,@"wb",@"camera");p.use_camera_wb=[wb isEqual:@"camera"];p.use_auto_wb=[wb isEqual:@"auto"];p.output_color=1;p.gamm[0]=1;p.gamm[1]=1;p.output_bps=16;p.no_auto_bright=!num(d,@"auto_bright");p.highlight=num(d,@"highlight_mode",2);p.fbdd_noiserd=num(d,@"fbdd");p.med_passes=num(d,@"median");p.threshold=num(d,@"noise");p.user_qual=num(d,@"demosaic",-1);p.adjust_maximum_thr=num(d,@"raw_maximum",.75);p.aber[0]=num(d,@"ca_red",1);p.aber[2]=num(d,@"ca_blue",1);p.exp_shift=exp2(num(d,@"raw_ev"));p.exp_correc=num(d,@"raw_ev")!=0;p.exp_preser=num(d,@"raw_preserve");
         auto sizes=raw.imgdata.sizes;checkRaw(raw.unpack());checkRaw(raw.dcraw_process());int status=0;std::unique_ptr<libraw_processed_image_t,decltype(&LibRaw::dcraw_clear_mem)> bitmap(raw.dcraw_make_mem_image(&status),LibRaw::dcraw_clear_mem);checkRaw(status);
         if(!bitmap||bitmap->type!=LIBRAW_IMAGE_BITMAP||bitmap->colors!=3||bitmap->bits!=16)throw std::runtime_error("Expected 16-bit RGB LibRaw image");
@@ -72,6 +107,34 @@ extern "C" PLImage *pl_develop(const char *path,const char *options,int edge,int
 }
 extern "C" PLBytes pl_thumbnail(const char *path){try{auto owner=std::make_unique<LibRaw>();auto &r=*owner;checkRaw(r.open_file(path));checkRaw(r.unpack_thumb());int err=0;std::unique_ptr<libraw_processed_image_t,decltype(&LibRaw::dcraw_clear_mem)> im(r.dcraw_make_mem_thumb(&err),LibRaw::dcraw_clear_mem);checkRaw(err);if(!im||im->type!=LIBRAW_IMAGE_JPEG)return {};return bytes(im->data,im->data_size);}catch(const std::exception&e){lastError=e.what();return {};}}
 extern "C" PLBytes pl_rgb8(const PLImage *p,int encode){try{std::vector<unsigned char> b(p->pixels.size()*3);auto q=b.data();rows(p->h,^(int y){for(int x=0;x<p->w;x++){size_t i=size_t(y)*p->w+x;auto v=encode?gam(p->pixels[i]):p->pixels[i];q[3*i]=lrintf(clip(v.r)*255);q[3*i+1]=lrintf(clip(v.g)*255);q[3*i+2]=lrintf(clip(v.b)*255);}});return bytes(b.data(),b.size());}catch(const std::exception&e){lastError=e.what();return {};}}
+static bool metalBaseline(const PLImage *src,PLImage *dst,const std::vector<double>& x,const std::vector<double>& y,const std::vector<RGB>& matrix,const std::vector<float>& hue,float tone,float strength,float limit) {
+    auto a=src->pixels.buffer(),b=dst->pixels.buffer();if(!a||!b||cpuOnly)return false;
+    struct Knot{float x,y;};std::vector<Knot> knots;
+    for(size_t i=0;i<x.size();i++){
+        float k=x[i];if(i&&k<=knots.back().x)return false; // Preserve double precision for unusually close knots.
+        knots.push_back({k,(float)y[i]});
+    }
+    auto k=inputBuffer(knots.data(),knots.size()*sizeof(Knot)),c=inputBuffer(matrix.data(),matrix.size()*sizeof(RGB)),h=inputBuffer(hue.data(),hue.size()*sizeof(float));
+    if(!k||!c||!h)return false;
+    struct {uint32_t count,knots,hueCount;float tone,strength,limit;} p{(uint32_t)src->pixels.size(),(uint32_t)knots.size(),(uint32_t)hue.size(),tone,strength,limit};
+    return metal().run(@"baseline",src->pixels.size(),^(id<MTLComputeCommandEncoder> e){
+        [e setBuffer:a offset:0 atIndex:0];[e setBuffer:b offset:0 atIndex:1];[e setBuffer:k offset:0 atIndex:2];[e setBuffer:c offset:0 atIndex:3];[e setBuffer:h offset:0 atIndex:4];[e setBytes:&p length:sizeof(p) atIndex:5];
+    });
+}
+struct GPUEditParams {uint32_t count,ns,nl,nr;float ev,wr,wg,wb,shadow,highlight,contrast,sat,vib;};
+static bool metalEdit(const PLImage *src,PLImage *dst,GPUEditParams p,const std::vector<float>& hs,const std::vector<float>& hl,const std::vector<float>& hr) {
+    auto a=src->pixels.buffer(),b=dst->pixels.buffer();if(!a||!b||cpuOnly)return false;
+    auto s=inputBuffer(hs.data(),hs.size()*sizeof(float)),l=inputBuffer(hl.data(),hl.size()*sizeof(float)),r=inputBuffer(hr.data(),hr.size()*sizeof(float));
+    if(!s||!l||!r)return false;
+    return metal().run(@"edit",src->pixels.size(),^(id<MTLComputeCommandEncoder> e){
+        [e setBuffer:a offset:0 atIndex:0];[e setBuffer:b offset:0 atIndex:1];[e setBuffer:s offset:0 atIndex:2];[e setBuffer:l offset:0 atIndex:3];[e setBuffer:r offset:0 atIndex:4];[e setBytes:&p length:sizeof(p) atIndex:5];
+    });
+}
+static bool metalDetail(const PLImage *src,PLImage *dst,float amount) {
+    auto a=src->pixels.buffer(),b=dst->pixels.buffer();if(!a||!b||cpuOnly)return false;
+    struct {uint32_t w,h;float amount;} p{(uint32_t)src->w,(uint32_t)src->h,amount};
+    return metal().run(@"detail",src->pixels.size(),^(id<MTLComputeCommandEncoder> e){[e setBuffer:a offset:0 atIndex:0];[e setBuffer:b offset:0 atIndex:1];[e setBytes:&p length:sizeof(p) atIndex:2];});
+}
 extern "C" PLImage *pl_style(const PLImage *src,const char *preset,int stage){
     @autoreleasepool{try{NSDictionary *p=json(preset);auto out=std::make_unique<PLImage>(src->w,src->h);auto o=out.get();
         if(stage==0){
@@ -79,13 +142,14 @@ extern "C" PLImage *pl_style(const PLImage *src,const char *preset,int stage){
             if(NSArray *bezier=p[@"tone_bezier"]){if(bezier.count==x.size()-1){std::vector<double> bx,by;for(size_t i=0;i+1<x.size();i++){auto c=arr(bezier[i]);if(c.size()!=4)throw std::runtime_error("Invalid Bezier curve");for(int j=0;j<64;j++){double t=j/64.,u=1-t;bx.push_back(u*u*u*x[i]+3*u*u*t*(x[i]+(x[i+1]-x[i])*c[0])+3*u*t*t*(x[i]+(x[i+1]-x[i])*c[2])+t*t*t*x[i+1]);by.push_back(u*u*u*y[i]+3*u*u*t*c[1]+3*u*t*t*c[3]+t*t*t*y[i+1]);}}bx.push_back(x.back());by.push_back(y.back());x=bx;y=by;}}
             std::vector<RGB> coeff;for(id row in p[@"color_coefficients"]){auto v=arr(row);if(v.size()!=3)throw std::runtime_error("Invalid RGB matrix");coeff.push_back({v[0],v[1],v[2]});}if(coeff.size()!=13)throw std::runtime_error("Invalid RGB matrix");
             float tone=num(p,@"tone_strength",1),strength=num(p,@"color_strength",1),limit=num(p,@"residual_limit",.18);auto hue=arr(dict(p,@"chroma_refinement")[@"hue_gains"]);
-            rows(src->h,^(int j){for(int i=0;i<src->w;i++){size_t n=size_t(j)*src->w+i;auto a=src->pixels[n];float l=lum(a),target=std::max(0.f,l+(interp(x,y,l)-l)*tone);auto b=gam(mul(a,l>1e-7?target/l:0));l=lum(b);float r=b.r-l,g=b.g-l,bl=b.b-l;float f[13]={1,l,l*l,r,g,bl,r*l,g*l,bl*l,r*r,g*g,bl*bl,r*bl};RGB d{};for(int k=0;k<13;k++){d.r+=f[k]*coeff[k].r;d.g+=f[k]*coeff[k].g;d.b+=f[k]*coeff[k].b;}b={clip(b.r+clip(d.r*strength,-limit,limit)),clip(b.g+clip(d.g*strength,-limit,limit)),clip(b.b+clip(d.b*strength,-limit,limit))};if(!hue.empty()){auto z=lab(b);float c=hypotf(z.g,z.b),gain=1+(hueValue(hue,atan2f(z.b,z.g))-1)*clip((c-.012f)/.035f);z.g*=gain;z.b*=gain;b=unlab(z);}o->pixels[n]=b;}});
+            if(!metalBaseline(src,o,x,y,coeff,hue,tone,strength,limit)) rows(src->h,^(int j){for(int i=0;i<src->w;i++){size_t n=size_t(j)*src->w+i;auto a=src->pixels[n];float l=lum(a),target=std::max(0.f,l+(interp(x,y,l)-l)*tone);auto b=gam(mul(a,l>1e-7?target/l:0));l=lum(b);float r=b.r-l,g=b.g-l,bl=b.b-l;float f[13]={1,l,l*l,r,g,bl,r*l,g*l,bl*l,r*r,g*g,bl*bl,r*bl};RGB d{};for(int k=0;k<13;k++){d.r+=f[k]*coeff[k].r;d.g+=f[k]*coeff[k].g;d.b+=f[k]*coeff[k].b;}b={clip(b.r+clip(d.r*strength,-limit,limit)),clip(b.g+clip(d.g*strength,-limit,limit)),clip(b.b+clip(d.b*strength,-limit,limit))};if(!hue.empty()){auto z=lab(b);float c=hypotf(z.g,z.b),gain=1+(hueValue(hue,atan2f(z.b,z.g))-1)*clip((c-.012f)/.035f);z.g*=gain;z.b*=gain;b=unlab(z);}o->pixels[n]=b;}});
         }else{
             auto l=dict(p,@"live_light"),s=dict(p,@"slider_approximation"),h=dict(p,@"hue_adjustments"),d=dict(p,@"detail_options");
             float ev=exp2(num(l,@"exposure")),wr=exp2(num(l,@"warmth")*.45),wg=exp2(-num(l,@"tint")*.35),wb=exp2(-num(l,@"warmth")*.45),shadow=num(l,@"shadows"),highlight=num(l,@"highlights"),contrast=1+num(l,@"contrast"),sat=num(s,@"saturation_response")*.16,vib=num(s,@"vibrance_response")*.26,detail=num(d,@"sharpen")-num(d,@"smooth");
             auto hs=arr(h[@"saturation"]),hl=arr(h[@"luminance"]),hr=arr(h[@"shift"]);bool hues=any(hs)||any(hl)||any(hr);
-            rows(src->h,^(int j){for(int i=0;i<src->w;i++){size_t n=size_t(j)*src->w+i;auto a=mul(lin(src->pixels[n]),ev);a={a.r*wr,a.g*wg,a.b*wb};float lum0=lum(a),x=clip(lum0),target=lum0*exp2f(shadow*powf(1-x,3)+highlight*x*x);target=.18f*powf(std::max(target/.18f,1e-7f),contrast);auto b=gam(mul(a,lum0>1e-7?target/lum0:0));if(sat||vib){auto z=lab(b);float c=hypotf(z.g,z.b),factor=1+clip(c/.018f)*(sat+vib*clip(1-c/.20f));z.g*=factor;z.b*=factor;b=unlab(z);}if(hues){auto z=lab(b);float c=hypotf(z.g,z.b),angle=atan2f(z.b,z.g),gate=clip(c/.035f);c*=std::max(0.f,1+gate*hueValue(hs,angle));z.r=clip(z.r+gate*hueValue(hl,angle));angle+=gate*hueValue(hr,angle)*M_PI/180;z.g=c*cosf(angle);z.b=c*sinf(angle);b=unlab(z);}o->pixels[n]=b;}});
-            if(detail){auto smooth=std::make_unique<PLImage>(o->w,o->h);auto sm=smooth.get();rows(o->h,^(int y){for(int x=0;x<o->w;x++){size_t n=size_t(y)*o->w+x;auto v=o->pixels[n],a=o->pixels[size_t(std::max(0,y-1))*o->w+x],b=o->pixels[size_t(std::min(o->h-1,y+1))*o->w+x],c=o->pixels[size_t(y)*o->w+std::max(0,x-1)],d=o->pixels[size_t(y)*o->w+std::min(o->w-1,x+1)];sm->pixels[n]={clip(v.r+detail*(v.r-(a.r+b.r+c.r+d.r+4*v.r)/8)),clip(v.g+detail*(v.g-(a.g+b.g+c.g+d.g+4*v.g)/8)),clip(v.b+detail*(v.b-(a.b+b.b+c.b+d.b+4*v.b)/8))};}});out=std::move(smooth);}
+            GPUEditParams params{(uint32_t)src->pixels.size(),hues?(uint32_t)hs.size():0,hues?(uint32_t)hl.size():0,hues?(uint32_t)hr.size():0,ev,wr,wg,wb,shadow,highlight,contrast,sat,vib};
+            if(!metalEdit(src,o,params,hs,hl,hr)) rows(src->h,^(int j){for(int i=0;i<src->w;i++){size_t n=size_t(j)*src->w+i;auto a=mul(lin(src->pixels[n]),ev);a={a.r*wr,a.g*wg,a.b*wb};float lum0=lum(a),x=clip(lum0),target=lum0*exp2f(shadow*powf(1-x,3)+highlight*x*x);target=.18f*powf(std::max(target/.18f,1e-7f),contrast);auto b=gam(mul(a,lum0>1e-7?target/lum0:0));if(sat||vib){auto z=lab(b);float c=hypotf(z.g,z.b),factor=1+clip(c/.018f)*(sat+vib*clip(1-c/.20f));z.g*=factor;z.b*=factor;b=unlab(z);}if(hues){auto z=lab(b);float c=hypotf(z.g,z.b),angle=atan2f(z.b,z.g),gate=clip(c/.035f);c*=std::max(0.f,1+gate*hueValue(hs,angle));z.r=clip(z.r+gate*hueValue(hl,angle));angle+=gate*hueValue(hr,angle)*M_PI/180;z.g=c*cosf(angle);z.b=c*sinf(angle);b=unlab(z);}o->pixels[n]=b;}});
+            if(detail){auto smooth=std::make_unique<PLImage>(o->w,o->h);auto sm=smooth.get();if(!metalDetail(o,sm,detail)) rows(o->h,^(int y){for(int x=0;x<o->w;x++){size_t n=size_t(y)*o->w+x;auto v=o->pixels[n],a=o->pixels[size_t(std::max(0,y-1))*o->w+x],b=o->pixels[size_t(std::min(o->h-1,y+1))*o->w+x],c=o->pixels[size_t(y)*o->w+std::max(0,x-1)],d=o->pixels[size_t(y)*o->w+std::min(o->w-1,x+1)];sm->pixels[n]={clip(v.r+detail*(v.r-(a.r+b.r+c.r+d.r+4*v.r)/8)),clip(v.g+detail*(v.g-(a.g+b.g+c.g+d.g+4*v.g)/8)),clip(v.b+detail*(v.b-(a.b+b.b+c.b+d.b+4*v.b)/8))};}});out=std::move(smooth);}
         }return out.release();
     }catch(const std::exception&e){lastError=e.what();return nullptr;}}
 }
@@ -106,10 +170,13 @@ static heif_error heifWrite(heif_context*,const void *data,size_t n,void *user){
 static std::vector<uint8_t> heif(const PLImage *p,NSDictionary *ex,const void *icc,size_t iccN,const void *meta,size_t metaN){
     std::unique_ptr<heif_context,decltype(&heif_context_free)> c(heif_context_alloc(),heif_context_free);heif_encoder *e=nullptr;checkHeif(heif_context_get_encoder_for_format(c.get(),heif_compression_HEVC,&e));std::unique_ptr<heif_encoder,decltype(&heif_encoder_release)> enc(e,heif_encoder_release);
     checkHeif(heif_encoder_set_lossy_quality(e,num(ex,@"heic_quality",40)));checkHeif(heif_encoder_set_lossless(e,num(ex,@"heic_lossless")));for(NSString *k in @[@"preset",@"tune",@"chroma"]){NSString *v=str(ex,[@"heic_" stringByAppendingString:k],[k isEqual:@"preset"]?@"fast":([k isEqual:@"tune"]?@"ssim":@"420"));checkHeif(heif_encoder_set_parameter_string(e,k.UTF8String,v.UTF8String));}
-    checkHeif(heif_encoder_set_parameter(e,"x265:pools","1"));checkHeif(heif_encoder_set_parameter(e,"x265:frame-threads","1"));
+    auto workers=std::to_string(cpuThreads());
+    checkHeif(heif_encoder_set_parameter(e,"x265:pools",workers.c_str()));
+    // Each still image is a single frame; use worker-pool/wavefront parallelism.
+    checkHeif(heif_encoder_set_parameter(e,"x265:frame-threads","1"));
     if(ex[@"heic_tu_depth"])checkHeif(heif_encoder_set_parameter_integer(e,"tu-intra-depth",num(ex,@"heic_tu_depth")));
     if(ex[@"heic_complexity"])checkHeif(heif_encoder_set_parameter_integer(e,"complexity",num(ex,@"heic_complexity")));
-    int depth=num(ex,@"heic_bit_depth",10);if(depth!=8&&depth!=10)throw std::runtime_error("Invalid HEIC depth");heif_image *im=nullptr;checkHeif(heif_image_create(p->w,p->h,heif_colorspace_RGB,depth==8?heif_chroma_interleaved_RGB:heif_chroma_interleaved_RRGGBB_LE,&im));std::unique_ptr<heif_image,decltype(&heif_image_release)> img(im,heif_image_release);checkHeif(heif_image_add_plane(im,heif_channel_interleaved,p->w,p->h,depth));int stride=0;uint8_t *plane=heif_image_get_plane(im,heif_channel_interleaved,&stride);for(int y=0;y<p->h;y++)for(int x=0;x<p->w;x++){auto v=p->pixels[size_t(y)*p->w+x];if(depth==8){auto a=plane+y*stride+x*3;a[0]=lrintf(v.r*255);a[1]=lrintf(v.g*255);a[2]=lrintf(v.b*255);}else{auto a=(uint16_t*)(plane+y*stride)+x*3;a[0]=lrintf(v.r*1023);a[1]=lrintf(v.g*1023);a[2]=lrintf(v.b*1023);}}
+    int depth=num(ex,@"heic_bit_depth",10);if(depth!=8&&depth!=10)throw std::runtime_error("Invalid HEIC depth");heif_image *im=nullptr;checkHeif(heif_image_create(p->w,p->h,heif_colorspace_RGB,depth==8?heif_chroma_interleaved_RGB:heif_chroma_interleaved_RRGGBB_LE,&im));std::unique_ptr<heif_image,decltype(&heif_image_release)> img(im,heif_image_release);checkHeif(heif_image_add_plane(im,heif_channel_interleaved,p->w,p->h,depth));int stride=0;uint8_t *plane=heif_image_get_plane(im,heif_channel_interleaved,&stride);rows(p->h,^(int y){for(int x=0;x<p->w;x++){auto v=p->pixels[size_t(y)*p->w+x];if(depth==8){auto a=plane+y*stride+x*3;a[0]=lrintf(v.r*255);a[1]=lrintf(v.g*255);a[2]=lrintf(v.b*255);}else{auto a=(uint16_t*)(plane+y*stride)+x*3;a[0]=lrintf(v.r*1023);a[1]=lrintf(v.g*1023);a[2]=lrintf(v.b*1023);}}});
     if(icc&&iccN)checkHeif(heif_image_set_raw_color_profile(im,"prof",icc,iccN));auto nclx=heif_nclx_color_profile_alloc();nclx->color_primaries=heif_color_primaries_ITU_R_BT_709_5;nclx->transfer_characteristics=heif_transfer_characteristic_IEC_61966_2_1;nclx->matrix_coefficients=heif_matrix_coefficients_ITU_R_BT_709_5;nclx->full_range_flag=1;auto ne=heif_image_set_nclx_color_profile(im,nclx);heif_nclx_color_profile_free(nclx);checkHeif(ne);
     heif_image_handle *handle=nullptr;checkHeif(heif_context_encode_image(c.get(),im,e,nullptr,&handle));std::unique_ptr<heif_image_handle,decltype(&heif_image_handle_release)> hh(handle,heif_image_handle_release);
     if(meta&&metaN>6)checkHeif(heif_context_add_exif_metadata(c.get(),handle,(const char*)meta+6,(int)metaN-6));
@@ -118,8 +185,11 @@ static std::vector<uint8_t> heif(const PLImage *p,NSDictionary *ex,const void *i
 static void checkHDR(uhdr_error_info_t e){if(e.error_code!=UHDR_CODEC_OK)throw std::runtime_error(e.has_detail?e.detail:"Ultra HDR encode error");}
 static std::vector<uint8_t> hdr(const PLImage *raw,const PLImage *p,NSDictionary *preset,const std::vector<uint8_t>& base){
     auto h=dict(preset,@"hdr_options");float cap=num(h,@"headroom",4),scale=num(h,@"scene_scale",4),threshold=num(h,@"threshold",.65),transition=num(h,@"transition",.35),strength=num(preset,@"hdr_strength",1);
-    std::vector<uint8_t> sdr(p->pixels.size()*4);std::vector<__fp16> hdr(p->pixels.size()*4);auto s=sdr.data();auto t=hdr.data();
-    rows(p->h,^(int y){for(int x=0;x<p->w;x++){size_t i=size_t(y)*p->w+x;auto v=p->pixels[i],l=lin(v);float light=lum(l),scene=lum(raw->pixels[i])*scale,w=clip((scene-threshold)/std::max(transition,1e-6f));w=w*w*(3-2*w);float gain=clip((light+strength*w*std::max(scene-light,0.f))/std::max(light,1e-5f),1,cap);s[i*4]=lrintf(v.r*255);s[i*4+1]=lrintf(v.g*255);s[i*4+2]=lrintf(v.b*255);s[i*4+3]=255;t[i*4]=clip(l.r*gain,0,cap);t[i*4+1]=clip(l.g*gain,0,cap);t[i*4+2]=clip(l.b*gain,0,cap);t[i*4+3]=1;}});
+    PixelStorage<uint8_t> sdr(p->pixels.size()*4);PixelStorage<__fp16> hdr(p->pixels.size()*4);auto s=sdr.data();auto t=hdr.data();
+    auto aBuffer=raw->pixels.buffer(),bBuffer=p->pixels.buffer(),sBuffer=sdr.buffer(),hBuffer=hdr.buffer();
+    struct {uint32_t count;float cap,scale,threshold,transition,strength;} params{(uint32_t)p->pixels.size(),cap,scale,threshold,transition,strength};
+    bool generated=aBuffer&&bBuffer&&sBuffer&&hBuffer&&metal().run(@"hdrPixels",p->pixels.size(),^(id<MTLComputeCommandEncoder> e){[e setBuffer:aBuffer offset:0 atIndex:0];[e setBuffer:bBuffer offset:0 atIndex:1];[e setBuffer:sBuffer offset:0 atIndex:2];[e setBuffer:hBuffer offset:0 atIndex:3];[e setBytes:&params length:sizeof(params) atIndex:4];});
+    if(!generated) rows(p->h,^(int y){for(int x=0;x<p->w;x++){size_t i=size_t(y)*p->w+x;auto v=p->pixels[i],l=lin(v);float light=lum(l),scene=lum(raw->pixels[i])*scale,w=clip((scene-threshold)/std::max(transition,1e-6f));w=w*w*(3-2*w);float gain=clip((light+strength*w*std::max(scene-light,0.f))/std::max(light,1e-5f),1,cap);s[i*4]=lrintf(v.r*255);s[i*4+1]=lrintf(v.g*255);s[i*4+2]=lrintf(v.b*255);s[i*4+3]=255;t[i*4]=clip(l.r*gain,0,cap);t[i*4+1]=clip(l.g*gain,0,cap);t[i*4+2]=clip(l.b*gain,0,cap);t[i*4+3]=1;}});
     std::unique_ptr<uhdr_codec_private_t,decltype(&uhdr_release_encoder)> enc(uhdr_create_encoder(),uhdr_release_encoder);auto e=enc.get();
     uhdr_raw_image_t a{};a.fmt=UHDR_IMG_FMT_64bppRGBAHalfFloat;a.cg=UHDR_CG_BT_709;a.ct=UHDR_CT_LINEAR;a.range=UHDR_CR_FULL_RANGE;a.w=p->w;a.h=p->h;a.planes[0]=t;a.stride[0]=p->w;checkHDR(uhdr_enc_set_raw_image(e,&a,UHDR_HDR_IMG));
     a.fmt=UHDR_IMG_FMT_32bppRGBA8888;a.ct=UHDR_CT_SRGB;a.planes[0]=s;checkHDR(uhdr_enc_set_raw_image(e,&a,UHDR_SDR_IMG));

@@ -32,12 +32,19 @@ import Foundation
         guard Set(stems).count==stems.count,sourceURLs.allSatisfy({fm.fileExists(atPath:$0.path)}) else{throw invalid("Missing source or duplicate source stem")}
         guard let doc=try JSONSerialization.jsonObject(with:Data(contentsOf:URL(fileURLWithPath:presetPath))) as? [String:Any] else{throw invalid("Invalid preset")}
         let preset=doc["pipeline_preset"] as? [String:Any] ?? doc
-        let worker=try Worker()
         try fm.createDirectory(at:output,withIntermediateDirectories:true)
-        for source in sourceURLs {
-            let folder=output.appendingPathComponent(source.deletingPathExtension().lastPathComponent)
-            try fm.createDirectory(at:folder,withIntermediateDirectories:false)
-            let r=try worker.export(source,preset:preset,folder:folder,editor:doc["editor_settings"] ?? NSNull())
+        let workers=PerformanceBudget.exportWorkers(jobs:sourceURLs.count)
+        let budget=PerformanceBudget.exportCPUThreads(workers:workers)
+        let results=BoundedBatch.run(sourceURLs,workers:workers){source -> Result<[String:Any],Error> in
+            Result {
+                let folder=output.appendingPathComponent(source.deletingPathExtension().lastPathComponent)
+                try fm.createDirectory(at:folder,withIntermediateDirectories:false)
+                let worker=try Worker(quality:.utility,cpuBudget:budget)
+                return try worker.export(source,preset:preset,folder:folder,editor:doc["editor_settings"] ?? NSNull())
+            }
+        }
+        for result in results {
+            let r=try result.get()
             print(String(decoding:try JSONSerialization.data(withJSONObject:r,options:[.sortedKeys]),as:UTF8.self))
         }
     }

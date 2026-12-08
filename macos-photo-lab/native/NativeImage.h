@@ -7,6 +7,12 @@ extern "C" {
 typedef struct PLImage PLImage;
 typedef struct { void *data; size_t size; } PLBytes;
 const char *pl_error(void);
+int pl_metal_available(void);
+unsigned long long pl_metal_dispatch_count(void);
+void pl_set_cpu_only(int enabled);
+void pl_set_cpu_budget(int threads);
+
+
 void pl_free_bytes(PLBytes bytes);
 void pl_release(PLImage *image);
 int pl_width(const PLImage *image);
