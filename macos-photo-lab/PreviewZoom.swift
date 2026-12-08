@@ -51,9 +51,71 @@ struct PreviewZoomGeometry {
     }
 }
 
+// The photo backdrop shares the native viewer's exact image and frame.
+// No SwiftUI state publication is needed when panning or magnifying.
 final class PreviewZoomController {
     weak var view:ZoomablePreviewView?
+    weak var backdrop:PreviewBackdropView?
     func select(_ preset:PreviewZoomGeometry.Preset) {view?.select(preset)}
+    func attach(_ view:ZoomablePreviewView) {
+        self.view=view;view.controller=self;syncBackdrop()
+    }
+    func attachBackdrop(_ backdrop:PreviewBackdropView) {
+        self.backdrop=backdrop;backdrop.controller=self;syncBackdrop()
+    }
+    func detach(_ view:ZoomablePreviewView) {
+        if self.view===view {self.view=nil;backdrop?.clear()}
+    }
+    func syncBackdrop() {
+        guard let backdrop=backdrop,let view=view,let window=view.window,
+              backdrop.window===window,view.hasOverflow,let image=view.displayImage else {
+            backdrop?.clear();return
+        }
+        // Both views are flipped. Convert through their common window to
+        // keep the same photograph perfectly aligned beneath the panels.
+        let frame=view.convert(view.imageFrame,to:backdrop)
+        backdrop.update(image:image,hdr:view.displayHDR,frame:frame)
+    }
+}
+
+final class PreviewBackdropView:NSView {
+    private let display=NSImageView()
+    weak var controller:PreviewZoomController?
+    override var isFlipped:Bool {true}
+    override init(frame:NSRect) {
+        super.init(frame:frame)
+        wantsLayer=true;layer?.masksToBounds=true
+        display.imageScaling = .scaleAxesIndependently
+        display.animates=false;display.isHidden=true
+        addSubview(display)
+        setAccessibilityElement(false)
+    }
+    required init?(coder:NSCoder){fatalError("init(coder:) has not been implemented")}
+    override func hitTest(_ point:NSPoint)->NSView? {nil}
+    override func layout() {super.layout();controller?.syncBackdrop()}
+    override func viewDidMoveToWindow() {super.viewDidMoveToWindow();controller?.syncBackdrop()}
+    func clear() {
+        if !display.isHidden {display.isHidden=true}
+        if display.image != nil {display.image=nil}
+    }
+    func update(image:NSImage,hdr:Bool,frame:CGRect) {
+        if display.image !== image {display.image=image}
+        let range:NSImage.DynamicRange=hdr ? .high:.standard
+        if display.preferredImageDynamicRange != range {display.preferredImageDynamicRange=range}
+        if display.frame != frame {display.frame=frame}
+        if display.isHidden {display.isHidden=false}
+    }
+    var imageFrame:CGRect {display.frame}
+    var image:NSImage? {display.isHidden ? nil:display.image}
+}
+struct PreviewBackdrop:NSViewRepresentable {
+    let controller:PreviewZoomController
+    func makeNSView(context:Context)->PreviewBackdropView {
+        let view=PreviewBackdropView(frame:.zero)
+        controller.attachBackdrop(view)
+        return view
+    }
+    func updateNSView(_ view:PreviewBackdropView,context:Context) {controller.attachBackdrop(view)}
 }
 
 final class ZoomablePreviewView:NSView {
@@ -65,6 +127,11 @@ final class ZoomablePreviewView:NSView {
     private var lastViewport=CGSize.zero
     private var lastBacking:CGFloat=0
     private var dragging=false
+    weak var controller:PreviewZoomController?
+    var imageFrame:CGRect {display.frame}
+    var displayImage:NSImage? {display.image}
+    var displayHDR:Bool {display.preferredImageDynamicRange == .high}
+    var hasOverflow:Bool {display.frame.width>bounds.width+0.5 || display.frame.height>bounds.height+0.5}
     private var backing:CGFloat {window?.backingScaleFactor ?? 1}
     override var isFlipped:Bool {true}
     override init(frame:NSRect) {
@@ -82,7 +149,7 @@ final class ZoomablePreviewView:NSView {
         let sizeChanged=sizingReference !== reference
         if sizeChanged {
             sizingReference=reference
-            let rep=reference.representations.max{a,b in a.pixelsWide*a.pixelsHigh < b.pixelsWide*b.pixelsHigh}
+            let rep=reference.representations.filter{$0.pixelsWide>0 && $0.pixelsHigh>0}.max{a,b in a.pixelsWide*a.pixelsHigh < b.pixelsWide*b.pixelsHigh}
             let size=rep.map{CGSize(width:$0.pixelsWide,height:$0.pixelsHigh)} ?? reference.size
             if size.width>0,size.height>0 {pixels=size}
         }
@@ -91,10 +158,16 @@ final class ZoomablePreviewView:NSView {
         } else if display.preferredImageDynamicRange != .standard {display.preferredImageDynamicRange = .standard}
         if display.image !== image {display.image=image}
         if sourceChanged || sizeChanged {refresh()}
+        else {controller?.syncBackdrop()}
     }
     func select(_ preset:PreviewZoomGeometry.Preset) {geometry.select(preset);refresh()}
     override func layout() {super.layout();refresh()}
     override func viewDidChangeBackingProperties() {super.viewDidChangeBackingProperties();refresh()}
+    override func viewDidMoveToWindow() {super.viewDidMoveToWindow();refresh()}
+    override func viewWillMove(toWindow newWindow:NSWindow?) {
+        if newWindow==nil {controller?.detach(self)}
+        super.viewWillMove(toWindow:newWindow)
+    }
     private func refresh() {
         let viewport=bounds.size,scale=backing
         let frame=geometry.frame(pixels:pixels,viewport:viewport,backing:scale)
@@ -105,8 +178,9 @@ final class ZoomablePreviewView:NSView {
             lastViewport=viewport;lastBacking=scale
             window?.invalidateCursorRects(for:self)
         }
+        controller?.syncBackdrop()
     }
-    private var canPan:Bool {display.frame.width>bounds.width+0.5 || display.frame.height>bounds.height+0.5}
+    private var canPan:Bool {hasOverflow}
     override func resetCursorRects() {
         if canPan {addCursorRect(bounds,cursor:dragging ? .closedHand:.openHand)}
     }
@@ -157,11 +231,12 @@ struct ZoomablePreview:NSViewRepresentable,Equatable {
         let view=ZoomablePreviewView(frame:.zero)
         view.setContentCompressionResistancePriority(.defaultLow,for:.horizontal)
         view.setContentCompressionResistancePriority(.defaultLow,for:.vertical)
-        controller.view=view
+        controller.attach(view)
         return view
     }
     func updateNSView(_ view:ZoomablePreviewView,context:Context) {
-        controller.view=view
+        controller.attach(view)
         view.update(image:image,hdr:hdr,reference:reference,source:source)
     }
+    static func dismantleNSView(_ view:ZoomablePreviewView,coordinator:()) {view.controller?.detach(view)}
 }

@@ -1838,6 +1838,12 @@ struct ContentView: View {
                 filmstripPanel
             }
         }.frame(minWidth:m.imageFullscreen ? 320:1100,minHeight:m.imageFullscreen ? 140:max(620,filmstripHeight+404))
+         .background {
+             ZStack {
+                 Color(white:0.025)
+                 PreviewBackdrop(controller:m.previewZoom).allowsHitTesting(false)
+             }.clipped()
+         }
          .background(LaunchMaximized().allowsHitTesting(false))
          .defaultFocus($exportFocused,true)
          .onChange(of:m.ready,initial:true){_,ready in
@@ -1915,7 +1921,7 @@ struct ContentView: View {
     }
     var filmstripResizeHandle:some View {
         ZStack {
-            Color(white:0.075)
+            Color.black.opacity(0.28)
             Capsule().fill(Color.white.opacity(0.25)).frame(width:36,height:2)
         }.frame(height:8)
          .overlay(alignment:.top){Rectangle().fill(Color.white.opacity(0.12)).frame(height:1).allowsHitTesting(false)}
@@ -1958,7 +1964,7 @@ struct ContentView: View {
             }
         }.frame(height:filmstripHeight+44)
          .frame(maxWidth:.infinity,alignment:.leading)
-         .background(Color(white:0.055))
+         .studioGlassSurface(darkness:0.42,cornerRadius:10)
          .background(SliderRowRegion(title:"Filmstrip",registry:navigation.filmstripRegions).allowsHitTesting(false))
          .overlay {Rectangle().strokeBorder(filmstripDropTargeted ? Color.white:Color.clear,lineWidth:2).allowsHitTesting(false)}
          .dropDestination(for:URL.self) {urls,_ in handleFileDrop(urls)} isTargeted:{filmstripDropTargeted=$0}
@@ -1966,7 +1972,6 @@ struct ContentView: View {
     }
     var previewArea:some View {
         livePane.padding(m.imageFullscreen ? 0:12).frame(minHeight:140)
-            .background(Color.black.opacity(0.83))
     }
     private func panelSegment(_ title:String,mode:SidebarMode)->some View {
         let selected=sidebarMode == mode
@@ -1996,7 +2001,7 @@ struct ContentView: View {
     }
     private func editorPanelResizeHandle(width:Double,available:Double)->some View {
         ZStack {
-            Color(white:0.075)
+            Color.black.opacity(0.28)
             Capsule().fill(Color.white.opacity(0.25)).frame(width:2,height:36)
         }.frame(width:EditorPanelSizing.dividerWidth)
          .contentShape(Rectangle())
@@ -2064,7 +2069,7 @@ struct ContentView: View {
                     Spacer(minLength:0)
                 }
             }.frame(maxWidth:.infinity,maxHeight:.infinity,alignment:.top)
-        }.background(.regularMaterial)
+        }.studioGlassSurface(darkness:0.30,cornerRadius:10)
     }
     func curvesPanel(_ learned:LearnedBaseline)->some View {
         let original=learned.forProfile(defaultProfile:m.advanced.isDefault)
@@ -2118,7 +2123,7 @@ struct ContentView: View {
                 }
                 }
                 .id(sidebarMode)
-                .frame(maxWidth:.infinity).background(.regularMaterial)
+                .frame(maxWidth:.infinity)
     }
     func byteLabel(_ bytes:Int64)->String {
         if bytes>=1_000_000{return String(format:"%.2f MB",Double(bytes)/1_000_000)}
@@ -2342,7 +2347,7 @@ struct ContentView: View {
                 }
             }
             if m.advanced.outputSelection=="heic_sdr" {codecSettingsRow}
-        }.padding(.horizontal,15).padding(.vertical,7).background(.regularMaterial)
+        }.padding(.horizontal,15).padding(.vertical,7).studioGlassSurface(darkness:0.27,cornerRadius:10)
          .onChange(of:m.advanced.outputSelection){_,_ in updateOutputNavigation()}
     }
     var hdrSettingsPanel:some View {
@@ -2597,7 +2602,10 @@ struct ContentView: View {
             .clipShape(RoundedRectangle(cornerRadius:m.imageFullscreen ? 0:8))
             .overlay {RoundedRectangle(cornerRadius:m.imageFullscreen ? 0:8).strokeBorder(rawDropTargeted ? Color.white:Color.clear,lineWidth:2).allowsHitTesting(false)}
             .dropDestination(for:URL.self) {urls,_ in handleFileDrop(urls)} isTargeted:{rawDropTargeted=$0}
-            if !m.imageFullscreen {previewFileSummary}
+            if !m.imageFullscreen {
+                previewFileSummary.padding(.horizontal,6).padding(.vertical,3)
+                    .studioGlassSurface(darkness:0.35,cornerRadius:7)
+            }
         }.frame(maxWidth:.infinity,maxHeight:.infinity)
     }
     func section<V:View>(_ title:String,_ icon:String,@ViewBuilder content:()->V)->some View {
@@ -2923,7 +2931,7 @@ struct BaselineEditor: View {
                 pointReadout
                 restoreRow
             }.padding(10).frame(maxWidth:.infinity,maxHeight:.infinity)
-        }.background(.regularMaterial)
+        }
          .onChange(of:tab){_,_ in selected=nil;dragging=false;hovering=false;navigation.graphHovering=false}
          .onChange(of:draft){_,v in if valid {onApply(v)}}
          .onDisappear{navigation.graphHovering=false}
