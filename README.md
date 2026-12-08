@@ -1,6 +1,6 @@
 # Storage Saver Studio
 
-Native macOS RAW editor and JPEG / HEIC HDR experimentation lab. No Luminar required. Opens maximized in the normal desktop Space; Curves includes a live Rec.709 vectorscope. Use P to pick photos and X to reject them in the carousel. Crop and straighten non-destructively with the Tools controls beside Resolution; hold the Eye button or Space for the original RAW.
+Native macOS RAW editor and JPEG / HEIC HDR experimentation lab. No Luminar required. Opens maximized in the normal desktop Space; pinned live scopes include Histogram, Luma Waveform, RGB Parade and Rec.709 Vectorscope. Use P to pick photos and X to reject them in the carousel. Crop and straighten non-destructively with the Tools controls beside Resolution; hold the Eye button or Space for the original RAW.
 
 ## Install from a release (macOS 15+)
 

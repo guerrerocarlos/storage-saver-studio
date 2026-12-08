@@ -27,6 +27,7 @@ run comparison_shortcut ComparisonShortcut.swift
 run preview_zoom PreviewZoom.swift
 run preview_cache PreviewCache.swift
 run vectorscope Vectorscope.swift
+run photo_scopes Vectorscope.swift PhotoScopes.swift
 run debounce PreviewDebouncer.swift
 run format_settings PhotoSettings.swift CropGeometry.swift CurveMath.swift
 run settings_writer SettingsWriter.swift PhotoSettings.swift CropGeometry.swift CurveMath.swift FilmstripSession.swift EditHistory.swift

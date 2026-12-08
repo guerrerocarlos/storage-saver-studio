@@ -4,7 +4,7 @@ import ImageIO
 import SwiftUI
 
 /// Identity comes from the in-memory preview cache, not a hash of large image data.
-struct VectorscopeInput:Equatable {
+struct ScopeInput:Equatable {
     let id:UUID
     let data:Data
     static func ==(lhs:Self,rhs:Self)->Bool {lhs.id==rhs.id}
@@ -73,6 +73,27 @@ struct VectorscopeHistogram {
 
     /// Bound decoding and histogram cost even for very large input previews.
     static func calculate(data:Data)->Plot? {
+        guard let pixels=ScopePixels.decode(data:data) else{return nil}
+        var histogram=Self()
+        for i in stride(from:0,to:pixels.rgba.count,by:4) {
+            if i%16384==0 && Task.isCancelled {return nil}
+            let alpha=Double(pixels.rgba[i+3])
+            if alpha>0 {
+                histogram.sample(red:Double(pixels.rgba[i])/alpha,green:Double(pixels.rgba[i+1])/alpha,blue:Double(pixels.rgba[i+2])/alpha)
+            }
+        }
+        return histogram.plot()
+    }
+}
+
+/// One bounded sRGB decode shared by all scopes. It uses the SDR rendition
+/// of the selected encoded preview, independent from the display HDR toggle.
+struct ScopePixels {
+    let width:Int
+    let height:Int
+    let rgba:[UInt8]
+
+    static func decode(data:Data)->Self? {
         guard let source=CGImageSourceCreateWithData(data as CFData,nil),
               let image=CGImageSourceCreateThumbnailAtIndex(source,0,[
                 kCGImageSourceCreateThumbnailFromImageAlways:true,
@@ -90,89 +111,6 @@ struct VectorscopeHistogram {
                                         CGBitmapInfo.byteOrder32Big.rawValue) else{return false}
             ctx.draw(image,in:CGRect(x:0,y:0,width:w,height:h));return true
         }
-        guard decoded else{return nil}
-        var histogram=Self()
-        for i in stride(from:0,to:pixels.count,by:4) {
-            if i%16384==0 && Task.isCancelled {return nil}
-            let alpha=Double(pixels[i+3])
-            if alpha>0 {
-                histogram.sample(red:Double(pixels[i])/alpha,green:Double(pixels[i+1])/alpha,blue:Double(pixels[i+2])/alpha)
-            }
-        }
-        return histogram.plot()
-    }
-}
-
-struct VectorscopeView:View {
-    let input:VectorscopeInput?
-    let showingOriginal:Bool
-    @State private var cached:[UUID:VectorscopeHistogram.Plot]=[:]
-    @State private var recent:[UUID]=[]
-    @State private var failedID:UUID?
-
-    private var plot:VectorscopeHistogram.Plot? {input.flatMap{cached[$0.id]}}
-    private let targets:[(label:String,r:Double,g:Double,b:Double)]=[
-        ("R",1,0,0),("Y",1,1,0),("G",0,1,0),("C",0,1,1),("B",0,0,1),("M",1,0,1)
-    ]
-
-    var body:some View {
-        VStack(spacing:7) {
-            HStack {
-                Text("VECTORSCOPE · REC.709").font(.caption2.weight(.semibold))
-                Spacer()
-                Text(showingOriginal ? "Original":"Edited preview").font(.caption).foregroundStyle(.secondary)
-            }.padding(.horizontal,6)
-            ZStack {
-                RoundedRectangle(cornerRadius:8).fill(Color.black.opacity(0.35))
-                Canvas {ctx,size in
-                    let side=max(1,min(size.width,size.height)-42)
-                    let frame=CGRect(x:(size.width-side)/2,y:(size.height-side)/2,width:side,height:side)
-                    let center=CGPoint(x:frame.midX,y:frame.midY)
-                    let scale=side/(2*VectorscopeHistogram.extent)
-                    func point(_ cb:Double,_ cr:Double)->CGPoint {
-                        CGPoint(x:center.x+cb*scale,y:center.y-cr*scale)
-                    }
-                    for level in [0.15,0.30,0.45,0.60] {
-                        let radius=level*scale
-                        ctx.stroke(Path(ellipseIn:CGRect(x:center.x-radius,y:center.y-radius,width:radius*2,height:radius*2)),
-                                   with:.color(.white.opacity(level==0.60 ? 0.25:0.11)),lineWidth:1)
-                    }
-                    var axes=Path()
-                    axes.move(to:point(-0.60,0));axes.addLine(to:point(0.60,0))
-                    axes.move(to:point(0,-0.60));axes.addLine(to:point(0,0.60))
-                    ctx.stroke(axes,with:.color(.white.opacity(0.20)),style:StrokeStyle(lineWidth:1,dash:[3,4]))
-                    if let plot=plot {
-                        ctx.draw(Image(decorative:plot.image,scale:1).interpolation(.none),in:frame)
-                    }
-                    for target in targets {
-                        let chroma=VectorscopeHistogram.chroma(red:target.r,green:target.g,blue:target.b)
-                        let position=point(chroma.x*0.75,chroma.y*0.75)
-                        let color=Color(red:target.r*0.8+0.2,green:target.g*0.8+0.2,blue:target.b*0.8+0.2)
-                        ctx.stroke(Path(CGRect(x:position.x-4,y:position.y-4,width:8,height:8)),with:.color(color.opacity(0.85)),lineWidth:1)
-                        let label=point(chroma.x*0.96,chroma.y*0.96)
-                        ctx.draw(Text(target.label).font(.caption2.weight(.semibold)).foregroundStyle(color),at:label)
-                    }
-                    ctx.fill(Path(ellipseIn:CGRect(x:center.x-2,y:center.y-2,width:4,height:4)),with:.color(.white.opacity(0.7)))
-                }.accessibilityLabel("Vectorscope: color hue and saturation distribution")
-                if plot==nil {
-                    Text(input==nil ? "Drop a photo to view its color distribution":(input?.id==failedID ? "Scope unavailable for this preview":"Analyzing preview…"))
-                        .font(.caption).foregroundStyle(.secondary)
-                        .padding(8).background(.regularMaterial,in:Capsule())
-                }
-            }
-            Text("Center = neutral · farther out = more saturation · 75% color targets")
-                .font(.caption2).foregroundStyle(.secondary).lineLimit(1).minimumScaleFactor(0.7)
-        }
-        .padding(5)
-        .task(id:input?.id) {
-            guard let input=input,cached[input.id]==nil else{return}
-            let task=Task.detached(priority:.utility){VectorscopeHistogram.calculate(data:input.data)}
-            let result=await withTaskCancellationHandler(operation:{await task.value},onCancel:{task.cancel()})
-            guard !Task.isCancelled else{return}
-            guard let result=result else{failedID=input.id;return}
-            failedID=nil
-            cached[input.id]=result;recent.append(input.id)
-            while recent.count>2 {cached.removeValue(forKey:recent.removeFirst())}
-        }
+        return decoded ? Self(width:w,height:h,rgba:pixels):nil
     }
 }

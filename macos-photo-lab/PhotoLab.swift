@@ -57,7 +57,7 @@ final class Model: ObservableObject {
     @Published private(set) var filmstripThumbnails:[UUID:FilmstripThumbnail]=[:]
     private var previewCache=PreviewCache<RenderKey>()
     var previewHasCrop:Bool {filmstrip.selectedID.flatMap{previewCache.latest($0)}?.key.advanced.cropSelection.isIdentity==false}
-    var vectorscopeInput:VectorscopeInput? {
+    var scopeInput:ScopeInput? {
         guard let id=filmstrip.selectedID else{return nil}
         if showsOriginal {
             return previewCache.original(id).map{.init(id:$0.id,data:$0.data)}
@@ -1742,6 +1742,8 @@ private struct FilmstripCell:View,Equatable {
 struct ContentView: View {
     @StateObject var m=Model()
     @StateObject private var navigation=SliderNavigation()
+    @StateObject private var scopeStore=ScopeStore()
+    @AppStorage("photoScopeMode") private var scopeMode:PhotoScopeMode = .vectorscope
     @State private var hueSector=0
     @State private var cropDraft:CropSettings?
     @State private var baseline: LearnedBaseline?
@@ -1769,14 +1771,14 @@ struct ContentView: View {
                 } else if sidebarMode == .curves,let learned=baseline {
                     HSplitView {
                         previewArea.frame(minWidth:320,idealWidth:geo.size.width/2,maxWidth:.infinity)
-                        curvesPanel(learned).frame(minWidth:420,idealWidth:geo.size.width/2,maxWidth:.infinity)
+                        rightPanel(learned:learned).frame(minWidth:420,idealWidth:geo.size.width/2,maxWidth:.infinity)
                     }
                 } else {
                     HStack(spacing:0) {
                         previewArea
-                        if sidebarMode != .hidden {
+                        if sidebarMode != .hidden || scopeMode != .none {
                             Divider()
-                            adjustmentsSidebar
+                            rightPanel(learned:nil).frame(width:340)
                         }
                     }
                 }
@@ -1847,9 +1849,10 @@ struct ContentView: View {
     }
     var filmstripResizeHandle:some View {
         ZStack {
-            Color.white.opacity(0.035)
+            Color(white:0.075)
             Capsule().fill(Color.white.opacity(0.25)).frame(width:36,height:2)
         }.frame(height:8)
+         .overlay(alignment:.top){Rectangle().fill(Color.white.opacity(0.12)).frame(height:1).allowsHitTesting(false)}
          .contentShape(Rectangle())
          .gesture(DragGesture(minimumDistance:0,coordinateSpace:.global)
             .onChanged {value in
@@ -1889,7 +1892,7 @@ struct ContentView: View {
             }
         }.frame(height:filmstripHeight+44)
          .frame(maxWidth:.infinity,alignment:.leading)
-         .background(.regularMaterial)
+         .background(Color(white:0.055))
          .background(SliderRowRegion(title:"Filmstrip",registry:navigation.filmstripRegions).allowsHitTesting(false))
          .overlay {Rectangle().strokeBorder(filmstripDropTargeted ? Color.white:Color.clear,lineWidth:2).allowsHitTesting(false)}
          .dropDestination(for:URL.self) {urls,_ in handleFileDrop(urls)} isTargeted:{filmstripDropTargeted=$0}
@@ -1925,9 +1928,52 @@ struct ContentView: View {
          .accessibilityLabel("Panel")
          .help("Choose right-hand panel. Dots indicate enabled HDR output, non-default Edit adjustments, or Curves modified since loading/resetting the preset.")
     }
+    private var scopeHeader:some View {
+        HStack(spacing:8) {
+            Text("SCOPE").font(.caption2.weight(.semibold)).foregroundStyle(.secondary)
+            Picker("Scope",selection:$scopeMode) {
+                ForEach(PhotoScopeMode.allCases){mode in Text(mode.rawValue).tag(mode)}
+            }.labelsHidden().controlSize(.small).focusEffectDisabled()
+             .frame(maxWidth:165)
+             .help("Choose a pinned live image scope independently of the editing panel. Scopes measure the display-referred SDR rendition.")
+            Spacer(minLength:0)
+            if scopeMode != .none {
+                Text(m.showsOriginal ? "Original":"Edited · SDR")
+                    .font(.caption2).foregroundStyle(.secondary).lineLimit(1)
+            }
+        }.padding(.horizontal,10).frame(height:32)
+    }
+    private func rightPanel(learned:LearnedBaseline?)->some View {
+        GeometryReader {geo in
+            let plotHeight=ScopePanelLayout.plotHeight(available:geo.size.height,scopeOnly:sidebarMode == .hidden,visible:scopeMode != .none)
+            let remaining=max(1,geo.size.height-32-plotHeight-(scopeMode == .none ? 0:8)-1)
+            VStack(spacing:0) {
+                scopeHeader
+                if scopeMode != .none {
+                    PhotoScopePlot(mode:scopeMode,input:m.scopeInput,store:scopeStore)
+                        .frame(height:plotHeight)
+                        .padding(.horizontal,10).padding(.bottom,8)
+                }
+                Divider()
+                if sidebarMode == .curves,let learned=learned {
+                    if remaining<340 {
+                        ScrollView(.vertical,showsIndicators:false) {
+                            curvesPanel(learned).frame(height:340)
+                        }
+                    } else {
+                        curvesPanel(learned)
+                    }
+                } else if sidebarMode != .hidden {
+                    adjustmentsSidebar
+                } else {
+                    Spacer(minLength:0)
+                }
+            }.frame(maxWidth:.infinity,maxHeight:.infinity,alignment:.top)
+        }.background(.regularMaterial)
+    }
     func curvesPanel(_ learned:LearnedBaseline)->some View {
         let original=learned.forProfile(defaultProfile:m.advanced.isDefault)
-        return BaselineEditor(original:original,advanced:m.advanced,vectorscopeInput:m.vectorscopeInput,showingOriginal:m.showsOriginal,tab:$curvesTab,logarithmic:$curvesLogarithmic,rgbChannel:$curvesRGBChannel,influence:Binding(get:{m.advanced.neighborInfluence ?? 0},set:{m.advanced.neighborInfluence=$0}),onApply:{updated in
+        return BaselineEditor(original:original,advanced:m.advanced,tab:$curvesTab,logarithmic:$curvesLogarithmic,rgbChannel:$curvesRGBChannel,influence:Binding(get:{m.advanced.neighborInfluence ?? 0},set:{m.advanced.neighborInfluence=$0}),onApply:{updated in
             var next=m.advanced
             guard updated.activeProfile==next.activeProfile else{return}
             if next.isDefault {
@@ -2504,8 +2550,6 @@ struct GraphInteraction:NSViewRepresentable {
 
 struct BaselineEditor: View {
     let original: LearnedBaseline
-    let vectorscopeInput:VectorscopeInput?
-    let showingOriginal:Bool
     let onApply:(AdvancedSettings)->Void
     let onClose:()->Void
     @EnvironmentObject var navigation:SliderNavigation
@@ -2519,8 +2563,8 @@ struct BaselineEditor: View {
     @State private var hovering=false
     @State private var dragging=false
     struct PointID: Equatable,Hashable { let row:Int;let channel:Int }
-    init(original:LearnedBaseline,advanced:AdvancedSettings,vectorscopeInput:VectorscopeInput?,showingOriginal:Bool,tab:Binding<Int>,logarithmic:Binding<Bool>,rgbChannel:Binding<Int>,influence:Binding<Double>,onApply:@escaping(AdvancedSettings)->Void,onClose:@escaping()->Void) {
-        self.original=original;self.vectorscopeInput=vectorscopeInput;self.showingOriginal=showingOriginal
+    init(original:LearnedBaseline,advanced:AdvancedSettings,tab:Binding<Int>,logarithmic:Binding<Bool>,rgbChannel:Binding<Int>,influence:Binding<Double>,onApply:@escaping(AdvancedSettings)->Void,onClose:@escaping()->Void) {
+        self.original=original
         self.onApply=onApply; self.onClose=onClose;_influence=influence;_tab=tab;_logarithmic=logarithmic;_rgbChannel=rgbChannel
         var a=advanced
         a.toneIn=a.activeToneIn ?? original.toneIn
@@ -2538,7 +2582,7 @@ struct BaselineEditor: View {
           c.flatMap{$0}.allSatisfy{$0.isFinite && abs($0)<=10}
     }
     var activeSelection:PointID? {
-        guard tab != 2,let id=selected,id.row>=0 else{return nil}
+        guard let id=selected,id.row>=0 else{return nil}
         if tab==0 {
             return id.channel==0 && id.row<draft.toneIn!.count ? id:nil
         }
@@ -2613,12 +2657,12 @@ struct BaselineEditor: View {
             .font(.system(size:13,weight:.semibold)).lineLimit(1).fixedSize(horizontal:true,vertical:false)
     }
     private var graphCount:some View {
-        Text(tab==0 ? "\(draft.toneIn!.count) points":(tab==1 ? "39 coeffs":""))
+        Text(tab==0 ? "\(draft.toneIn!.count) points":"39 coeffs")
             .font(.caption.monospacedDigit()).foregroundStyle(.secondary).lineLimit(1).fixedSize()
     }
     private var modelPicker:some View {
         Picker("Model",selection:$tab) {
-            Text("Luminance").tag(0);Text("RGB").tag(1);Text("Vectorscope").tag(2)
+            Text("Luminance").tag(0);Text("RGB").tag(1)
         }.pickerStyle(.segmented).labelsHidden().focusEffectDisabled()
     }
     private var closeButton:some View {
@@ -2636,7 +2680,7 @@ struct BaselineEditor: View {
                 HStack(spacing:8) {
                     baselineTitle
                     Spacer(minLength:4)
-                    modelPicker.frame(width:252)
+                    modelPicker.frame(width:160)
                     graphCount
                     closeButton
                 }
@@ -2764,16 +2808,11 @@ struct BaselineEditor: View {
             let width=max(0,geo.size.width-20)
             VStack(alignment:.leading,spacing:6) {
                 header(width:width)
-                if tab==2 {
-                    VectorscopeView(input:vectorscopeInput,showingOriginal:showingOriginal)
-                        .frame(maxWidth:.infinity,maxHeight:.infinity)
-                } else {
-                    if tab==0 {luminanceControls(width:width)}
-                    else {rgbControls}
-                    graphWithAxes
-                    pointReadout
-                    restoreRow
-                }
+                if tab==0 {luminanceControls(width:width)}
+                else {rgbControls}
+                graphWithAxes
+                pointReadout
+                restoreRow
             }.padding(10).frame(maxWidth:.infinity,maxHeight:.infinity)
         }.background(.regularMaterial)
          .onChange(of:tab){_,_ in selected=nil;dragging=false;hovering=false;navigation.graphHovering=false}
