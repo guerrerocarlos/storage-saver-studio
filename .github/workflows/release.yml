@@ -6,6 +6,11 @@ on:
     paths:
       - VERSION
       - .github/workflows/release.yml
+      - test.sh
+      - macos-photo-lab/test_native_pipeline.swift
+      - macos-photo-lab/native/bundle-libraries.*
+      - scripts/verify-macos-bundle.sh
+      - scripts/package-macos.sh
   workflow_dispatch:
 
 # A newer version must not cancel a release already building.

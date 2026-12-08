@@ -202,3 +202,30 @@ extern "C" PLBytes pl_encode(const PLImage *raw,const PLImage *styled,const char
     @autoreleasepool{try{auto p=json(preset);auto ex=dict(p,@"export_options");std::string f(format);std::vector<uint8_t> data;if(f=="heic_sdr")data=heif(styled,ex,icc,iccN,meta,metaN);else{data=jpeg(styled,ex,icc,iccN,meta,metaN);if(f!="jpeg_sdr")data=hdr(raw,styled,p,data);}return bytes(data.data(),data.size());}catch(const std::exception&e){lastError=e.what();return {};}}
 }
 extern "C" PLImage *pl_test_image(int w,int h){try{auto p=new PLImage(w,h);for(int y=0;y<h;y++)for(int x=0;x<w;x++){float v=float(x)/(w-1);p->pixels[size_t(y)*w+x]={v,v*.95f,v*.8f};}return p;}catch(...){return nullptr;}}
+
+// Verify actual reconstructed HDR pixels without relying on the monitor,
+// Core Image or the host's display headroom.
+extern "C" int pl_test_uhdr_decode(const void *data,size_t size,int width,int height){
+    if(!data||!size)return 0;
+    std::unique_ptr<uhdr_codec_private_t,decltype(&uhdr_release_decoder)> decoder(uhdr_create_decoder(),uhdr_release_decoder);
+    auto d=decoder.get();if(!d)return 0;
+    uhdr_compressed_image_t input{};input.data=const_cast<void*>(data);input.data_sz=input.capacity=size;
+    input.cg=UHDR_CG_UNSPECIFIED;input.ct=UHDR_CT_UNSPECIFIED;input.range=UHDR_CR_UNSPECIFIED;
+    auto ok=[](uhdr_error_info_t e,const char *stage){if(e.error_code==UHDR_CODEC_OK)return true;fprintf(stderr,"Ultra HDR %s: %s (%d)\n",stage,e.has_detail?e.detail:"error",e.error_code);return false;};
+    if(!ok(uhdr_dec_set_image(d,&input),"set image") ||
+       !ok(uhdr_dec_set_out_img_format(d,UHDR_IMG_FMT_64bppRGBAHalfFloat),"format") ||
+       !ok(uhdr_dec_set_out_color_transfer(d,UHDR_CT_LINEAR),"transfer") ||
+       !ok(uhdr_dec_set_out_max_display_boost(d,100.f),"display boost") ||
+       !ok(uhdr_dec_probe(d),"probe"))return 0;
+    if(uhdr_dec_get_image_width(d)!=width || uhdr_dec_get_image_height(d)!=height)return 0;
+    auto metadata=uhdr_dec_get_gainmap_metadata(d);
+    if(!metadata || metadata->hdr_capacity_max<=1 || !uhdr_dec_get_gainmap_image(d))return 0;
+    if(!ok(uhdr_decode(d),"decode"))return 0;
+    auto image=uhdr_get_decoded_image(d);if(!image||!image->planes[0])return 0;
+    auto pixels=static_cast<const __fp16*>(image->planes[0]);
+    float peak=0;
+    for(unsigned y=0;y<image->h;y++)for(unsigned x=0;x<image->w;x++)for(unsigned c=0;c<3;c++)
+        peak=std::max(peak,float(pixels[(size_t(y)*image->stride[0]+x)*4+c]));
+    fprintf(stderr,"Ultra HDR reconstructed peak %f\n",peak);
+    return peak>1.f;
+}

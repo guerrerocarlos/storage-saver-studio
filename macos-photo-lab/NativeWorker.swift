@@ -39,9 +39,11 @@ enum NativePipeline {
     static let srgb=CGColorSpace(name:CGColorSpace.sRGB)!
     static let linear=CGColorSpace(name:CGColorSpace.extendedLinearSRGB)!
     static let icc=CGColorSpace(name:CGColorSpace.sRGB)!.copyICCData()! as Data
-    private static let metalDevice=MTLCreateSystemDefaultDevice()
+    private static let metalDisabled=ProcessInfo.processInfo.environment["SSS_DISABLE_METAL"] != nil
+    private static let metalDevice=metalDisabled ? nil : MTLCreateSystemDefaultDevice()
     private static func makeContext(background:Bool)->CIContext {
-        let options:[CIContextOption:Any]=[.workingColorSpace:linear,.cacheIntermediates:false,.priorityRequestLow:background]
+        var options:[CIContextOption:Any]=[.workingColorSpace:linear,.cacheIntermediates:false,.priorityRequestLow:background]
+        if metalDisabled {options[.useSoftwareRenderer]=true}
         return metalDevice.map{CIContext(mtlDevice:$0,options:options)} ?? CIContext(options:options)
     }
     private static let interactiveContext=makeContext(background:false)

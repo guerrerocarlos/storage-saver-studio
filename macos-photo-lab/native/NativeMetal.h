@@ -24,8 +24,9 @@ public:
     MetalState() {
         @autoreleasepool {
             pool=[NSMutableArray new];
+            if(getenv("SSS_DISABLE_METAL"))return;
             device=MTLCreateSystemDefaultDevice();
-            if(!device || getenv("SSS_DISABLE_METAL"))return;
+            if(!device)return;
             NSError *error=nil;
             MTLCompileOptions *options=[MTLCompileOptions new];options.mathMode=MTLMathModeSafe;
             id<MTLLibrary> library=[device newLibraryWithSource:[NSString stringWithUTF8String:metalShaders] options:options error:&error];

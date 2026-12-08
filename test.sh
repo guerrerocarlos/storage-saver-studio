@@ -8,7 +8,9 @@ trap 'rm -rf "$tmp"' EXIT
 PHOTO_LAB_NATIVE_BUILD_DIR="$tmp/native"
 source macos-photo-lab/native/build-native.sh
 cd macos-photo-lab
-swiftc -parse-as-library -swift-version 5 -O -target "$(uname -m)-apple-macosx15.0" NativeWorker.swift PhotoSettings.swift CurveMath.swift test_native_pipeline.swift "${native_flags[@]}" -o "$tmp/native_pipeline"
+native_optimization=(-O)
+if [[ "${SSS_HEADLESS_CI:-0}" == 1 ]]; then native_optimization=(-Onone -g); fi
+swiftc -parse-as-library -swift-version 5 "${native_optimization[@]}" -target "$(uname -m)-apple-macosx15.0" NativeWorker.swift PhotoSettings.swift CurveMath.swift test_native_pipeline.swift "${native_flags[@]}" -o "$tmp/native_pipeline"
 PHOTO_LAB_PROFILE="$root/profiles/manual-look-v1-experimental.json" "$tmp/native_pipeline"
 run() {
   local name="$1"; shift

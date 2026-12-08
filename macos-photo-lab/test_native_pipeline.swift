@@ -2,6 +2,7 @@ import Foundation
 import CoreImage
 import ImageIO
 import Metal
+import Darwin
 
 @main struct NativePipelineTests {
     private final class BackgroundResult: @unchecked Sendable {
@@ -13,12 +14,15 @@ import Metal
         group.wait();try result.value.get()
     }
     static func main()throws {
+        setbuf(stdout,nil) // Preserve diagnostic progress if an assertion traps on CI.
+        let headless=ProcessInfo.processInfo.environment["SSS_HEADLESS_CI"]=="1"
+        print("Generating synthetic native image")
         let raw=try NativePixels(pl_test_image(320,240))
         let baseline=try NativePipeline.loadBaseline()
         let advanced:[String:Any]=["baseline_profile":"default","output_selection":"jpeg_hdr","export_options":["jpeg_quality":50,"heic_quality":50,"heic_bit_depth":10,"heic_chroma":"420"],"hdr_options":["scene_scale":4,"headroom":4,"threshold":0.3,"transition":0.2]]
         let preset=NativePipeline.preset(settings:["hdr":1],advanced:advanced,baseline:baseline)
         let styled=try raw.styled(preset,stage:0).styled(preset,stage:1)
-        if MTLCreateSystemDefaultDevice() != nil,ProcessInfo.processInfo.environment["SSS_DISABLE_METAL"]==nil {
+        if ProcessInfo.processInfo.environment["SSS_DISABLE_METAL"]==nil,MTLCreateSystemDefaultDevice() != nil {
             precondition(pl_metal_available() != 0,"Metal shaders must compile on a supported Mac")
             var rich=preset
             rich["live_light"]=["exposure":0.35,"contrast":0.1,"highlights":-0.2,"shadows":0.15,"warmth":0.1,"tint":-0.1]
@@ -37,6 +41,7 @@ import Metal
             precondition(maxError<=2,"Metal and CPU adjustments differ by more than two 8-bit levels")
             print("Metal resize, tone, color, light and detail verified; maximum CPU/GPU RGB difference: \(maxError)")
         }
+        print("Validating CPU/native adjustment output")
         var narrow=preset
         narrow["tone_in"]=[0.0,0.09283122420310974,0.09283122520310974,1.0]
         narrow["tone_out"]=[0.0,0.05,0.1,1.0]
@@ -45,13 +50,14 @@ import Metal
         let edited=try raw.styled(brighter,stage:0).styled(brighter,stage:1)
         let originalPNG=try NativePipeline.neutral(styled),editedPNG=try NativePipeline.neutral(edited);precondition(originalPNG != editedPNG)
         for format in ["jpeg_sdr","jpeg_hdr","heic_sdr","heic_adaptive","heic_pq"] {
+            print("Encoding \(format)")
             let before=pl_metal_dispatch_count()
             let bytes:Data,actual:String
             do {
                 (bytes,actual)=try NativePipeline.encode(raw:raw,styled:styled,preset:preset,format:format,allowFallback:false)
             } catch {
                 // Hosted VMs do not necessarily expose the Apple HDR HEIC encoder.
-                if ProcessInfo.processInfo.environment["SSS_HEADLESS_CI"]=="1",format=="heic_adaptive" || format=="heic_pq" {
+                if headless,format=="heic_adaptive" || format=="heic_pq" {
                     print("Skipping \(format) on hosted CI: \(error.localizedDescription)")
                     continue
                 }
@@ -63,7 +69,12 @@ import Metal
                   let props=CGImageSourceCopyPropertiesAtIndex(src,0,nil) as? [String:Any] else{fatalError("Unreadable "+format)}
             precondition((props[kCGImagePropertyPixelWidth as String] as? Int)==320)
             precondition((props[kCGImagePropertyPixelHeight as String] as? Int)==240)
-            if format=="jpeg_hdr" || format=="heic_adaptive" || format=="heic_pq" {
+            if format=="jpeg_hdr" {
+                // Independently decode the gain map with libultrahdr; a real
+                // brighter-than-white pixel is required even on hosted VMs.
+                precondition(bytes.withUnsafeBytes{pl_test_uhdr_decode($0.baseAddress,$0.count,320,240)}==1,"Ultra HDR gain-map reconstruction failed")
+            }
+            if !headless && (format=="jpeg_hdr" || format=="heic_adaptive" || format=="heic_pq") {
                 guard let expanded=CIImage(data:bytes,options:[.expandToHDR:true]) else{fatalError("Missing HDR")}
                 precondition(expanded.contentHeadroom>1,format)
             }
@@ -91,7 +102,7 @@ import Metal
         precondition(Set(concurrent.map{$0.0}).count==4 && Set(concurrent.map{$0.1}).count==4)
         for (n,pair) in concurrent.enumerated(){let payload=try Data(contentsOf:pair.0);precondition(payload==Data([UInt8(n)]))}
         print("Bounded parallel exports and collision-safe publication verified")
-        print("Native adjustments, dimensions, five codecs, and export collision/overwrite safety verified")
+        print("Native adjustments, dimensions, available codecs, HDR reconstruction, and export collision/overwrite safety verified")
         if let path=ProcessInfo.processInfo.environment["PHOTO_LAB_TEST_RAW"] {
             try awaitBackground {
             let worker=try Worker(),options=AdvancedSettings.defaults.dictionary,settings=Controls().dictionary

@@ -110,9 +110,9 @@ increases on `main`. It builds and tests Apple Silicon (arm64), creates
 a verified DMG (including standalone dylib linkage and CLI launch checks), generates release notes (using the version's changelog entry,
 or commit subjects if none exists), and publishes a `vMAJOR.MINOR.PATCH`
 GitHub release with the installer, changelog, and checksums. Routine commits
-without a version bump do not trigger releases, except for workflow fixes
+without a version bump do not trigger releases, except for workflow, packaging or native test fixes
 when the current version has no tag. Manual workflow dispatch can also retry
 an unpublished version from the corrected main branch without overwriting an
-already published release. Hosted headless CI tests CPU fallback and may skip
+already published release. Hosted headless CI tests CPU fallback and independently decodes Ultra HDR JPEG with libultrahdr to verify the gain map and reconstructed HDR pixels. It may skip
 hardware-dependent HDR HEIC and window-server tests; run `./test.sh` locally
 for the full GPU and interactive test suite.
