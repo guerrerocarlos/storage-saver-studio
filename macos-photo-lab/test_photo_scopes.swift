@@ -25,6 +25,7 @@ import UniformTypeIdentifiers
         precondition(result.vectorscope.width==256 && result.sampleCount==3)
         let plane=result.rgbParade.dataProvider!.data! as Data
         precondition(plane[3]>0 && plane[(384-1)*4+3]>0,"Parade must preserve the bright red left and blue right traces")
+        precondition(ScopePanelLayout.horizontalInset==10 && ScopePanelLayout.headerHeight==32)
         precondition(ScopePanelLayout.plotHeight(available:800,scopeOnly:false,visible:false)==0)
         precondition(ScopePanelLayout.plotHeight(available:800,scopeOnly:false,visible:true)==216)
         precondition(ScopePanelLayout.plotHeight(available:340,scopeOnly:false,visible:true)<100)

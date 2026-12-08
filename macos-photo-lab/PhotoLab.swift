@@ -2042,18 +2042,18 @@ struct ContentView: View {
                 Text(m.showsOriginal ? "Original":"Edited · SDR")
                     .font(.caption2).foregroundStyle(.secondary).lineLimit(1)
             }
-        }.padding(.horizontal,10).frame(height:32)
+        }.padding(.horizontal,ScopePanelLayout.horizontalInset).frame(height:ScopePanelLayout.headerHeight)
     }
     private func rightPanel(learned:LearnedBaseline?)->some View {
         GeometryReader {geo in
             let plotHeight=ScopePanelLayout.plotHeight(available:geo.size.height,scopeOnly:sidebarMode == .hidden,visible:scopeMode != .none)
-            let remaining=max(1,geo.size.height-32-plotHeight-(scopeMode == .none ? 0:8)-1)
+            let remaining=max(1,geo.size.height-ScopePanelLayout.headerHeight-plotHeight-(scopeMode == .none ? 0:8)-1)
             VStack(spacing:0) {
                 scopeHeader
                 if scopeMode != .none {
                     PhotoScopePlot(mode:scopeMode,input:m.scopeInput,hasPhoto:m.filmstrip.selectedID != nil,store:scopeStore)
                         .frame(height:plotHeight)
-                        .padding(.horizontal,10).padding(.bottom,8)
+                        .padding(.horizontal,ScopePanelLayout.horizontalInset).padding(.bottom,8)
                 }
                 Divider()
                 if sidebarMode == .curves,let learned=learned {
@@ -2102,7 +2102,7 @@ struct ContentView: View {
                             Button("Reset All") {
                                 m.resetAll();graphRevision+=1
                             }.controlSize(.small).focusEffectDisabled()
-                        }
+                        }.frame(height:ScopePanelLayout.headerHeight)
                         section("LIGHT · RELATIVE OFFSETS", "sun.max") {
                             Knob(title:"Exposure",value:$m.controls.exposure,range:-2...2,multiplier:1,suffix:" EV")
                             Knob(title:"Contrast",value:$m.controls.contrast,range:-0.5...0.5)
@@ -2117,7 +2117,7 @@ struct ContentView: View {
                         }
                         advancedControls
                         }
-                    }.padding(16)
+                    }.padding(.horizontal,ScopePanelLayout.horizontalInset).padding(.bottom,16)
                 }
                 .onChange(of:navigation.scrollTarget){_,target in
                     if let target=target {withAnimation(.easeOut(duration:0.15)){proxy.scrollTo(target,anchor:.center)}}
@@ -2364,7 +2364,7 @@ struct ContentView: View {
                 Toggle("Enable HDR",isOn:Binding(get:{m.advanced.outputIsHDR},set:{enabled in
                     m.setOutputVariant(m.advanced.outputFamily=="JPEG" ? (enabled ? "jpeg_hdr":"jpeg_sdr"):(enabled ? "heic_adaptive":"heic_sdr"))
                 })).toggleStyle(.switch).controlSize(.small).focusEffectDisabled()
-            }
+            }.frame(height:ScopePanelLayout.headerHeight)
             if m.advanced.outputIsHDR {
                 section("HDR MAPPING","sun.horizon") {
                     Knob(title:"Highlight boost",value:$m.controls.hdr,range:0.1...1.8,defaultValue:1)

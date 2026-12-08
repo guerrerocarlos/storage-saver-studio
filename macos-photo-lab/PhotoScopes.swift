@@ -23,9 +23,11 @@ enum PhotoScopeMode:String,CaseIterable,Identifiable {
 /// Scope remains pinned; short panels retain enough room for an editor
 /// scroll area, while scope-only mode can use the full available panel.
 enum ScopePanelLayout {
+    static let horizontalInset=10.0
+    static let headerHeight=32.0
     static func plotHeight(available:Double,scopeOnly:Bool,visible:Bool)->Double {
         guard visible else{return 0}
-        if scopeOnly {return max(70,available-42)}
+        if scopeOnly {return max(70,available-headerHeight-10)}
         return min(260,max(84,available*0.27))
     }
 }
