@@ -107,7 +107,7 @@ git push origin main
 
 The [release workflow](.github/workflows/release.yml) runs when `VERSION`
 increases on `main`. It builds and tests Apple Silicon (arm64), creates
-a verified DMG, generates release notes (using the version's changelog entry,
+a verified DMG (including standalone dylib linkage and CLI launch checks), generates release notes (using the version's changelog entry,
 or commit subjects if none exists), and publishes a `vMAJOR.MINOR.PATCH`
 GitHub release with the installer, changelog, and checksums. Routine commits
 without a version bump do not trigger releases, except for workflow fixes

@@ -16,7 +16,7 @@ actual="$(/usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' "$app/Co
 [[ "$actual" == "$version" ]] || { echo "Bundle version $actual does not match VERSION $version" >&2; exit 1; }
 arch="$(lipo -archs "$executable")"
 [[ "$arch" == arm64 || "$arch" == x86_64 ]] || { echo "Unexpected architecture: $arch" >&2; exit 1; }
-codesign --verify --deep --strict "$app"
+"$root/scripts/verify-macos-bundle.sh" "$app"
 mkdir -p "$out"
 out="$(cd "$out" && pwd)"
 dmg="$out/StorageSaverStudio-$version-macos-$arch.dmg"

@@ -86,8 +86,7 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
-      # Homebrew dylibs require current Mach-O tooling; Xcode 16 install_name_tool
-      # rejected libraw during bundling on the hosted macOS 15 image.
+      # Build using a current Swift SDK on the macOS 15 runner.
       - name: Select Xcode 26
         run: |
           sudo xcode-select --switch /Applications/Xcode_26.2.app/Contents/Developer
@@ -100,6 +99,8 @@ jobs:
           set -euo pipefail
           test "$(uname -m)" = "$EXPECTED_ARCH"
           ./setup.sh "$RUNNER_TEMP/Storage Saver Studio.app"
+      - name: Verify self-contained application bundle
+        run: ./scripts/verify-macos-bundle.sh "$RUNNER_TEMP/Storage Saver Studio.app"
       - name: Run native tests
         shell: bash
         env:
