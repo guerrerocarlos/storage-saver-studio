@@ -2092,7 +2092,7 @@ struct ContentView: View {
     var adjustmentsSidebar:some View {
                 ScrollViewReader { proxy in
                 ScrollView(.vertical,showsIndicators:false) {
-                    VStack(alignment:.leading,spacing:18) {
+                    VStack(alignment:.leading,spacing:ScopePanelLayout.headerToSectionSpacing) {
                         if sidebarMode == .hdr {
                             hdrSettingsPanel
                         } else {
@@ -2103,19 +2103,21 @@ struct ContentView: View {
                                 m.resetAll();graphRevision+=1
                             }.controlSize(.small).focusEffectDisabled()
                         }.frame(height:ScopePanelLayout.headerHeight)
-                        section("LIGHT · RELATIVE OFFSETS", "sun.max") {
-                            Knob(title:"Exposure",value:$m.controls.exposure,range:-2...2,multiplier:1,suffix:" EV")
-                            Knob(title:"Contrast",value:$m.controls.contrast,range:-0.5...0.5)
-                            Knob(title:"Highlights",value:$m.controls.highlights,range:-1.5...1.5,multiplier:1,suffix:" EV")
-                            Knob(title:"Shadows",value:$m.controls.shadows,range:-1.5...1.5,multiplier:1,suffix:" EV")
+                        VStack(alignment:.leading,spacing:ScopePanelLayout.sectionSpacing) {
+                            section("LIGHT · RELATIVE OFFSETS", "sun.max") {
+                                Knob(title:"Exposure",value:$m.controls.exposure,range:-2...2,multiplier:1,suffix:" EV")
+                                Knob(title:"Contrast",value:$m.controls.contrast,range:-0.5...0.5)
+                                Knob(title:"Highlights",value:$m.controls.highlights,range:-1.5...1.5,multiplier:1,suffix:" EV")
+                                Knob(title:"Shadows",value:$m.controls.shadows,range:-1.5...1.5,multiplier:1,suffix:" EV")
+                            }
+                            section("COLOR", "paintpalette") {
+                                Knob(title:"Saturation",value:$m.controls.saturation,range:0...0.8,defaultValue:Controls().saturation)
+                                Knob(title:"Vibrance",value:$m.controls.vibrance,range:0...1.5,defaultValue:Controls().vibrance)
+                                Knob(title:"Warmth offset",value:$m.controls.warmth,range:-1...1)
+                                Knob(title:"Tint offset",value:$m.controls.tint,range:-1...1)
+                            }
+                            advancedControls
                         }
-                        section("COLOR", "paintpalette") {
-                            Knob(title:"Saturation",value:$m.controls.saturation,range:0...0.8,defaultValue:Controls().saturation)
-                            Knob(title:"Vibrance",value:$m.controls.vibrance,range:0...1.5,defaultValue:Controls().vibrance)
-                            Knob(title:"Warmth offset",value:$m.controls.warmth,range:-1...1)
-                            Knob(title:"Tint offset",value:$m.controls.tint,range:-1...1)
-                        }
-                        advancedControls
                         }
                     }.padding(.horizontal,ScopePanelLayout.horizontalInset).padding(.bottom,16)
                 }

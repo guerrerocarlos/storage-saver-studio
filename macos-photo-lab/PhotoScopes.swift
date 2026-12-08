@@ -25,6 +25,9 @@ enum PhotoScopeMode:String,CaseIterable,Identifiable {
 enum ScopePanelLayout {
     static let horizontalInset=10.0
     static let headerHeight=32.0
+    static let sectionSpacing=18.0
+    // The centered heading already has about 10 points beneath its text.
+    static let headerToSectionSpacing=sectionSpacing-10
     static func plotHeight(available:Double,scopeOnly:Bool,visible:Bool)->Double {
         guard visible else{return 0}
         if scopeOnly {return max(70,available-headerHeight-10)}
