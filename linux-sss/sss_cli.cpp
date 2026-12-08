@@ -186,19 +186,26 @@ int main(int argc,char** argv){
         fs::path presetPath,out;std::vector<fs::path> sources;int threads=4,jobs=1;bool continueOnError=false;
         for(int i=1;i<argc;i++){
             std::string a=argv[i];
-            if(a=="--help"){std::cout<<"Usage: sss-cli --preset JSON --source RAW [RAW ...] --out NEW_DIRECTORY [--threads 1-16] [--jobs 1-4] [--continue-on-error]\nLinux pilot: CR2/CR3, JPEG SDR/Ultra HDR, identity crop only.\n";return 0;}
+            if(a=="--help"){std::cout<<"Usage: sss-cli --preset JSON --source RAW [RAW ...] --out NEW_DIRECTORY [--threads 1-16] [--jobs 1-12] [--continue-on-error]\nLinux pilot: CR2/CR3, JPEG SDR/Ultra HDR, identity crop only.\n";return 0;}
             if(a=="--preset"||a=="--out"||a=="--threads"||a=="--jobs"){if(++i==argc)throw std::runtime_error("Missing argument");if(a=="--preset")presetPath=argv[i];else if(a=="--out")out=argv[i];else if(a=="--threads")threads=std::stoi(argv[i]);else jobs=std::stoi(argv[i]);}
             else if(a=="--continue-on-error")continueOnError=true;
             else if(a=="--source"){while(i+1<argc&&std::string(argv[i+1]).rfind("--",0)!=0)sources.emplace_back(argv[++i]);}
             else throw std::runtime_error("Unknown argument "+a);
         }
-        if(presetPath.empty()||out.empty()||sources.empty()||threads<1||threads>16||jobs<1||jobs>4||jobs*threads>std::max(1,omp_get_num_procs()))throw std::runtime_error("Missing/invalid arguments; use --help");
+        if(presetPath.empty()||out.empty()||sources.empty()||threads<1||threads>16||jobs<1||jobs>12||jobs*threads>std::max(1,omp_get_num_procs()))throw std::runtime_error("Missing/invalid arguments; use --help");
         std::ifstream f(presetPath);json doc;f>>doc;json preset=doc.contains("pipeline_preset")?doc["pipeline_preset"]:doc;
         std::set<std::string> stems;
         for(const auto& source:sources){
             std::string stem=source.stem().string();std::transform(stem.begin(),stem.end(),stem.begin(),[](unsigned char c){return std::tolower(c);});
             if(!fs::is_regular_file(source)||!stems.insert(stem).second)throw std::runtime_error("Missing source or duplicate source stem");
         }
+        // Conservative per-export memory allowance, with room for the OS.
+        // WSL exposes the VM's available memory here, not Windows' total.
+        std::ifstream mem("/proc/meminfo");
+        std::string line;uint64_t available=0;
+        while(std::getline(mem,line)){if(line.rfind("MemAvailable:",0)==0){available=std::stoull(line.substr(13))*1024;break;}}
+        if(available&&uint64_t(std::min(jobs,int(sources.size())))*1536*1024*1024+2ull*1024*1024*1024>available)
+            throw std::runtime_error("Requested concurrency exceeds available memory budget");
         omp_set_dynamic(0);omp_set_num_threads(threads);
         if(fs::exists(out)||!fs::create_directories(out))throw std::runtime_error("Output directory already exists");
         if(jobs==1&&!continueOnError){

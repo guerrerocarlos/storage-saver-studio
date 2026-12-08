@@ -17,6 +17,8 @@ grep -q 'already exists' "$tmp/stderr"
 fail "$cli" --preset "$tmp/preset.json" --source "$tmp/input.CR3" "$tmp/input.CR3" --out "$tmp/duplicate"
 grep -q 'duplicate source stem' "$tmp/stderr"
 test ! -e "$tmp/duplicate"
+fail "$cli" --preset "$tmp/preset.json" --source "$tmp/input.CR3" --out "$tmp/jobs" --jobs 13 --threads 1
+test ! -e "$tmp/jobs"
 fail "$cli" --preset "$tmp/crop.json" --source "$tmp/input.CR3" --out "$tmp/cropped"
 grep -q 'identity crop' "$tmp/stderr"
 fail "$cli" --preset "$tmp/heic.json" --source "$tmp/input.CR3" --out "$tmp/heic"
