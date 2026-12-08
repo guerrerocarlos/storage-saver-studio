@@ -11,15 +11,15 @@ struct ExportedPhotoImport {
     }
     static func sidecarURL(for image:URL)->URL {
         image.deletingLastPathComponent().appendingPathComponent(".photolab",isDirectory:true)
-            .appendingPathComponent(image.deletingPathExtension().lastPathComponent+".photolab.json")
+            .appendingPathComponent(image.lastPathComponent+".photolab.json")
     }
     init(image:URL) throws {
         self.image=image.standardizedFileURL
         let preferred=Self.sidecarURL(for:image)
         let legacy=image.deletingPathExtension().appendingPathExtension("photolab.json")
-        let url=FileManager.default.fileExists(atPath:preferred.path) ? preferred:legacy
-        guard FileManager.default.fileExists(atPath:url.path) else {
-            throw Self.failure("No matching settings file: "+url.lastPathComponent)
+        let legacyHidden=preferred.deletingLastPathComponent().appendingPathComponent(legacy.lastPathComponent)
+        guard let url=[preferred,legacyHidden,legacy].first(where:{FileManager.default.fileExists(atPath:$0.path)}) else {
+            throw Self.failure("No matching settings file: "+preferred.lastPathComponent)
         }
         sidecar=try JSONDecoder().decode(PhotoLabSidecar.self,from:Data(contentsOf:url))
         guard sidecar.photoLabSidecarVersion==1,

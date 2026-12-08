@@ -113,6 +113,9 @@ import Darwin
         let first=try ExportPairWriter.publish(source:source,folder:tmp,stem:"test",ext:".jpg",image:Data([2]),overwrite:nil){_ in Data([3])}
         precondition(first.1.deletingLastPathComponent().resolvingSymlinksInPath().path==tmp.appendingPathComponent(".photolab",isDirectory:true).resolvingSymlinksInPath().path)
         precondition(!fm.fileExists(atPath:tmp.appendingPathComponent("test.photolab.json").path))
+        precondition(first.1.lastPathComponent=="test.jpg.photolab.json")
+        let heic=try ExportPairWriter.publish(source:source,folder:tmp,stem:"test",ext:".heic",image:Data([14]),overwrite:nil){_ in Data([15])}
+        precondition(heic.0.lastPathComponent=="test.heic" && heic.1.lastPathComponent=="test.heic.photolab.json")
         let second=try ExportPairWriter.publish(source:source,folder:tmp,stem:"test",ext:".jpg",image:Data([4]),overwrite:nil){_ in Data([5])}
         precondition(first.0 != second.0 && first.1 != second.1)
         _=try ExportPairWriter.publish(source:source,folder:tmp,stem:"test",ext:".jpg",image:Data([6]),overwrite:["file":first.0.lastPathComponent,"sidecar":first.1.lastPathComponent]){_ in Data([7])}
@@ -120,10 +123,22 @@ import Darwin
         precondition(firstBytes==Data([6]) && secondBytes==Data([4]) && sourceBytes==Data([1]))
         let firstSettings=try Data(contentsOf:first.1)
         precondition(firstSettings==Data([7]))
+        let heicSettings=try Data(contentsOf:heic.1)
+        precondition(heicSettings==Data([15]))
+        _=try ExportPairWriter.publish(source:source,folder:tmp,stem:"test",ext:".heic",image:Data([16]),overwrite:["file":heic.0.lastPathComponent,"sidecar":heic.1.lastPathComponent]){_ in Data([17])}
+        let updatedHEIC=try Data(contentsOf:heic.1),unchangedJPEG=try Data(contentsOf:first.1)
+        precondition(updatedHEIC==Data([17]) && unchangedJPEG==Data([7]))
+
         let legacy=tmp.appendingPathComponent("legacy.photolab.json")
         try Data([8]).write(to:legacy)
-        let legacyCollision=try ExportPairWriter.publish(source:source,folder:tmp,stem:"legacy",ext:".heic",image:Data([9]),overwrite:nil){_ in Data([10])}
-        precondition(legacyCollision.0.lastPathComponent != "legacy.heic")
+        let legacySibling=try ExportPairWriter.publish(source:source,folder:tmp,stem:"legacy",ext:".heic",image:Data([9]),overwrite:nil){_ in Data([10])}
+        precondition(legacySibling.0.lastPathComponent=="legacy.heic" && legacySibling.1.lastPathComponent=="legacy.heic.photolab.json")
+        let hiddenLegacy=first.1.deletingLastPathComponent().appendingPathComponent("legacy.photolab.json")
+        try Data([18]).write(to:hiddenLegacy)
+        let legacyJPEG=try ExportPairWriter.publish(source:source,folder:tmp,stem:"legacy",ext:".jpg",image:Data([19]),overwrite:nil){_ in Data([20])}
+        precondition(legacyJPEG.0.lastPathComponent=="legacy.jpg")
+        let hiddenLegacyBytes=try Data(contentsOf:hiddenLegacy)
+        precondition(hiddenLegacyBytes==Data([18]))
         let legacyBytes=try Data(contentsOf:legacy)
         precondition(legacyBytes==Data([8]))
         let blocker=tmp.appendingPathComponent("blocked",isDirectory:true)

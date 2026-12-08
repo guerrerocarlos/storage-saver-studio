@@ -65,7 +65,7 @@ The app opens maximized to the available desktop area on its current screen, lea
    regenerate from the original RAWs or existing exported files; missing
    sources are automatically removed from the carousel at startup or during use. No files are deleted. Drop an exported JPEG or HEIC onto either viewer
    or filmstrip to reopen the original RAW with the matching
-   same-stem .photolab.json settings in the hidden .photolab subfolder (or an older adjacent sidecar). New sidecars include the absolute RAW
+   full-filename .photolab.json settings in the hidden .photolab subfolder (or an older stem-only sidecar in that folder or beside the image). New sidecars include the absolute RAW
    path (local path information); older sidecars resolve against known
    carousel sources or a RAW beside the export. If the source is missing
    or ambiguous, Storage Saver Studio asks you to locate it. Imported edits replace
@@ -164,15 +164,16 @@ The app opens maximized to the available desktop area on its current screen, lea
    writes the image directly into the selected folder and its settings into
    a shared hidden `.photolab/` subfolder, created automatically: for a source
    `IMG_1234.CR3`, the selected image is `IMG_1234.jpg` or `IMG_1234.heic`,
-   and `.photolab/IMG_1234.photolab.json` contains the complete editor settings
+   and `.photolab/IMG_1234.jpg.photolab.json` (or `.photolab/IMG_1234.heic.photolab.json`) contains the complete editor settings
    (including both output configurations), portable rendering preset and
    export receipt. The full RAW is developed independently at the selected
    output resolution; actual dimensions, decoding and capture metadata are
    verified by the benchmark. Intermediate files are private temporary
    files. The first save of each RAW/format in a folder uses a new pair;
-   if either destination file or a legacy adjacent sidecar already exists, both new names receive the same
+   if either destination file already exists, both new names receive the same
    timestamp (and a counter for duplicate timestamps), such as
-   `IMG_1234-20261208-123456.jpg` and `.photolab/IMG_1234-20261208-123456.photolab.json`.
+   `IMG_1234-20261208-123456.jpg` and `.photolab/IMG_1234-20261208-123456.jpg.photolab.json`.
+   JPEG and HEIC may share a basename because their sidecars include the extension. Legacy stem-only files are left untouched.
    Subsequent saves replace only the exact pair created in this session,
    updating the photo and its sidecar together. Prior unrelated files and
    the original RAW are never overwritten. A folder-picker export opens
@@ -181,7 +182,7 @@ The app opens maximized to the available desktop area on its current screen, lea
 ### Reuse exported settings
 
 Open a RAW, then drop its `.photolab.json` sidecar onto the viewer or choose
-**File → Load Settings…** (hidden folders are visible in this picker). Existing adjacent sidecars remain readable and are not moved automatically. The complete editor state is restored without
+**File → Load Settings…** (hidden folders are visible in this picker). Existing stem-only sidecars (hidden or adjacent) remain readable and are not moved automatically. The complete editor state is restored without
 changing the original RAW. Legacy `.photolab` folders and their
 `settings.json` files can also be loaded using this command. Existing
 profiles under `~/Library/Application Support/SS Photo Lab/Saved Settings/`
@@ -192,7 +193,7 @@ the editor:
 
 ```sh
 "$HOME/Applications/Storage Saver Studio.app/Contents/MacOS/storage-saver-studio-cli" \
-  --preset "/path/to/.photolab/IMG_1234.photolab.json" --source "/path/to/photo.CR3" \
+  --preset "/path/to/.photolab/IMG_1234.jpg.photolab.json" --source "/path/to/photo.CR3" \
   --out "/path/to/new-output-folder"
 ```
 

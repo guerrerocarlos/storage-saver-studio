@@ -385,7 +385,7 @@ enum ExportPairWriter {
         let fm=FileManager.default,folder=folder.resolvingSymlinksInPath()
         guard (try folder.resourceValues(forKeys:[.isDirectoryKey])).isDirectory==true else{throw nativeFailure("Choose an existing destination folder")}
         let settingsFolder=folder.appendingPathComponent(".photolab",isDirectory:true)
-        func pair(_ name:String)->(URL,URL){(folder.appendingPathComponent(name+ext),settingsFolder.appendingPathComponent(name+".photolab.json"))}
+        func pair(_ name:String)->(URL,URL){(folder.appendingPathComponent(name+ext),settingsFolder.appendingPathComponent(name+ext+".photolab.json"))}
         func exists(_ url:URL)->Bool {fm.fileExists(atPath:url.path) || (try? fm.destinationOfSymbolicLink(atPath:url.path)) != nil}
         if !exists(settingsFolder) {
             try fm.createDirectory(at:settingsFolder,withIntermediateDirectories:false)
@@ -395,7 +395,7 @@ enum ExportPairWriter {
         if let overwrite=overwrite {
             guard let name=overwrite["file"],let settings=overwrite["sidecar"],name==URL(fileURLWithPath:name).lastPathComponent,name.hasSuffix(ext) else{throw nativeFailure("Invalid overwrite target")}
             let base=String(name.dropLast(ext.count))
-            guard base==stem || base.hasPrefix(stem+"-"),settings==base+".photolab.json" else{throw nativeFailure("Invalid overwrite pair")}
+            guard base==stem || base.hasPrefix(stem+"-"),settings==name+".photolab.json" else{throw nativeFailure("Invalid overwrite pair")}
             let urls=pair(base)
             let targets=[urls.0,urls.1]
             guard targets.allSatisfy({$0.resolvingSymlinksInPath() != source}) else{throw nativeFailure("Cannot overwrite original RAW")}
@@ -424,7 +424,7 @@ enum ExportPairWriter {
         while true {
             let name=index==0 ? stem : stem+"-"+timestamp+(index==1 ? "":"-"+String(index))
             let urls=pair(name);index+=1
-            if exists(urls.0)||exists(urls.1)||exists(folder.appendingPathComponent(name+".photolab.json")){continue}
+            if exists(urls.0)||exists(urls.1){continue}
             let settings=try sidecar(urls.0.lastPathComponent)
             do {try image.write(to:urls.0,options:.withoutOverwriting)}
             catch {if exists(urls.0){continue};throw error}
