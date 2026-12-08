@@ -5,7 +5,6 @@ class PhotoLab < Formula
 
   depends_on "cmake" => :build
   depends_on "pkgconf" => :build
-  depends_on :macos
   depends_on macos: :sequoia
   depends_on "jpeg-turbo"
   depends_on "libheif"
