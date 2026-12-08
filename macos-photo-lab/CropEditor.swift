@@ -1,5 +1,6 @@
 import AppKit
 import SwiftUI
+import QuartzCore
 
 /// Pointer-held comparison control. Gesture state resets on release or
 /// cancellation even when the pointer leaves the button.
@@ -120,7 +121,9 @@ struct CropEditorView:View {
     }
 }
 
-private struct CropCanvas:View {
+/// SwiftUI hosts the crop canvas, but pointer tracking and overlay drawing
+/// stay in AppKit. Updating a crop rectangle never rebuilds the photo layer.
+private struct CropCanvas:NSViewRepresentable {
     let image:NSImage
     let sourceSize:CGSize
     let canvas:CGSize
@@ -128,6 +131,37 @@ private struct CropCanvas:View {
     let grid:Bool
     let rotating:Bool
     let onFreeResize:()->Void
+
+    func makeNSView(context:Context)->NativeCropCanvas {
+        NativeCropCanvas(frame:CGRect(origin:.zero,size:canvas))
+    }
+    func updateNSView(_ view:NativeCropCanvas,context:Context) {
+        let binding=$crop
+        view.onCropChange={binding.wrappedValue=$0}
+        view.onFreeResize=onFreeResize
+        view.configure(image:image,sourceSize:sourceSize,crop:crop,grid:grid,rotating:rotating)
+    }
+}
+
+/// A cached photo layer plus lightweight vector guide layers. Mouse events
+/// update the guides immediately; SwiftUI dimensions are coalesced to 15 Hz
+/// with an exact final update on mouse-up.
+final class NativeCropCanvas:NSView {
+    static let publicationInterval=1.0/15.0
+    private let photoLayer=CALayer()
+    private let shadeLayer=CAShapeLayer()
+    private let gridLayer=CAShapeLayer()
+    private let borderLayer=CAShapeLayer()
+    private let handlesLayer=CAShapeLayer()
+    private var photo:NSImage?
+    private var sourceSize=CGSize.zero
+    private var grid=true,rotating=false
+    private var geometrySize=CGSize.zero
+    private var transformCrop=CropSettings.identity
+    private(set) var currentCrop=CropSettings.identity
+    private var publishedCrop=CropSettings.identity
+    var onCropChange:((CropSettings)->Void)?
+    var onFreeResize:(()->Void)?
     private struct DragState {
         var rect:CGRect
         var handle:CropHandle
@@ -135,90 +169,172 @@ private struct CropCanvas:View {
         var last:CGPoint
         var shiftHeld:Bool
     }
-    @State private var drag:DragState?
+    private var drag:DragState?
+    private var didMove=false
+    private var freeResizePending=false
+    private var freeResizeNotified=false
+    private var lastPublication=0.0
+    private var pendingPublication:DispatchWorkItem?
+    override var isFlipped:Bool {true}
+    override var mouseDownCanMoveWindow:Bool {false}
+    override func acceptsFirstMouse(for event:NSEvent?)->Bool {true}
 
-    private func normalized(_ p:CGPoint)->CGPoint {CGPoint(x:p.x/max(1,canvas.width),y:p.y/max(1,canvas.height))}
-    private var screenCrop:CGRect {
-        let r=crop.sanitized.rect
-        return CGRect(x:r.minX*canvas.width,y:r.minY*canvas.height,width:r.width*canvas.width,height:r.height*canvas.height)
+    override init(frame:NSRect) {
+        super.init(frame:frame)
+        wantsLayer=true
+        guard let root=layer else{return}
+        root.backgroundColor=NSColor.black.cgColor
+        root.masksToBounds=true
+        root.isGeometryFlipped=true
+        photoLayer.contentsGravity = .resize
+        photoLayer.minificationFilter = .linear
+        photoLayer.magnificationFilter = .linear
+        shadeLayer.fillRule = .evenOdd
+        shadeLayer.fillColor=NSColor.black.withAlphaComponent(0.55).cgColor
+        gridLayer.fillColor=nil;gridLayer.lineWidth=0.7
+        borderLayer.fillColor=nil;borderLayer.strokeColor=NSColor.white.cgColor;borderLayer.lineWidth=1
+        handlesLayer.fillColor=NSColor.white.cgColor;handlesLayer.strokeColor=NSColor.black.withAlphaComponent(0.65).cgColor
+        handlesLayer.lineWidth=1
+        [photoLayer,shadeLayer,gridLayer,borderLayer,handlesLayer].forEach{root.addSublayer($0)}
+        setAccessibilityElement(true)
+        setAccessibilityRole(.image)
+        setAccessibilityLabel("Crop image")
+        setAccessibilityHelp("Drag handles to resize. Hold Shift to change aspect ratio. Drag inside to move or outside to draw a new crop.")
     }
-    private var transformedImage:some View {
-        let odd=crop.sanitized.quarterTurns%2 != 0
-        let scale=crop.coverScale(width:sourceSize.width,height:sourceSize.height)
-        return Image(nsImage:image).resizable()
-            .frame(width:odd ? canvas.height:canvas.width,height:odd ? canvas.width:canvas.height)
-            .rotationEffect(.degrees(crop.totalAngle))
-            .scaleEffect(scale)
-            .frame(width:canvas.width,height:canvas.height)
-            .clipped()
+    required init?(coder:NSCoder){fatalError("init(coder:) has not been implemented")}
+
+    private func withoutAnimation(_ changes:()->Void) {
+        CATransaction.begin();CATransaction.setDisableActions(true)
+        changes()
+        CATransaction.commit()
     }
-    private var guides:some View {
-        Canvas {context,size in
-            let r=screenCrop
-            var mask=Path(CGRect(origin:.zero,size:size));mask.addRect(r)
-            context.fill(mask,with:.color(.black.opacity(0.55)),style:FillStyle(eoFill:true))
-            context.stroke(Path(r),with:.color(.white),lineWidth:1)
-            if grid {
-                let count=rotating ? 9:3
-                var lines=Path()
-                for i in 1..<count {
-                    let fraction=Double(i)/Double(count)
-                    let x=r.minX+r.width*fraction,y=r.minY+r.height*fraction
-                    lines.move(to:CGPoint(x:x,y:r.minY));lines.addLine(to:CGPoint(x:x,y:r.maxY))
-                    lines.move(to:CGPoint(x:r.minX,y:y));lines.addLine(to:CGPoint(x:r.maxX,y:y))
-                }
-                context.stroke(lines,with:.color(.white.opacity(rotating ? 0.56:0.65)),lineWidth:0.7)
-            }
-            for p in [CGPoint(x:r.minX,y:r.minY),CGPoint(x:r.midX,y:r.minY),CGPoint(x:r.maxX,y:r.minY),
-                      CGPoint(x:r.minX,y:r.midY),CGPoint(x:r.maxX,y:r.midY),
-                      CGPoint(x:r.minX,y:r.maxY),CGPoint(x:r.midX,y:r.maxY),CGPoint(x:r.maxX,y:r.maxY)] {
-                let half=CropHandleLayout.size/2
-                let x=min(max(half,p.x),max(half,size.width-half))
-                let y=min(max(half,p.y),max(half,size.height-half))
-                let handle=CGRect(x:x-half,y:y-half,width:CropHandleLayout.size,height:CropHandleLayout.size)
-                let shape=Path(roundedRect:handle,cornerRadius:2)
-                context.fill(shape,with:.color(.white))
-                context.stroke(shape,with:.color(.black.opacity(0.65)),lineWidth:1)
-            }
-        }.allowsHitTesting(false)
-    }
-    var body:some View {
-        ZStack {
-            Color.black
-            transformedImage
-            guides
+    func configure(image:NSImage,sourceSize:CGSize,crop:CropSettings,grid:Bool,rotating:Bool) {
+        let photoChanged=photo !== image
+        let sourceChanged=self.sourceSize != sourceSize
+        let guideStyleChanged=self.grid != grid || self.rotating != rotating
+        let sizeChanged=geometrySize != bounds.size
+        self.sourceSize=sourceSize;self.grid=grid;self.rotating=rotating
+        let old=currentCrop
+        // SwiftUI can acknowledge a throttled intermediate value while the
+        // native pointer is already further along. Never rewind its drag.
+        if drag==nil {currentCrop=crop.sanitized;publishedCrop=currentCrop}
+        if photoChanged {
+            photo=image
+            withoutAnimation {photoLayer.contents=image.cgImage(forProposedRect:nil,context:nil,hints:nil)}
         }
-        .frame(width:canvas.width,height:canvas.height)
-        .clipped()
-        .contentShape(Rectangle())
-        .gesture(DragGesture(minimumDistance:2)
-            .onChanged{value in
-                let point=normalized(value.location),shiftHeld=NSEvent.modifierFlags.contains(.shift)
-                if drag==nil {
-                    let start=normalized(value.startLocation),rect=crop.sanitized.rect
-                    let tolerance=CGSize(width:CropHandleLayout.hitRadius/max(1,canvas.width),height:CropHandleLayout.hitRadius/max(1,canvas.height))
-                    let hit=CropHandle.hit(start,rect:rect,tolerance:tolerance)
-                    let handle=hit == .move && rect.width>=0.999 && rect.height>=0.999 ? CropHandle.new:hit
-                    drag=DragState(rect:rect,handle:handle,start:start,last:start,shiftHeld:shiftHeld)
-                }
-                guard var state=drag else{return}
-                if shiftHeld != state.shiftHeld {
-                    // Preserve the current rectangle when the modifier changes,
-                    // so releasing Shift locks the newly chosen aspect.
-                    if state.handle == .new {
-                        let left=state.last.x<state.start.x,top=state.last.y<state.start.y
-                        state.handle=left ? (top ? .topLeft:.bottomLeft):(top ? .topRight:.bottomRight)
-                    }
-                    state.rect=crop.sanitized.rect;state.start=state.last;state.shiftHeld=shiftHeld
-                }
-                let locked=CropHandleLayout.aspect(shiftHeld:shiftHeld,original:state.rect)
-                crop.setRect(state.handle.dragged(rect:state.rect,start:state.start,end:point,aspect:locked))
-                if shiftHeld && state.handle != .move {onFreeResize()}
-                state.last=point;drag=state
+        let transformChanged=sourceChanged || transformCrop.angle != currentCrop.angle || transformCrop.quarterTurns != currentCrop.quarterTurns
+        if photoChanged || transformChanged || sizeChanged {updatePhotoGeometry()}
+        if old != currentCrop || guideStyleChanged || sizeChanged || photoChanged {updateGuides()}
+    }
+    override func layout() {
+        super.layout()
+        if geometrySize != bounds.size {updatePhotoGeometry();updateGuides()}
+    }
+    private func updatePhotoGeometry() {
+        geometrySize=bounds.size;transformCrop=currentCrop
+        let odd=currentCrop.quarterTurns%2 != 0
+        let scale=currentCrop.coverScale(width:sourceSize.width,height:sourceSize.height)
+        withoutAnimation {
+            photoLayer.bounds=CGRect(x:0,y:0,width:odd ? bounds.height:bounds.width,height:odd ? bounds.width:bounds.height)
+            photoLayer.position=CGPoint(x:bounds.midX,y:bounds.midY)
+            photoLayer.setAffineTransform(CGAffineTransform(rotationAngle:currentCrop.totalAngle*Double.pi/180).scaledBy(x:scale,y:scale))
+            for guide in [shadeLayer,gridLayer,borderLayer,handlesLayer] {guide.frame=bounds}
+        }
+    }
+    private func updateGuides() {
+        let rect=currentCrop.rect
+        let r=CGRect(x:rect.minX*bounds.width,y:rect.minY*bounds.height,width:rect.width*bounds.width,height:rect.height*bounds.height)
+        let mask=CGMutablePath();mask.addRect(bounds);mask.addRect(r)
+        let lines=CGMutablePath()
+        if grid {
+            let count=rotating ? 9:3
+            for i in 1..<count {
+                let fraction=Double(i)/Double(count)
+                let x=r.minX+r.width*fraction,y=r.minY+r.height*fraction
+                lines.move(to:CGPoint(x:x,y:r.minY));lines.addLine(to:CGPoint(x:x,y:r.maxY))
+                lines.move(to:CGPoint(x:r.minX,y:y));lines.addLine(to:CGPoint(x:r.maxX,y:y))
             }
-            .onEnded{_ in drag=nil})
-        .accessibilityLabel("Crop image, drag handles to resize or drag inside to move")
-        .accessibilityHint("The current aspect ratio is locked. Hold Shift during resizing to change it.")
-        .help("Drag handles to resize. Hold Shift to change aspect ratio. Drag inside to move or outside to draw a new crop.")
+        }
+        let handles=CGMutablePath(),half=CropHandleLayout.size/2
+        for p in [CGPoint(x:r.minX,y:r.minY),CGPoint(x:r.midX,y:r.minY),CGPoint(x:r.maxX,y:r.minY),
+                  CGPoint(x:r.minX,y:r.midY),CGPoint(x:r.maxX,y:r.midY),
+                  CGPoint(x:r.minX,y:r.maxY),CGPoint(x:r.midX,y:r.maxY),CGPoint(x:r.maxX,y:r.maxY)] {
+            let x=min(max(half,p.x),max(half,bounds.width-half))
+            let y=min(max(half,p.y),max(half,bounds.height-half))
+            handles.addRoundedRect(in:CGRect(x:x-half,y:y-half,width:CropHandleLayout.size,height:CropHandleLayout.size),cornerWidth:2,cornerHeight:2)
+        }
+        withoutAnimation {
+            shadeLayer.path=mask
+            borderLayer.path=CGPath(rect:r,transform:nil)
+            gridLayer.path=lines
+            gridLayer.strokeColor=NSColor.white.withAlphaComponent(rotating ? 0.56:0.65).cgColor
+            handlesLayer.path=handles
+        }
+    }
+    private func normalized(_ p:CGPoint)->CGPoint {CGPoint(x:p.x/max(1,bounds.width),y:p.y/max(1,bounds.height))}
+    private func point(_ event:NSEvent)->CGPoint {normalized(convert(event.locationInWindow,from:nil))}
+    override func mouseDown(with event:NSEvent) {beginDrag(at:point(event),shiftHeld:event.modifierFlags.contains(.shift))}
+    override func mouseDragged(with event:NSEvent) {dragTo(point(event),shiftHeld:event.modifierFlags.contains(.shift))}
+    override func mouseUp(with event:NSEvent) {
+        if didMove {dragTo(point(event),shiftHeld:event.modifierFlags.contains(.shift))}
+        endDrag()
+    }
+    func beginDrag(at start:CGPoint,shiftHeld:Bool) {
+        let rect=currentCrop.rect
+        let tolerance=CGSize(width:CropHandleLayout.hitRadius/max(1,bounds.width),height:CropHandleLayout.hitRadius/max(1,bounds.height))
+        let hit=CropHandle.hit(start,rect:rect,tolerance:tolerance)
+        let handle=hit == .move && rect.width>=0.999 && rect.height>=0.999 ? CropHandle.new:hit
+        drag=DragState(rect:rect,handle:handle,start:start,last:start,shiftHeld:shiftHeld)
+        didMove=false;freeResizePending=false;freeResizeNotified=false;lastPublication=ProcessInfo.processInfo.systemUptime
+    }
+    func dragTo(_ point:CGPoint,shiftHeld:Bool) {
+        guard var state=drag else{return}
+        if !didMove && hypot((point.x-state.start.x)*bounds.width,(point.y-state.start.y)*bounds.height)<2 {return}
+        didMove=true
+        if shiftHeld != state.shiftHeld {
+            if state.handle == .new {
+                let left=state.last.x<state.start.x,top=state.last.y<state.start.y
+                state.handle=left ? (top ? .topLeft:.bottomLeft):(top ? .topRight:.bottomRight)
+            }
+            state.rect=currentCrop.rect;state.start=state.last;state.shiftHeld=shiftHeld
+        }
+        let locked=CropHandleLayout.aspect(shiftHeld:shiftHeld,original:state.rect)
+        var next=currentCrop
+        next.setRect(state.handle.dragged(rect:state.rect,start:state.start,end:point,aspect:locked))
+        if next != currentCrop {
+            if shiftHeld && state.handle != .move && !freeResizeNotified {freeResizePending=true;freeResizeNotified=true}
+            currentCrop=next
+            updateGuides()
+            schedulePublication()
+        }
+        state.last=point;drag=state
+    }
+    func endDrag() {
+        drag=nil;didMove=false
+        pendingPublication?.cancel();pendingPublication=nil
+        publish()
+    }
+    private func schedulePublication() {
+        let delay=Self.publicationInterval-(ProcessInfo.processInfo.systemUptime-lastPublication)
+        if delay<=0 {
+            pendingPublication?.cancel();pendingPublication=nil;publish()
+        } else if pendingPublication==nil {
+            let work=DispatchWorkItem{[weak self] in
+                guard let self=self else{return}
+                self.pendingPublication=nil;self.publish()
+            }
+            pendingPublication=work
+            DispatchQueue.main.asyncAfter(deadline:.now()+delay,execute:work)
+        }
+    }
+    private func publish() {
+        lastPublication=ProcessInfo.processInfo.systemUptime
+        if freeResizePending {freeResizePending=false;onFreeResize?()}
+        guard publishedCrop != currentCrop else{return}
+        publishedCrop=currentCrop;onCropChange?(currentCrop)
+    }
+    override func viewWillMove(toWindow newWindow:NSWindow?) {
+        if newWindow==nil {pendingPublication?.cancel();pendingPublication=nil;drag=nil}
+        super.viewWillMove(toWindow:newWindow)
     }
 }

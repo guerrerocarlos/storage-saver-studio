@@ -1053,7 +1053,12 @@ final class Model: ObservableObject {
     func outputDimensions(for crop:CropSettings)->(Int,Int) {
         let rawW=rawWidth>0 ? rawWidth:5760,rawH=rawHeight>0 ? rawHeight:3840
         let (w,h)=crop.nativeDimensions(width:rawW,height:rawH)
-        return NativePipeline.target(w,h,options:advanced.dictionary["export_options"] as? [String:Any] ?? [:])
+        let box=requestedFitBox
+        return NativePipeline.fit(w,h,boxWidth:box.0,boxHeight:box.1)
+    }
+    private var requestedFitBox:(Int,Int) {
+        if let w=advanced.customWidth,let h=advanced.customHeight {return(w,h)}
+        return(advanced.longEdge,advanced.longEdge)
     }
     func setResolution(_ choice:Int) {
         var next=advanced
