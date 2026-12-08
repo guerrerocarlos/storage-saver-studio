@@ -1,0 +1,119 @@
+import Foundation
+
+/// Monotonic-input cubic segments. Control x coordinates are fractions
+/// of a segment; control y coordinates are absolute output luminance.
+struct BezierCurve: Equatable {
+    var x:[Double]
+    var y:[Double]
+    var handles:[[Double]]
+    static func linear(_ x:[Double],_ y:[Double])->BezierCurve {
+        let controls=zip(y,y.dropFirst()).map{[1.0/3,$0+($1-$0)/3,2.0/3,$0+2*($1-$0)/3]}
+        return BezierCurve(x:x,y:y,handles:controls)
+    }
+    func control(_ i:Int)->[CGPoint] {
+        let a=x[i],b=x[i+1],d=b-a,c=handles[i]
+        return [CGPoint(x:a,y:y[i]),CGPoint(x:a+d*c[0],y:c[1]),
+                CGPoint(x:a+d*c[2],y:c[3]),CGPoint(x:b,y:y[i+1])]
+    }
+    static func mix(_ a:CGPoint,_ b:CGPoint,_ t:Double)->CGPoint {
+        CGPoint(x:a.x+(b.x-a.x)*t,y:a.y+(b.y-a.y)*t)
+    }
+    func point(_ i:Int,_ t:Double)->CGPoint {
+        let p=control(i),u=1-t
+        return CGPoint(x:u*u*u*p[0].x+3*u*u*t*p[1].x+3*u*t*t*p[2].x+t*t*t*p[3].x,
+                       y:u*u*u*p[0].y+3*u*u*t*p[1].y+3*u*t*t*p[2].y+t*t*t*p[3].y)
+    }
+    func segment(_ input:Double)->Int {max(0,min(x.count-2,(x.firstIndex(where:{$0>input}) ?? x.count-1)-1))}
+    func parameter(_ i:Int,_ input:Double)->Double {
+        var lo=0.0,hi=1.0
+        for _ in 0..<45 {
+            let m=(lo+hi)/2
+            if point(i,m).x<input {lo=m}else{hi=m}
+        }
+        return (lo+hi)/2
+    }
+    static func clamp(_ x:Double)->Double {max(0,min(1,x))}
+    mutating func insert(at input:Double)->Int? {
+        let i=segment(input)
+        guard input>x[i]+1e-7,input<x[i+1]-1e-7 else{return nil}
+        let t=parameter(i,input),p=control(i)
+        let a=Self.mix(p[0],p[1],t),b=Self.mix(p[1],p[2],t),c=Self.mix(p[2],p[3],t)
+        let d=Self.mix(a,b,t),e=Self.mix(b,c,t),m=Self.mix(d,e,t)
+        func normalized(_ p:CGPoint,_ q:CGPoint,_ first:CGPoint,_ last:CGPoint)->[Double] {
+            let w=last.x-first.x
+            var u=Self.clamp((p.x-first.x)/w),v=Self.clamp((q.x-first.x)/w)
+            // Preserve strict ordering for the portable renderer.
+            if u>=v {u=max(0,min(0.999999,v-0.000001));v=min(1,max(u+0.000001,v))}
+            return [u,Self.clamp(p.y),v,Self.clamp(q.y)]
+        }
+        let left=normalized(a,d,p[0],m),right=normalized(e,c,m,p[3])
+        x.insert(m.x,at:i+1);y.insert(m.y,at:i+1)
+        handles.replaceSubrange(i...i,with:[left,right])
+        return i+1
+    }
+    /// Bake a curve to direct luminance knots, adding samples only where
+    /// linear interpolation departs from the cubic by more than tolerance.
+    func baked(tolerance:Double=0.0005)->([Double],[Double]) {
+        var xs=[x[0]],ys=[y[0]]
+        for i in handles.indices {
+            func recurse(_ ta:Double,_ tb:Double,_ a:CGPoint,_ b:CGPoint,_ depth:Int) {
+                let span=b.x-a.x
+                let t1=ta+(tb-ta)*0.25,tm=(ta+tb)/2,t3=ta+(tb-ta)*0.75
+                let checks=[point(i,t1),point(i,tm),point(i,t3)]
+                let error=checks.map{q in abs(q.y-(a.y+(b.y-a.y)*(q.x-a.x)/max(span,1e-15)))}.max() ?? 0
+                if depth<9 && error>tolerance {
+                    let m=checks[1];recurse(ta,tm,a,m,depth+1);recurse(tm,tb,m,b,depth+1)
+                } else {
+                    if b.x>xs.last! {xs.append(b.x);ys.append(Self.clamp(b.y))}
+                }
+            }
+            recurse(0,1,point(i,0),point(i,1),0)
+        }
+        return (xs,ys)
+    }
+    func value(_ input:Double)->Double {
+        if input<=x[0]{return y[0]}
+        if input>=x.last!{return y.last!}
+        let i=segment(input);return point(i,parameter(i,input)).y
+    }
+}
+
+/// Neighbor influence is an editing gesture, never an extra rendering effect.
+/// Weight falls off with distance; zero leaves other controls untouched.
+enum NeighborInfluence {
+    static func weight(distance:Int, amount:Double)->Double {
+        let a=max(0,min(1,amount))
+        guard a>0,distance>0 else{return 0}
+        let radius=max(1,Int(ceil(a*6)))
+        guard distance<=radius else{return 0}
+        return a*(1-Double(distance)/Double(radius+1))
+    }
+    static func moveCurve(_ values:[Double],index:Int,to:Double,amount:Double)->[Double] {
+        guard values.indices.contains(index) else{return values}
+        var result=values
+        let value=max(0,min(1,to)),delta=value-values[index]
+        result[index]=value
+        for i in values.indices where i != index {
+            let w=weight(distance:abs(i-index),amount:amount)
+            result[i]=max(0,min(1,values[i]+delta*w))
+        }
+        return result
+    }
+}
+
+struct LearnedBaseline: Decodable, Identifiable {
+    var id:String { "baseline" }
+    let toneIn:[Double],toneOut:[Double],coefficients:[[Double]]
+    enum CodingKeys:String,CodingKey {
+        case toneIn="tone_in",toneOut="tone_out",coefficients="color_coefficients"
+    }
+    func forProfile(defaultProfile:Bool) -> LearnedBaseline {
+        defaultProfile ? LearnedBaseline(toneIn:toneIn,toneOut:toneIn,coefficients:Array(repeating:[0.0,0.0,0.0],count:13)) : self
+    }
+    static func load() throws -> LearnedBaseline {
+        guard let url=Bundle.main.url(forResource:"repo-path",withExtension:"txt") else { throw CocoaError(.fileNoSuchFile) }
+        let root=try String(contentsOf:url,encoding:.utf8).trimmingCharacters(in:.whitespacesAndNewlines)
+        let data=try Data(contentsOf:URL(fileURLWithPath:root+"/profiles/manual-look-v1-experimental.json"))
+        return try JSONDecoder().decode(Self.self,from:data)
+    }
+}

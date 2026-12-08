@@ -1,0 +1,43 @@
+import Foundation
+@main struct CurveTests {
+    static func main() {
+        let canonical=LearnedBaseline(toneIn:[0,0.2,1],toneOut:[0,0.45,1],coefficients:Array(repeating:[0.1,0.2,0.3],count:13))
+        for useDefault in [false,true,false,true] {
+            let graph=canonical.forProfile(defaultProfile:useDefault)
+            precondition(graph.toneIn == canonical.toneIn)
+            precondition(graph.toneOut == (useDefault ? canonical.toneIn:canonical.toneOut))
+            precondition(graph.coefficients == (useDefault ? Array(repeating:[0.0,0.0,0.0],count:13):canonical.coefficients))
+        }
+        print("Repeated learned/default baseline switching verified")
+        var curve=BezierCurve(x:[0,0.4,1],y:[0,0.5,1],handles:[[0.2,0.05,0.75,0.9],[0.1,0.55,0.8,0.95]])
+        let original=curve
+        precondition(curve.insert(at:0.23) != nil)
+        precondition(curve.x.count==4 && curve.handles.count==3)
+        var maxSplit=0.0
+        for i in 0...1000 {
+            let x=Double(i)/1000
+            maxSplit=max(maxSplit,abs(curve.value(x)-original.value(x)))
+        }
+        precondition(maxSplit<1e-8,"Inserting a new Bézier anchor changed the curve")
+        let (xs,ys)=curve.baked()
+        precondition(zip(xs,xs.dropFirst()).allSatisfy{$0<$1})
+        var maxBake=0.0
+        for i in 0...1000 {
+            let x=Double(i)/1000
+            let j=min(xs.count-2,max(0,(xs.firstIndex(where:{$0>x}) ?? xs.count-1)-1))
+            let t=(x-xs[j])/(xs[j+1]-xs[j])
+            let direct=ys[j]+(ys[j+1]-ys[j])*t
+            maxBake=max(maxBake,abs(direct-curve.value(x)))
+        }
+        precondition(maxBake<0.001,"Baked direct points deviate excessively")
+        let values=[0.2,0.2,0.2,0.2,0.2,0.2,0.2,0.2,0.2]
+        let unchanged=NeighborInfluence.moveCurve(values,index:4,to:0.5,amount:0)
+        precondition(unchanged[3]==0.2 && unchanged[4]==0.5)
+        let spread=NeighborInfluence.moveCurve(values,index:4,to:0.5,amount:0.8)
+        precondition(spread[3]>spread[2] && spread[2]>spread[1] && spread[4]==0.5)
+        let down=NeighborInfluence.moveCurve(values,index:4,to:0,amount:1)
+        precondition(down.allSatisfy{(0...1).contains($0)} && down[3]<0.2)
+        print("Neighbor influence verified")
+        print("Bézier insertion error \(maxSplit), direct bake error \(maxBake), \(xs.count) direct knots")
+    }
+}

@@ -1,0 +1,10 @@
+.venv/
+.deps/
+__pycache__/
+*.pyc
+.DS_Store
+*.app/
+*.CR3
+*.cr3
+*.CR2
+*.cr2
