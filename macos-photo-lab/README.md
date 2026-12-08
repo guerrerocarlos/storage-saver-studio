@@ -97,7 +97,7 @@ The app opens maximized to the available desktop area on its current screen, lea
    Light controls precede Color, then all advanced sections in the same
    scrollable sidebar (native scrollbar hidden). A pill-shaped segmented Curves / HDR / Edit / None selector immediately left of Save chooses
    the right panel; None hides it. Curves opens a resizable split with the
-   editor initially using half the view. Its Vectorscope tab displays the latest encoded preview’s Rec.709 Cb/Cr color distribution with 75% color targets, computed off the main thread from a bounded sRGB sample. Holding Space shows the original photo’s scope; the scope is read-only and independent of HDR display mode. A dot beside HDR indicates HDR output is enabled; Curves and Edit also
+   editor initially using half the view. Its Luminance/RGB/Vectorscope tab selection, luminance scale and RGB channel persist when switching photos; narrow panels stack the controls and simplify graph axis labels. Its Vectorscope tab displays the latest encoded preview’s Rec.709 Cb/Cr color distribution with 75% color targets, computed off the main thread from a bounded sRGB sample. Holding Space shows the original photo’s scope; the scope is read-only and independent of HDR display mode. A dot beside HDR indicates HDR output is enabled; Curves and Edit also
    indicate modified curves and at least one non-default Edit adjustment,
    respectively. The Edit dot reflects current values even after loading or
    saving a preset; it clears only when all Edit values are at default.

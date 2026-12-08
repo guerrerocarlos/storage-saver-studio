@@ -119,3 +119,15 @@ struct LearnedBaseline: Decodable, Identifiable {
         return try JSONDecoder().decode(Self.self,from:data)
     }
 }
+
+
+// Layout policy is independent of the editable graph state. Narrow panels
+// stack controls and label fewer RGB features without changing graph geometry.
+enum CurvePanelLayout {
+    static func stackedHeader(width:Double)->Bool {width<480}
+    static func stackedLuminanceControls(width:Double)->Bool {width<570}
+    static func horizontalTicks(luminance:Bool,width:Double)->[Int] {
+        if luminance {return Array(0...4)}
+        return width>=430 ? Array(0...12):[0,3,6,9,12]
+    }
+}

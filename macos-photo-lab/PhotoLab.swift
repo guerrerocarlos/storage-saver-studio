@@ -1653,6 +1653,9 @@ struct ContentView: View {
     @State private var cropDraft:CropSettings?
     @State private var baseline: LearnedBaseline?
     @State private var graphRevision=0
+    @State private var curvesTab=0
+    @State private var curvesLogarithmic=false
+    @State private var curvesRGBChannel = -1
     @State private var filmstripDropTargeted=false
     @AppStorage("filmstripThumbnailHeight") private var storedFilmstripHeight=FilmstripSizing.initial
     @State private var filmstripResizeStart:Double?
@@ -1702,6 +1705,7 @@ struct ContentView: View {
          .tint(Color(white:0.60))
          .accentColor(Color(white:0.60))
          .onChange(of:sidebarMode){_,_ in updateOutputNavigation()}
+         .onChange(of:curvesTab){_,_ in updateOutputNavigation()}
          .onChange(of:m.cropEditing){_,active in if !active {cropDraft=nil}}
          .onChange(of:m.filmstrip.selectedID){_,_ in if m.cropEditing {m.cancelCropEditor();cropDraft=nil}}
          .onChange(of:m.imageFullscreen){_,active in
@@ -1830,7 +1834,7 @@ struct ContentView: View {
     }
     func curvesPanel(_ learned:LearnedBaseline)->some View {
         let original=learned.forProfile(defaultProfile:m.advanced.isDefault)
-        return BaselineEditor(original:original,advanced:m.advanced,vectorscopeInput:m.vectorscopeInput,showingOriginal:m.showsOriginal,influence:Binding(get:{m.advanced.neighborInfluence ?? 0},set:{m.advanced.neighborInfluence=$0}),onApply:{updated in
+        return BaselineEditor(original:original,advanced:m.advanced,vectorscopeInput:m.vectorscopeInput,showingOriginal:m.showsOriginal,tab:$curvesTab,logarithmic:$curvesLogarithmic,rgbChannel:$curvesRGBChannel,influence:Binding(get:{m.advanced.neighborInfluence ?? 0},set:{m.advanced.neighborInfluence=$0}),onApply:{updated in
             var next=m.advanced
             guard updated.activeProfile==next.activeProfile else{return}
             if next.isDefault {
@@ -1893,6 +1897,7 @@ struct ContentView: View {
     func updateOutputNavigation() {
         navigation.outputNames=outputControlNames
         navigation.adjustmentsVisible=sidebarMode == .edit
+        navigation.graphInfluenceVisible=sidebarMode == .curves && curvesTab==0
         navigation.repairSelection()
     }
     func qualityPicker(_ title:String,value:Binding<Double>)->some View {
@@ -2412,18 +2417,18 @@ struct BaselineEditor: View {
     let onClose:()->Void
     @EnvironmentObject var navigation:SliderNavigation
     @Binding var influence:Double
+    @Binding var tab:Int
+    @Binding var logarithmic:Bool
+    @Binding var rgbChannel:Int
     @State private var draft: AdvancedSettings
-    @State private var tab=0
-    @State private var logarithmic=false
     @State private var rgbRange=0.5
-    @State private var rgbChannel = -1
     @State private var selected: PointID?
     @State private var hovering=false
     @State private var dragging=false
     struct PointID: Equatable,Hashable { let row:Int;let channel:Int }
-    init(original:LearnedBaseline,advanced:AdvancedSettings,vectorscopeInput:VectorscopeInput?,showingOriginal:Bool,influence:Binding<Double>,onApply:@escaping(AdvancedSettings)->Void,onClose:@escaping()->Void) {
+    init(original:LearnedBaseline,advanced:AdvancedSettings,vectorscopeInput:VectorscopeInput?,showingOriginal:Bool,tab:Binding<Int>,logarithmic:Binding<Bool>,rgbChannel:Binding<Int>,influence:Binding<Double>,onApply:@escaping(AdvancedSettings)->Void,onClose:@escaping()->Void) {
         self.original=original;self.vectorscopeInput=vectorscopeInput;self.showingOriginal=showingOriginal
-        self.onApply=onApply; self.onClose=onClose;_influence=influence
+        self.onApply=onApply; self.onClose=onClose;_influence=influence;_tab=tab;_logarithmic=logarithmic;_rgbChannel=rgbChannel
         var a=advanced
         a.toneIn=a.activeToneIn ?? original.toneIn
         a.toneOut=a.activeToneOut ?? original.toneOut
@@ -2510,97 +2515,175 @@ struct BaselineEditor: View {
             } else {draft.toneOut![i]=originalValue(draft.toneIn![i])}
         } else {draft.coefficients![id.row][id.channel]=original.coefficients[id.row][id.channel]}
     }
+    private var baselineTitle:some View {
+        Text(draft.isDefault ? "Default baseline":"Learned baseline")
+            .font(.system(size:13,weight:.semibold)).lineLimit(1).fixedSize(horizontal:true,vertical:false)
+    }
+    private var graphCount:some View {
+        Text(tab==0 ? "\(draft.toneIn!.count) points":(tab==1 ? "39 coeffs":""))
+            .font(.caption.monospacedDigit()).foregroundStyle(.secondary).lineLimit(1).fixedSize()
+    }
+    private var modelPicker:some View {
+        Picker("Model",selection:$tab) {
+            Text("Luminance").tag(0);Text("RGB").tag(1);Text("Vectorscope").tag(2)
+        }.pickerStyle(.segmented).labelsHidden().focusEffectDisabled()
+    }
+    private var closeButton:some View {
+        Button {onClose()} label:{Image(systemName:"xmark.circle.fill")}
+            .buttonStyle(.plain).focusEffectDisabled().help("Close live graph editor")
+    }
+    private func header(width:CGFloat)->some View {
+        Group {
+            if CurvePanelLayout.stackedHeader(width:width) {
+                VStack(spacing:6) {
+                    HStack {baselineTitle;Spacer(minLength:4);graphCount;closeButton}
+                    modelPicker.frame(maxWidth:.infinity)
+                }
+            } else {
+                HStack(spacing:8) {
+                    baselineTitle
+                    Spacer(minLength:4)
+                    modelPicker.frame(width:252)
+                    graphCount
+                    closeButton
+                }
+            }
+        }
+    }
+    private var influenceSlider:some View {
+        Knob(title:"Neighbor influence",value:$influence,range:0...1)
+            .help("Spread movement into adjacent luminance curve points only")
+    }
+    private var inputScalePicker:some View {
+        Picker("Input scale",selection:$logarithmic){
+            Text("Shadow detail").tag(true);Text("Linear").tag(false)
+        }.pickerStyle(.segmented).labelsHidden().frame(width:180).focusEffectDisabled()
+    }
+    private var outputAxisTitle:some View {
+        Text("OUTPUT LUMINANCE").font(.caption2.weight(.semibold)).foregroundStyle(.secondary)
+            .lineLimit(1).fixedSize(horizontal:true,vertical:false)
+    }
+    private func luminanceControls(width:CGFloat)->some View {
+        Group {
+            if CurvePanelLayout.stackedLuminanceControls(width:width) {
+                VStack(alignment:.leading,spacing:3) {
+                    HStack(spacing:6) {
+                        outputAxisTitle
+                        Spacer(minLength:4)
+                        inputScalePicker
+                    }
+                    influenceSlider.frame(maxWidth:.infinity)
+                }
+            } else {
+                HStack(spacing:8) {
+                    outputAxisTitle
+                    Spacer(minLength:4)
+                    influenceSlider.frame(minWidth:225,maxWidth:330)
+                    inputScalePicker
+                }
+            }
+        }
+    }
+    private var rgbControls:some View {
+        HStack(spacing:8) {
+            Picker("Channel",selection:$rgbChannel) {
+                Text("All").tag(-1);Text("Red").tag(0);Text("Green").tag(1);Text("Blue").tag(2)
+            }.pickerStyle(.segmented).labelsHidden().frame(minWidth:190,maxWidth:270).focusEffectDisabled()
+                .onChange(of:rgbChannel){_,_ in selected=nil}
+            Spacer(minLength:4)
+            Picker("Range",selection:$rgbRange){
+                ForEach([0.1,0.25,0.5,1,2,5,10],id:\.self){r in Text("±\(r.formatted())").tag(r)}
+            }.frame(width:110).focusEffectDisabled()
+        }
+    }
+    private var axisWidth:CGFloat {tab==0 ? 34:45}
+    private let axisInset:CGFloat=7
+    private var verticalAxis:some View {
+        GeometryReader {geo in
+            ForEach(0..<5,id:\.self){i in
+                let label=tab==0 ? String(format:"%.2f",1-Double(i)/4):String(format:"%+.2f",rgbRange*(1-Double(i)/2))
+                Text(label).font(.caption2.monospacedDigit()).foregroundStyle(.secondary)
+                    .lineLimit(1).frame(width:geo.size.width,alignment:.trailing)
+                    .position(x:geo.size.width/2,y:axisInset+max(0,geo.size.height-2*axisInset)*Double(i)/4)
+            }
+        }.frame(width:axisWidth)
+    }
+    private var horizontalAxis:some View {
+        GeometryReader {geo in
+            let ticks=CurvePanelLayout.horizontalTicks(luminance:tab==0,width:geo.size.width)
+            HStack(spacing:0) {
+                ForEach(ticks,id:\.self){i in
+                    Text(tab==0 ? unscaleX(Double(i)/4).formatted(.number.precision(.fractionLength(0...4))):shortTerms[i])
+                        .font(.caption2.monospaced()).foregroundStyle(.secondary).lineLimit(1)
+                        .minimumScaleFactor(0.75)
+                    if i != ticks.last {Spacer(minLength:2)}
+                }
+            }.frame(maxWidth:.infinity)
+        }.frame(height:15)
+    }
+    private var graphWithAxes:some View {
+        VStack(spacing:1) {
+            HStack(alignment:.top,spacing:6) {
+                verticalAxis
+                chart.padding(.vertical,axisInset).frame(minHeight:135)
+            }.layoutPriority(1)
+            HStack(spacing:6) {
+                Color.clear.frame(width:axisWidth,height:1)
+                horizontalAxis
+            }
+            Text(tab==0 ? "INPUT LUMINANCE":"REGRESSION FEATURE · R solid / G dashed / B dotted")
+                .font(.caption2.weight(.semibold)).foregroundStyle(.secondary)
+                .lineLimit(1).minimumScaleFactor(0.75).frame(maxWidth:.infinity)
+        }.frame(maxHeight:.infinity)
+    }
+    private var readout:String {
+        guard let id=activeSelection else{return "Hover any point to inspect its value."}
+        if tab==0 {
+            let input=draft.toneIn![id.row].formatted(.number.precision(.fractionLength(0...7)))
+            let output=draft.toneOut![id.row].formatted(.number.precision(.fractionLength(0...7)))
+            return "Point \(id.row+1) · In \(input) → Out \(output)"
+        }
+        let value=draft.coefficients![id.row][id.channel].formatted(.number.precision(.fractionLength(0...9)))
+        return "\(channels[id.channel]) · \(terms[id.row]) · \(value)"
+    }
+    private var pointReadout:some View {
+        HStack(spacing:6) {
+            Text(readout).font(activeSelection==nil ? .caption:.system(.caption,design:.monospaced))
+                .foregroundStyle(activeSelection==nil ? Color.secondary:Color.primary)
+                .lineLimit(1).minimumScaleFactor(0.75).help(readout)
+            Spacer(minLength:2)
+            if activeSelection != nil {Button("Reset point"){resetSelected()}.focusEffectDisabled()}
+        }.padding(6).background(Color.white.opacity(0.05),in:RoundedRectangle(cornerRadius:6))
+    }
+    private var restoreRow:some View {
+        HStack(spacing:6) {
+            Button("Restore original") {
+                draft.toneIn=original.toneIn;draft.toneOut=original.toneOut;draft.coefficients=original.coefficients
+                draft.toneBezier=nil
+            }.controlSize(.small).focusEffectDisabled().fixedSize()
+            Spacer(minLength:3)
+            Text("Hover + ↑↓ · Shift coarse · live after 100 ms")
+                .font(.caption2).foregroundStyle(.secondary).lineLimit(1).minimumScaleFactor(0.65)
+        }
+    }
     var body: some View {
-        VStack(alignment:.leading,spacing:5) {
-            HStack {
-                Text(draft.isDefault ? "Default baseline" : "Learned baseline").font(.system(size:13,weight:.semibold))
-                Spacer()
-                Picker("Model",selection:$tab) {Text("Luminance").tag(0);Text("RGB").tag(1);Text("Vectorscope").tag(2)}
-                    .pickerStyle(.segmented).labelsHidden().frame(width:252).focusEffectDisabled()
-                    .onChange(of:tab){_,_ in selected=nil;dragging=false;hovering=false;navigation.graphHovering=false}
-                Text(tab==0 ? "\(draft.toneIn!.count) points" : (tab==1 ? "39 coeffs":"")).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
-                Button {onClose()} label:{Image(systemName:"xmark.circle.fill")}.buttonStyle(.plain).focusEffectDisabled().help("Close live graph editor")
-            }
-            if tab==2 {
-                VectorscopeView(input:vectorscopeInput,showingOriginal:showingOriginal)
-                    .frame(maxWidth:.infinity,maxHeight:.infinity)
-            } else {
-            if tab==0 {
-                HStack {
-                    Text("OUTPUT LUMINANCE").font(.caption2.weight(.semibold)).foregroundStyle(.secondary)
-                    Spacer(minLength:6)
-                    Knob(title:"Neighbor influence",value:$influence,range:0...1)
-                        .frame(width:200)
-                        .help("Spread movement into adjacent luminance curve points only")
-                        .onAppear{navigation.graphInfluenceVisible=true}
-                        .onDisappear{navigation.graphInfluenceVisible=false;navigation.repairSelection()}
-                    Picker("Input scale",selection:$logarithmic){
-                        Text("Shadow detail").tag(true);Text("Linear").tag(false)
-                    }.pickerStyle(.segmented).labelsHidden().frame(width:180).focusEffectDisabled()
-                }
-            } else {
-                HStack {
-                    Picker("Channel",selection:$rgbChannel) {
-                        Text("All").tag(-1);Text("Red").tag(0);Text("Green").tag(1);Text("Blue").tag(2)
-                    }.pickerStyle(.segmented).labelsHidden().frame(width:270).focusEffectDisabled()
-                        .onChange(of:rgbChannel){_,_ in selected=nil}
-                    Spacer()
-                    Picker("Range",selection:$rgbRange){
-                        ForEach([0.1,0.25,0.5,1,2,5,10],id:\.self){r in Text("±\(r.formatted())").tag(r)}
-                    }.frame(width:130)
-                }
-            }
-            HStack(alignment:.center,spacing:8) {
-                VStack {
-                    ForEach(0..<5,id:\.self){i in
-                        Text(tab==0 ? String(format:"%.2f",1-Double(i)/4) : String(format:"%+.2f",rgbRange*(1-Double(i)/2)))
-                            .font(.caption2.monospacedDigit()).foregroundStyle(.secondary)
-                        if i<4 {Spacer()}
-                    }
-                }.frame(width:47)
-                VStack(spacing:5) {
-                    chart.frame(minHeight:135)
-                    HStack {
-                        if tab==0 {
-                            ForEach(0..<5,id:\.self){i in
-                                Text(unscaleX(Double(i)/4).formatted(.number.precision(.fractionLength(0...4))))
-                                    .font(.caption2.monospacedDigit()).foregroundStyle(.secondary)
-                                if i<4 {Spacer()}
-                            }
-                        } else {
-                            ForEach(shortTerms.indices,id:\.self){i in
-                                Text(shortTerms[i]).font(.caption2.monospaced()).foregroundStyle(.secondary)
-                                if i<12{Spacer()}
-                            }
-                        }
-                    }
-                }
-            }
-            Text(tab==0 ? "INPUT LUMINANCE · direct edits with neighbor influence" : "REGRESSION FEATURE · R solid / G dashed / B dotted")
-                .font(.caption2.weight(.semibold)).foregroundStyle(.secondary).frame(maxWidth:.infinity)
-            HStack {
-                if let id=activeSelection {
-                    if tab==0 {
-                        Text("Point \(id.row+1) · In \(draft.toneIn![id.row].formatted(.number.precision(.fractionLength(0...7)))) → Out \(draft.toneOut![id.row].formatted(.number.precision(.fractionLength(0...7))))").font(.system(.caption,design:.monospaced))
-                    } else {
-                        Text("\(channels[id.channel]) · \(terms[id.row]) · \(draft.coefficients![id.row][id.channel].formatted(.number.precision(.fractionLength(0...9))))").font(.system(.caption,design:.monospaced))
-                    }
-                    Spacer()
-                    Button("Reset point"){resetSelected()}.focusEffectDisabled()
+        GeometryReader {geo in
+            let width=max(0,geo.size.width-20)
+            VStack(alignment:.leading,spacing:6) {
+                header(width:width)
+                if tab==2 {
+                    VectorscopeView(input:vectorscopeInput,showingOriginal:showingOriginal)
+                        .frame(maxWidth:.infinity,maxHeight:.infinity)
                 } else {
-                    Text("Hover any point to inspect its value.").font(.caption).foregroundStyle(.secondary);Spacer()
+                    if tab==0 {luminanceControls(width:width)}
+                    else {rgbControls}
+                    graphWithAxes
+                    pointReadout
+                    restoreRow
                 }
-            }.padding(6).background(Color.white.opacity(0.05),in:RoundedRectangle(cornerRadius:6))
-            HStack {
-                Button("Restore original") {
-                    draft.toneIn=original.toneIn;draft.toneOut=original.toneOut;draft.coefficients=original.coefficients
-                    draft.toneBezier=nil
-                }.controlSize(.small).focusEffectDisabled()
-                Spacer()
-                Text("Hover + ↑↓ · Shift coarse · live after 100 ms").font(.caption2).foregroundStyle(.secondary)
-            }
-            }
-        }.padding(10).background(.regularMaterial)
+            }.padding(10).frame(maxWidth:.infinity,maxHeight:.infinity)
+        }.background(.regularMaterial)
+         .onChange(of:tab){_,_ in selected=nil;dragging=false;hovering=false;navigation.graphHovering=false}
          .onChange(of:draft){_,v in if valid {onApply(v)}}
          .onDisappear{navigation.graphHovering=false}
     }
@@ -2660,7 +2743,7 @@ struct BaselineEditor: View {
                 .accessibilityLabel("Interactive graph mouse tracking")
             }
             .contentShape(Rectangle())
-        }.padding(5)
+        }
     }
 }
 
