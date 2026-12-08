@@ -89,6 +89,10 @@ sss-cli --preset settings.json --source photo.jpg --out new-folder --preserve-jp
 
 This opt-in batch policy keeps JPEGs neutral, uses existing calibrated HDR through ImageIO/Core Image (then re-encodes it with native JPEG/HEIC output), and never synthesizes HDR for ordinary SDR JPEGs. If an embedded map exists but cannot be calibrated, the original JPEG container is copied unchanged with receipt `hdr_source: uncalibrated_original_preserved`, even if it exceeds the requested resolution. RAW presets remain unchanged. No originals are deleted or modified.
 
+## Experimental native Linux CLI
+
+The [Linux SSS pilot](linux-sss/README.md) ports the RAW-to-JPEG CPU path to C++17/OpenMP for x86-64 Linux/WSL, using the same native image equations and codec APIs. It accepts CR2/CR3, identity crop and SDR/Ultra HDR JPEG output only. It is a separately benchmarked experimental engine, not a drop-in replacement for the macOS app or Apple ImageIO auxiliary-map path.
+
 ## Resume the last editing session on another Mac
 
 The optional snapshot in `profiles/handoff/` contains the last saved adjustment values, custom curves, and both output configurations (no RAW/reference paths or images). Install it before opening the app, or quit/reopen after copying:
