@@ -789,6 +789,8 @@ final class Model: ObservableObject {
     @Published private(set) var originalPhoto:NSImage?
     @Published private(set) var showsOriginal = false
     private var comparisonShortcut=ComparisonShortcut()
+    @Published private(set) var hdrDisplayShortcut=HDRDisplayShortcut()
+    var effectiveHDRDisplay:Bool {hdrDisplayShortcut.effectiveDisplay(preferred:hdrDisplay)}
     private var spaceMonitor: Any?
     private var focusObservers: [NSObjectProtocol] = []
     private func updateComparison() {
@@ -798,25 +800,36 @@ final class Model: ObservableObject {
     }
     private func cancelComparison() {
         comparisonShortcut.cancel()
+        if hdrDisplayShortcut.isPressed {hdrDisplayShortcut.cancel()}
         updateComparison()
     }
     func installSpaceMonitor() {
         guard spaceMonitor == nil else { return }
         spaceMonitor = NSEvent.addLocalMonitorForEvents(matching:[.keyDown,.keyUp]) { [weak self] event in
-            guard let self=self, event.keyCode == 49 || event.charactersIgnoringModifiers == " " else {return event}
+            guard let self=self else{return event}
+            let space=event.keyCode == 49 || event.charactersIgnoringModifiers == " "
+            let hdr=event.charactersIgnoringModifiers?.lowercased() == "h"
+            guard space || hdr else{return event}
             if event.type == .keyUp {
-                guard self.comparisonShortcut.isPressed else{return event}
-                self.comparisonShortcut.keyUp()
-                self.updateComparison()
+                if space && self.comparisonShortcut.isPressed {
+                    self.comparisonShortcut.keyUp()
+                    self.updateComparison()
+                } else if hdr && self.hdrDisplayShortcut.isPressed {
+                    self.hdrDisplayShortcut.keyUp()
+                } else {return event}
                 return nil
             }
-            guard self.originalPhoto != nil, NSApp.modalWindow == nil,
+            guard (space ? self.originalPhoto != nil : self.photo != nil), NSApp.modalWindow == nil,
                   NSApp.keyWindow?.attachedSheet==nil,NSApp.keyWindow?.sheetParent==nil,
                   event.modifierFlags.intersection([.command,.control,.option,.shift]).isEmpty else {return event}
             if let responder=NSApp.keyWindow?.firstResponder as? NSTextView,responder.isEditable {return event}
             if !event.isARepeat {
-                self.comparisonShortcut.keyDown()
-                self.updateComparison()
+                if space {
+                    self.comparisonShortcut.keyDown()
+                    self.updateComparison()
+                } else {
+                    self.hdrDisplayShortcut.keyDown()
+                }
             }
             return nil
         }
@@ -1625,14 +1638,31 @@ struct ContentView: View {
         livePane.padding(m.imageFullscreen ? 0:12).frame(minHeight:140)
             .background(Color.black.opacity(0.83))
     }
+    private func panelSegment(_ title:String,mode:SidebarMode)->some View {
+        let selected=sidebarMode == mode
+        return Button {selectSidebar(mode)} label:{
+            Text(title).font(.system(size:12,weight:selected ? .semibold:.regular))
+                .lineLimit(1).frame(maxWidth:.infinity)
+                .padding(.vertical,5)
+                .background {
+                    if selected {Capsule().fill(Color.white.opacity(0.19))}
+                }
+                .contentShape(Capsule())
+        }.buttonStyle(.plain)
+         .accessibilityAddTraits(selected ? .isSelected : [])
+    }
     var panelSelector:some View {
-        Picker("Panel",selection:Binding(get:{sidebarMode},set:{selectSidebar($0)})) {
-                    Text(m.curvesTouched ? "Curves •":"Curves").tag(SidebarMode.curves)
-                    Text(m.advanced.outputIsHDR ? "HDR •":"HDR").tag(SidebarMode.hdr)
-                    Text(m.advanced.hasEditAdjustments(m.controls) ? "Edit •":"Edit").tag(SidebarMode.edit)
-                    Text("None").tag(SidebarMode.hidden)
-                }.pickerStyle(.segmented).labelsHidden().frame(width:255)
-                 .help("Choose right-hand panel. Dots indicate enabled HDR output, non-default Edit adjustments, or Curves modified since loading/resetting the preset.")
+        HStack(spacing:2) {
+            panelSegment(m.curvesTouched ? "Curves •":"Curves",mode:.curves)
+            panelSegment(m.advanced.outputIsHDR ? "HDR •":"HDR",mode:.hdr)
+            panelSegment(m.advanced.hasEditAdjustments(m.controls) ? "Edit •":"Edit",mode:.edit)
+            panelSegment("None",mode:.hidden)
+        }.padding(2)
+         .background(Color.white.opacity(0.075),in:Capsule())
+         .frame(width:255)
+         .accessibilityElement(children:.contain)
+         .accessibilityLabel("Panel")
+         .help("Choose right-hand panel. Dots indicate enabled HDR output, non-default Edit adjustments, or Curves modified since loading/resetting the preset.")
     }
     func curvesPanel(_ learned:LearnedBaseline)->some View {
         let original=learned.forProfile(defaultProfile:m.advanced.isDefault)
@@ -1765,10 +1795,11 @@ struct ContentView: View {
     }
     var exportControls:some View {
         HStack(spacing:12) {
-            Toggle("HDR display",isOn:$m.hdrDisplay).toggleStyle(.switch).controlSize(.small)
+            Toggle("HDR display",isOn:Binding(get:{m.effectiveHDRDisplay},set:{m.hdrDisplay=$0})).toggleStyle(.switch).controlSize(.small)
+                .help("Hold H to temporarily disable HDR display; release to restore the previous setting.")
             panelSelector
             Button("Export"){m.export()}
-                .buttonStyle(.borderedProminent).tint(Color(white:0.48))
+                .buttonStyle(.borderedProminent).buttonBorderShape(.capsule).tint(Color(white:0.48))
                 .focusable(true)
                 .focused($exportFocused)
                 .disabled(!m.ready || m.exporting).fixedSize()
@@ -2019,9 +2050,7 @@ struct ContentView: View {
     }
     var outputStatusSummary:some View {
         Group {
-            if m.sizesPending || m.exporting {
-                Text("Rendering ...").lineLimit(1)
-            } else {
+            if !m.sizesPending && !m.exporting {
                 ViewThatFits(in:.horizontal) {
                     HStack(spacing:5) {
                         if m.status != "Encoded preview" {Text(m.status).lineLimit(1)}
@@ -2066,13 +2095,14 @@ struct ContentView: View {
             ZStack {
                 Color.black
                 if let image=image {
-                    ZoomablePreview(image:image,reference:m.originalPhoto ?? m.photo ?? image,hdr:m.hdrDisplay && !m.showsOriginal,source:m.filmstrip.selectedID,controller:m.previewZoom)
+                    ZoomablePreview(image:image,reference:m.originalPhoto ?? m.photo ?? image,hdr:m.effectiveHDRDisplay && !m.showsOriginal,source:m.filmstrip.selectedID,controller:m.previewZoom)
                         .help("Pinch or scroll to zoom; drag or two-finger scroll to pan. Double-click to toggle fit and 1×.")
                         .accessibilityLabel(m.showsOriginal ? "Original RAW preview" : "Edited preview")
                 } else {
                     VStack(spacing:12) {
                         Image(systemName:"photo.on.rectangle.angled").font(.system(size:40))
-                        Text(m.busy ? "Developing RAW…" : (m.sizesPending ? "Rendering preview…" : "Drop file here"))
+                        if m.busy {Text("Developing RAW…")}
+                        else if !m.sizesPending {Text("Drop file here")}
                     }.foregroundStyle(.secondary)
                 }
             }

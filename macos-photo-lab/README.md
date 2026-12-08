@@ -52,7 +52,7 @@ the underlying pipeline. No network requests are made by the app.
    Double-click toggles between fit and 1×. **⌘X** opens an image-only
    native full-screen view, hiding the toolbar, sidebar, footer and filmstrip.
    Press **⌘X** again or Escape to restore the editing interface.
-   Zoom, pan and Space comparison also work in full screen.
+   Zoom, pan, Space comparison and momentary H (HDR display off) also work in full screen.
    Zoom and pan remain unchanged
    during rendering and Space comparison; a new photo starts fitted.
    Zoom uses the existing preview proxy without changing export settings.
@@ -93,7 +93,7 @@ the underlying pipeline. No network requests are made by the app.
    the redo branch. History is session-local and does not undo file exports
    or settings sidecar creation.
    Light controls precede Color, then all advanced sections in the same
-   scrollable sidebar (native scrollbar hidden). A segmented Curves / HDR / Edit / None selector immediately left of Export chooses
+   scrollable sidebar (native scrollbar hidden). A pill-shaped segmented Curves / HDR / Edit / None selector immediately left of Export chooses
    the right panel; None hides it. Curves opens a resizable split with the
    editor initially using half the view. A dot beside HDR indicates HDR output is enabled; Curves and Edit also
    indicate modified curves and at least one non-default Edit adjustment,
@@ -116,14 +116,14 @@ the underlying pipeline. No network requests are made by the app.
    to AppKit on each slider update. All slider
    changes start a render only after 100 uninterrupted milliseconds without another
    change, including during native slider tracking. The status dot is orange during the debounce and turns red when the
-   rendering message starts;
+   render begins;
    the previous preview stays visible during the debounce. Changing a RAW option redevelops the original.
    **Format** remembers independent JPEG and HEIC configurations: resolution,
    quality, HDR variant, mapping and encoding settings. Choose JPEG (SDR or Ultra HDR) or HEIC
    (8-bit or 10-bit SDR, adaptive HDR or 10-bit PQ HDR) using its format/bit-depth dropdown. Quality (Q10–Q100 in tens) is shown when adjustable, and chroma is shown only for JPEG and SDR HEIC. JPEG-only Opt. and Prog. are hidden in HEIC. HDR HEIC uses the bit depth and chroma of the selected Apple encoder variant.
    The HDR segment beside Export swaps the sidebar to HDR settings; its internal
    Enable HDR switch controls HDR output independently of panel visibility.
-   The compact toolbar is ordered Format, Resolution, HDR Display, panel selector, Export; Export receives startup keyboard focus. The codec row
+   The compact toolbar is ordered Format, Resolution, HDR Display, panel selector, Export; the pill-shaped Export button receives startup keyboard focus. The codec row
    exposes actual encoder controls: SDR HEIC (x265) supports all ten
    speed presets, psnr/ssim/grain/fastdecode tuning, optional TU intra depth
    and complexity, 4:2:0/4:2:2/4:4:4 and codec lossless mode. x265's worker pool and LibRaw's OpenMP work are sized to the CPU budget rather than restricted to one worker. JPEG supports
@@ -135,7 +135,7 @@ the underlying pipeline. No network requests are made by the app.
    encoded preview and export. Switching formats, HDR variants, and undo/redo follow the same 100 ms trailing-edge render delay. Legacy A/B output favorites migrate by their actual JPEG/HEIC family, retaining the active settings.
    The displayed proxy is now the actual selected encoded format at that
    quality, not a separate high-quality JPEG. For smaller export dimensions
-   it shrinks to fit. Display HDR depends on the display and macOS.
+   it shrinks to fit. Display HDR depends on the display and macOS. Hold H to temporarily display SDR; releasing H restores the prior HDR Display preference, without changing output settings or rendering again.
 5. The live preview footer shows the original filename, file format and bytes on the
    left and the selected output format and bytes on the right; after exporting, click that output text to open the last export folder. The Space comparison hint precedes the original filename on the left; HDR Display is in the top toolbar immediately before the mode selector. Choose resolution
    2K/4K/8K/Native or manually edit width/height (Custom fit box, no upscale,
@@ -144,7 +144,7 @@ the underlying pipeline. No network requests are made by the app.
    estimate following an export with matching settings. If an HDR HEIC
    cannot be generated at the selected settings, the interface labels
    the SDR fallback and does not fabricate an HDR estimate.
-   The bottom-right status message shows only Rendering ... during preview or export; when idle it shows the last measured RAW development time (labeled Develop) (including proxy resizing), total preview / included encode milliseconds for the
+   While previewing or exporting, the red status dot is the only rendering indicator in the footer; when idle the footer shows the last measured RAW development time (labeled Develop) (including proxy resizing), total preview / included encode milliseconds for the
    selected proxy; the ≈ size marker indicates estimated bytes before export. Actual end-to-end export milliseconds appear after an
    export of the exact settings. Changing settings clears the displayed
    matching export measurement until that configuration has been exported;

@@ -8,3 +8,5 @@
 - Added the persistent multi-photo carousel, per-photo preview caching, keyboard navigation, zoom, full-screen image viewing, and selection-aware editing.
 - Made Neighbor influence exclusive to the luminance curves editor.
 - Added Homebrew installation and automated version-driven macOS installer releases.
+- Styled Export and panel selection as pills, removed transient rendering text, and added hold-H SDR display comparison.
+- Restricted automated installers to Apple Silicon.

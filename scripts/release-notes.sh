@@ -24,5 +24,5 @@ else
     fi
 fi
 printf '\n## Installation\n\n'
-printf '%s\n' 'Download the macOS DMG matching your Mac (arm64 for Apple Silicon, x86_64 for Intel). Open it and drag Storage Saver Studio into Applications. macOS 15 or later is required. These builds use local ad-hoc signing and are not Apple-notarized.'
+printf '%s\n' 'Download the macOS arm64 DMG for Apple Silicon. Open it and drag Storage Saver Studio into Applications. macOS 15 or later is required. These builds use local ad-hoc signing and are not Apple-notarized.'
 printf '\nExisting settings, carousel entries, and .photolab.json sidecars remain compatible.\n'
