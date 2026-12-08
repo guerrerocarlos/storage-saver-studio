@@ -112,7 +112,7 @@ struct CropEditorView:View {
                     .frame(maxWidth:.infinity,maxHeight:.infinity)
             }
             let (w,h)=crop.nativeDimensions(width:Int(sourceSize.width),height:Int(sourceSize.height))
-            Text("Drag handles to crop · ⌘ drag to lock aspect · drag inside to move · \(w) × \(h)")
+            Text("Drag handles to crop · ⇧ drag to lock aspect · drag inside to move · \(w) × \(h)")
                 .font(.caption2).foregroundStyle(.secondary).lineLimit(1).minimumScaleFactor(0.65)
         }
         .onChange(of:aspect){_,_ in if let ratio=normalizedAspect {crop.constrain(aspect:ratio)}}
@@ -198,12 +198,12 @@ private struct CropCanvas:View {
                     drag=DragState(rect:rect,handle:handle,start:start)
                 }
                 guard let drag=drag else{return}
-                let locked=CropHandleLayout.aspect(preset:aspect,commandHeld:NSEvent.modifierFlags.contains(.command),original:drag.rect)
+                let locked=CropHandleLayout.aspect(preset:aspect,shiftHeld:NSEvent.modifierFlags.contains(.shift),original:drag.rect)
                 crop.setRect(drag.handle.dragged(rect:drag.rect,start:drag.start,end:normalized(value.location),aspect:locked))
             }
             .onEnded{_ in drag=nil})
         .accessibilityLabel("Crop image, drag handles to resize or drag inside to move")
-        .accessibilityHint("Hold Command during resizing to preserve the current aspect ratio")
-        .help("Drag handles to resize. Hold Command to preserve aspect ratio. Drag inside to move or outside to draw a new crop.")
+        .accessibilityHint("Hold Shift during resizing to preserve the current aspect ratio")
+        .help("Drag handles to resize. Hold Shift to preserve aspect ratio. Drag inside to move or outside to draw a new crop.")
     }
 }
