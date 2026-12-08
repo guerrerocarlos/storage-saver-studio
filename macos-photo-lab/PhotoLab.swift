@@ -1741,7 +1741,7 @@ private struct FilmstripCell:View,Equatable {
                 }
             }.opacity(entry.disposition == .rejected ? 0.5:1)
         }.frame(width:imageWidth,height:thumbnailHeight)
-         .overlay(alignment:.bottomLeading) {
+         .overlay(alignment:.bottomTrailing) {
             if entry.disposition != .unmarked {markBadge.padding(6)}
          }
          .clipped()
