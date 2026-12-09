@@ -2707,7 +2707,6 @@ struct ContentView: View {
                     let reference=m.comparisonPhoto != nil || m.previewHasCrop ? (m.photo ?? image):(m.originalPhoto ?? image)
                     ZoomablePreview(image:image,reference:reference,hdr:m.effectiveHDRDisplay && !m.showsOriginal,source:m.filmstrip.selectedID,controller:m.previewZoom)
                         .equatable()
-                        .help("Pinch or scroll to zoom; drag or two-finger scroll to pan. Double-click to toggle fit and 1×.")
                         .accessibilityLabel(m.showsOriginal ? "Original photo preview" : "Edited preview")
                 } else {
                     VStack(spacing:12) {
