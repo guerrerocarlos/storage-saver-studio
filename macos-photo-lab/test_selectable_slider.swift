@@ -18,7 +18,11 @@ import AppKit
         precondition((slider.cell as? PhotoAdjustmentSliderCell)?.palette == .saturation)
         slider.setPalette(for:"Vibrance")
         precondition((slider.cell as? PhotoAdjustmentSliderCell)?.palette == .vibrance)
+        let swatches=PhotoAdjustmentSliderCell.Palette.hueSectorColors
+        precondition(swatches.count==12 && Set(swatches).count==12)
         for sector in 0..<12 {
+            precondition(swatches[sector]==PhotoAdjustmentSliderCell.Palette.hueSaturation(sector).colors.last,
+                         "Hue selector must match the OKLab sector's saturation track")
             slider.setPalette(for:"Hue rotation",hueSector:sector)
             let palette=(slider.cell as? PhotoAdjustmentSliderCell)?.palette
             precondition(palette == .hueRotation(sector) && palette?.colors.count==5)

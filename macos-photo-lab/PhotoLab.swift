@@ -2498,6 +2498,36 @@ struct ContentView: View {
         }
     }
 
+    private func hueSectorRow(_ sectors:Range<Int>)->some View {
+        HStack(spacing:2) {
+            ForEach(sectors,id:\.self){sector in
+                Button {hueSector=sector} label:{
+                    ZStack {
+                        Circle().strokeBorder(hueSector==sector ? Color.white:Color.clear,lineWidth:1.5)
+                            .frame(width:22,height:22)
+                        Circle().fill(Color(nsColor:PhotoAdjustmentSliderCell.Palette.hueSectorColors[sector]))
+                            .frame(width:16,height:16)
+                            .overlay {Circle().strokeBorder(Color.white.opacity(0.12),lineWidth:0.5)}
+                    }.frame(width:22,height:26).contentShape(Rectangle())
+                }.buttonStyle(.plain).focusEffectDisabled()
+                 .help("Hue angle \(sector*30)°")
+                 .accessibilityLabel("Hue angle \(sector*30) degrees")
+                 .accessibilityAddTraits(hueSector==sector ? .isSelected:[])
+            }
+        }.fixedSize(horizontal:true,vertical:false)
+    }
+    private var hueSectorPicker:some View {
+        ViewThatFits(in:.horizontal) {
+            hueSectorRow(0..<12)
+            VStack(alignment:.leading,spacing:2) {
+                hueSectorRow(0..<6)
+                hueSectorRow(6..<12)
+            }
+        }.frame(maxWidth:.infinity,alignment:.leading)
+         .accessibilityElement(children:.contain)
+         .accessibilityLabel("Individual hue range")
+    }
+
     var advancedControls: some View {
         Group {
             section("LEARNED BASELINE", "chart.xyaxis.line") {
@@ -2541,12 +2571,7 @@ struct ContentView: View {
             }
             section("INDIVIDUAL COLOR RANGES", "paintpalette") {
                 Text("12 interpolated OKLab hue sectors. Zero is unchanged.").font(.caption).foregroundStyle(.secondary)
-                Picker("Hue angle",selection:$hueSector) {
-                    ForEach(0..<12,id:\.self) { n in
-                        Text("\(n*30)°").tag(n)
-                    }
-                }
-                .focusEffectDisabled()
+                hueSectorPicker
                 .onChange(of:hueSector){_,v in
                     navigation.register("Hue saturation",value:$m.advanced.hueSaturation[v],range:-1...2,step:0.01)
                     navigation.register("Hue luminance",value:$m.advanced.hueLuminance[v],range:-0.25...0.25,step:0.01)

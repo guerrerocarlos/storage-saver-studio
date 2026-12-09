@@ -46,6 +46,12 @@ final class PhotoAdjustmentSliderCell:NSSliderCell {
             return NSColor(srgbRed:gamma(rgb.0),green:gamma(rgb.1),blue:gamma(rgb.2),alpha:1)
         }
 
+        /// The selector uses the same OKLab hue and gamut mapping as each
+        /// sector's saturation track, not a different HSV color wheel.
+        static let hueSectorColors:[NSColor]=(0..<12).map {
+            swatch(angle:Double($0)*30,lightness:0.65,chroma:0.20)
+        }
+
         var colors:[NSColor] {
             switch self {
             case .neutral:return [NSColor(white:0.30,alpha:1),NSColor(white:0.56,alpha:1)]
