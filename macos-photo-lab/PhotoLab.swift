@@ -1773,7 +1773,10 @@ private struct FilmstripCell:View,Equatable {
     }
     private var tooltip:String {
         let kind=thumbnails.exportedURL != nil ? " — Exported":" — Queued"
-        return entry.source.lastPathComponent+kind+markDescription+"; hover for original · P: Pick · X: Reject"
+        return entry.source.lastPathComponent+kind+markDescription+"; hover for original · P: Pick · X: Reject · ⌘ double-click: Show original in Finder"
+    }
+    private func revealOriginal() {
+        NSWorkspace.shared.activateFileViewerSelecting([entry.source])
     }
     var body:some View {
         Button(action:onSelect) {
@@ -1783,9 +1786,13 @@ private struct FilmstripCell:View,Equatable {
             }.padding(.horizontal,4).padding(.vertical,6)
              .background(selected ? Color(white:active ? 0.26:0.19):Color(white:0.115))
         }.buttonStyle(.plain).focusEffectDisabled()
+         .highPriorityGesture(TapGesture(count:2).modifiers(.command).onEnded {
+             revealOriginal()
+         })
          .onHover{hovering=$0}
          .help(tooltip)
          .accessibilityLabel(accessibleTitle)
+         .accessibilityAction(named:Text("Show original in Finder")) {revealOriginal()}
     }
 }
 struct ContentView: View {
