@@ -64,6 +64,8 @@ struct FilmstripSession<State:Equatable> {
         var state:State
         var opened=false
         var disposition:PhotoDisposition = .unmarked
+        var virtualCopy:VirtualPhotoCopy?=nil
+        var displayName:String {virtualCopy?.displayName(for:source) ?? source.lastPathComponent}
         var history=EditHistory<State>()
     }
     private(set) var entries:[Entry]=[]
@@ -71,26 +73,51 @@ struct FilmstripSession<State:Equatable> {
     private(set) var selectedIDs:Set<UUID>=[]
     private var selectionAnchor:UUID?
 
+    private struct SourceIdentity:Hashable {
+        let source:URL
+        let copyID:UUID?
+        init(_ source:URL,_ copy:VirtualPhotoCopy?) {
+            self.source=source.standardizedFileURL;copyID=copy?.id
+        }
+        init(_ entry:Entry) {self.init(entry.source,entry.virtualCopy)}
+    }
     mutating func restoreEntries(_ restored:[Entry]) {
-        var ids=Set<UUID>(),paths=Set<URL>()
-        entries=restored.filter{ids.insert($0.id).inserted && paths.insert($0.source.standardizedFileURL).inserted}
+        var ids=Set<UUID>(),identities=Set<SourceIdentity>()
+        entries=restored.filter{ids.insert($0.id).inserted && identities.insert(SourceIdentity($0)).inserted}
         selectedID=nil;selectedIDs=[];selectionAnchor=nil
     }
 
     /// Keep drop order, deduplicate identical file paths, and return the IDs
     /// in the order supplied (including already queued files).
     mutating func append(_ urls:[URL],initialState:State)->(ids:[UUID],added:[Entry]) {
+        appendVariants(urls.map{($0,nil)},initialState:initialState)
+    }
+    mutating func appendVariants(_ variants:[(source:URL,virtualCopy:VirtualPhotoCopy?)],initialState:State)->(ids:[UUID],added:[Entry]) {
         var ids:[UUID]=[],added:[Entry]=[]
-        for url in urls {
-            let source=url.standardizedFileURL
-            if let existing=entries.first(where:{$0.source==source}) {
+        for variant in variants {
+            let source=variant.source.standardizedFileURL
+            if let existing=entries.first(where:{SourceIdentity($0)==SourceIdentity(source,variant.virtualCopy)}) {
                 if !ids.contains(existing.id) {ids.append(existing.id)}
             } else {
-                let entry=Entry(id:UUID(),source:source,state:initialState)
+                let entry=Entry(id:UUID(),source:source,state:initialState,virtualCopy:variant.virtualCopy)
                 entries.append(entry);added.append(entry);ids.append(entry.id)
             }
         }
         return (ids,added)
+    }
+
+    /// Copy current edits but not edit history, review flags or export association.
+    /// Insert next to each source, with a fresh identity even for a duplicate of a duplicate.
+    mutating func duplicateSelected(activeState:State,at time:Date=Date())->[(original:Entry,copy:Entry)] {
+        var pairs:[(original:Entry,copy:Entry)]=[]
+        entries=entries.flatMap {entry -> [Entry] in
+            guard selectedIDs.contains(entry.id) else{return [entry]}
+            let state=entry.id==selectedID || !entry.opened ? activeState:entry.state
+            let copy=Entry(id:UUID(),source:entry.source,state:state,opened:true,virtualCopy:VirtualPhotoCopy(createdAt:time))
+            pairs.append((entry,copy))
+            return [entry,copy]
+        }
+        return pairs
     }
 
     /// Explicitly imported settings must not be overwritten by first-open inheritance.
@@ -137,17 +164,19 @@ struct FilmstripSession<State:Equatable> {
     /// so the surviving photo's latest edit history is saved correctly.
     @discardableResult mutating func restoreRemoval(_ removal:Removal,available:Set<UUID>)->(restored:Set<UUID>,preferred:UUID?) {
         var restored=Set<UUID>()
-        var paths=Set(entries.map{$0.source.standardizedFileURL})
+        var identities=Set(entries.map{SourceIdentity($0)})
         var byID=Dictionary(uniqueKeysWithValues:entries.map{($0.id,$0)})
         for entry in removal.entries where available.contains(entry.id) {
-            guard byID[entry.id]==nil,paths.insert(entry.source.standardizedFileURL).inserted else{continue}
+            guard byID[entry.id]==nil,identities.insert(SourceIdentity(entry)).inserted else{continue}
             byID[entry.id]=entry;restored.insert(entry.id)
         }
-        // Carousel order is append-only apart from removals. Merge the old
-        // ordering with photos added later without replacing their edits.
-        if !restored.isEmpty {
-            let old=Set(removal.order)
-            entries=removal.order.compactMap{byID[$0]}+entries.filter{!old.contains($0.id)}
+        // Reinsert restored entries relative to surviving old neighbors,
+        // preserving any new virtual copies inserted since the removal.
+        for (index,id) in removal.order.enumerated() where restored.contains(id) {
+            guard let entry=byID[id] else{continue}
+            let following=removal.order.dropFirst(index+1).compactMap{next in entries.firstIndex(where:{$0.id==next})}.first
+            let preceding=removal.order.prefix(index).reversed().compactMap{previous in entries.firstIndex(where:{$0.id==previous})}.first
+            entries.insert(entry,at:following ?? preceding.map{$0+1} ?? 0)
         }
         guard !restored.isEmpty else{return ([],nil)}
         let present=Set(entries.map(\.id))

@@ -203,6 +203,22 @@ import Darwin
             precondition(output["target_width"] as? Int==320 && output["target_height"] as? Int==240)
             let settingsURL=URL(fileURLWithPath:output["sidecar"] as! String)
             precondition(settingsURL.lastPathComponent==outputURL.lastPathComponent+".photolab.json")
+            let originalExport=try Data(contentsOf:outputURL)
+            let copy=VirtualPhotoCopy(createdAt:Date(timeIntervalSince1970:1_765_000_000.123))
+            var variantRequest:[String:Any]=["op":"export","path":jpegSource.path,"advanced":jpegAdvanced.dictionary,"settings":changed.dictionary,"destination":tmp.path,"editor_settings":[:],"virtual_copy":copy]
+            let variant=try worker.request(variantRequest)
+            let variantURL=URL(fileURLWithPath:variant["file"] as! String)
+            let variantSidecar=URL(fileURLWithPath:variant["sidecar"] as! String)
+            precondition(variantURL.lastPathComponent==copy.stem(for:jpegSource)+".jpg")
+            let metadata=try JSONSerialization.jsonObject(with:Data(contentsOf:variantSidecar)) as! [String:Any]
+            let storedCopy=try JSONDecoder().decode(VirtualPhotoCopy.self,from:JSONSerialization.data(withJSONObject:metadata["virtual_copy"]!))
+            precondition(storedCopy==copy && metadata["source_path"] as? String==jpegSource.resolvingSymlinksInPath().path)
+            variantRequest["settings"]=Controls().dictionary
+            variantRequest["overwrite"]=["file":variantURL.lastPathComponent,"sidecar":variantSidecar.lastPathComponent]
+            let resaved=try worker.request(variantRequest)
+            precondition(resaved["file"] as? String==variantURL.path)
+            let unchangedExport=try Data(contentsOf:outputURL)
+            precondition(unchangedExport==originalExport)
             let untouched=try Data(contentsOf:jpegSource);precondition(untouched==originalJPEG)
         }
         print("Ordinary JPEG decode, neutral color, cropped preview and safe recompression verified")

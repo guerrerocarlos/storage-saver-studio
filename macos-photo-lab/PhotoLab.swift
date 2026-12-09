@@ -302,21 +302,21 @@ final class Model: ObservableObject {
             DispatchQueue.main.asyncAfter(deadline:.now()+0.2) {self.applyReopenedExports(items,hdrSources:hdrSources)}
             return
         }
-        let result=filmstrip.append(items.map(\.source),initialState:editState)
+        let result=filmstrip.appendVariants(items.map{($0.source,$0.imported?.sidecar.virtualCopy)},initialState:editState)
         guard let first=result.ids.first else{return}
         filmstrip.selectOnly(first)
         // Ordinary JPEGs are already-developed sources. Do not apply the
         // last RAW's look/crop to them, or overwrite existing photo edits.
         let ordinaryJPEGs=Set(items.filter{$0.imported==nil && ExportedPhotoImport.isJPEGSource($0.source)}.map{$0.source.standardizedFileURL})
         let neutral=editState.compressionDefaults
-        for entry in result.added where ordinaryJPEGs.contains(entry.source) {
+        for entry in result.added where entry.virtualCopy==nil && ordinaryJPEGs.contains(entry.source) {
             var state=neutral
             if hdrSources.contains(entry.source) {state.advanced.outputFormat=state.advanced.outputFamily=="HEIC" ? "heic_adaptive":"jpeg_hdr";state.advanced.syncFavorites(hdrStrength:state.controls.hdr)}
             filmstrip.applyImportedState(state,to:entry.id,at:ProcessInfo.processInfo.systemUptime)
         }
         for item in items {
             guard let imported=item.imported,
-                  let entry=filmstrip.entries.first(where:{$0.source==item.source.standardizedFileURL}) else{continue}
+                  let entry=filmstrip.entries.first(where:{$0.source==item.source.standardizedFileURL && $0.virtualCopy?.id==imported.sidecar.virtualCopy?.id}) else{continue}
             let state=imported.state,id=entry.id
             if id==filmstrip.selectedID {
                 let before=editState
@@ -344,7 +344,8 @@ final class Model: ObservableObject {
             filmstripThumbnails.removeValue(forKey:legacy.id)
         }
         for entry in result.added where entry.id != filmstrip.selectedID {queueOriginalThumbnail(entry)}
-        if let selected=items.first(where:{$0.source.standardizedFileURL==filmstrip.entries.first(where:{$0.id==first})?.source})?.imported {
+        if let firstEntry=filmstrip.entries.first(where:{$0.id==first}),
+           let selected=items.first(where:{$0.source.standardizedFileURL==firstEntry.source && $0.imported?.sidecar.virtualCopy?.id==firstEntry.virtualCopy?.id})?.imported {
             lastJPEG=selected.image;lastOutput=selected.image.deletingLastPathComponent()
         }
         persistSettings()
@@ -356,7 +357,7 @@ final class Model: ObservableObject {
             state.advanced.migrateCurves()
             state.advanced.syncFavorites(hdrStrength:state.controls.hdr)
             return FilmstripSession<EditState>.Entry(id:record.id,source:record.source.standardizedFileURL,
-                state:state,opened:record.opened,disposition:record.disposition ?? .unmarked)
+                state:state,opened:record.opened,disposition:record.disposition ?? .unmarked,virtualCopy:record.virtualCopy)
         }
         filmstrip.restoreEntries(entries)
         for record in availableRecords {
@@ -490,6 +491,38 @@ final class Model: ObservableObject {
         persistSettings()
         return true
     }
+    var canDuplicatePhotos:Bool {
+        !busy && !exporting && !cropEditing && !imageFullscreen && !filmstrip.selectedIDs.isEmpty
+    }
+    func duplicateSelectedPhotos() {
+        guard canDuplicatePhotos else{return}
+        let active=filmstrip.selectedID
+        let copies=filmstrip.duplicateSelected(activeState:editState)
+        guard let preferred=copies.first(where:{$0.original.id==active})?.copy.id ?? copies.first?.copy.id else{return}
+        historyBoundary();history.discardRedo();carouselRedo.removeAll();pendingCarouselRedo=false
+        for pair in copies {
+            let id=pair.copy.id,originalID=pair.original.id
+            // Encoded proxy bytes and immutable NSImages can be shared. The
+            // copy gets independent cache slots and never an exported file.
+            var thumbnail=FilmstripThumbnail()
+            thumbnail.original=filmstripThumbnails[originalID]?.original
+            if let original=previewCache.original(originalID) {previewCache.storeOriginal(original,for:id)}
+            if let render=previewCache.matching(originalID,key:renderKey(source:pair.copy.source,state:pair.copy.state)) {
+                previewCache.store(render,for:id)
+                thumbnail.preview=filmstripThumbnails[originalID]?.preview ?? NSImage(data:render.data)
+                thumbnail.renderState.restorePreviouslyRendered()
+            }
+            filmstripThumbnails[id]=thumbnail
+        }
+        // Select only one copy, so edits cannot accidentally affect the originals.
+        selectFilmstrip(preferred)
+        for pair in copies where pair.copy.id != preferred {
+            if filmstripThumbnails[pair.copy.id]?.original==nil {queueOriginalThumbnail(pair.copy)}
+            if filmstripThumbnails[pair.copy.id]?.preview==nil {queueBackgroundPreview(pair.copy,state:pair.copy.state)}
+        }
+        publishHistoryAvailability()
+        persistSettings()
+    }
     func selectAllPhotos() {filmstrip.selectAll()}
     func switchPhoto(_ direction:Int) {
         if let next=filmstrip.neighbor(from:pendingFilmstripSelection ?? filmstrip.selectedID,direction:direction) {
@@ -612,6 +645,11 @@ final class Model: ObservableObject {
                    ["p","x"].contains(key),!self.filmstrip.selectedIDs.isEmpty {
                     if let responder=NSApp.keyWindow?.firstResponder as? NSTextView,responder.isEditable{return event}
                     if !event.isARepeat {self.toggleDisposition(key=="p" ? .picked:.rejected)}
+                    return nil
+                }
+                if modifiers == .command,event.charactersIgnoringModifiers?.lowercased()=="d",self.canDuplicatePhotos {
+                    if let responder=NSApp.keyWindow?.firstResponder as? NSTextView,responder.isEditable{return event}
+                    if !event.isARepeat {self.duplicateSelectedPhotos()}
                     return nil
                 }
                 if modifiers == .command,(event.keyCode==123 || event.keyCode==124),!self.filmstrip.entries.isEmpty {
@@ -861,7 +899,7 @@ final class Model: ObservableObject {
             return PersistedFilmstrip.Record(id:entry.id,source:entry.source,
                 state:entry.id==filmstrip.selectedID ? editState:entry.state,
                 opened:entry.opened,exportedURL:thumbnail?.exportedURL,rendered:thumbnail?.rendered ?? false,
-                disposition:entry.disposition == .unmarked ? nil:entry.disposition)
+                disposition:entry.disposition == .unmarked ? nil:entry.disposition,virtualCopy:entry.virtualCopy)
         }
         return PersistedFilmstrip(entries:records,selectedID:filmstrip.selectedID)
     }
@@ -1233,7 +1271,7 @@ final class Model: ObservableObject {
         guard !busy else {return}
         cancelCropEditor()
         renderDebouncer.cancel(); needsRender=false; generation += 1; loaded = false; ready = false
-        busy = true; status = NativePipeline.isJPEGSource(url) ? "Decoding JPEG…":"Developing RAW…"; name = url.lastPathComponent
+        busy = true; status = NativePipeline.isJPEGSource(url) ? "Decoding JPEG…":"Developing RAW…"; name = filmstrip.entries.first(where:{$0.id==filmstrip.selectedID})?.displayName ?? url.lastPathComponent
         let cachedThumbnail=filmstrip.selectedID.flatMap{filmstripThumbnails[$0]}
         photo=cachedThumbnail?.preview ?? cachedThumbnail?.exported ?? cachedThumbnail?.original
         originalPhoto=nil;comparisonPhoto=nil;sourceURL=nil;cancelComparison()
@@ -1383,6 +1421,7 @@ final class Model: ObservableObject {
         let snapshot:UnsavedSettings
         let key:RenderKey
         let family:String
+        let virtualCopy:VirtualPhotoCopy?
         let overwrite:ExportSession.Target?
     }
     /// Choose a session save folder without writing any photo.
@@ -1412,7 +1451,7 @@ final class Model: ObservableObject {
             let snapshot=UnsavedSettings(controls:state.controls,advanced:state.advanced,editTouched:state.editTouched,curvesTouched:state.curvesTouched)
             return ExportJob(id:item.entry.id,source:source,snapshot:snapshot,
                 key:RenderKey(source:source,controls:state.controls,advanced:state.advanced.renderIdentity),
-                family:family,overwrite:exportSession.target(source:source,folder:url,family:family))
+                family:family,virtualCopy:item.entry.virtualCopy,overwrite:exportSession.target(source:source,folder:url,family:family,copyID:item.entry.virtualCopy?.id))
         }
         exporting=true;status="Saving output…"
         for job in jobs {filmstripThumbnails[job.id,default:FilmstripThumbnail()].renderState.exportActivity = .pending}
@@ -1426,13 +1465,14 @@ final class Model: ObservableObject {
                         let editorSettings=try JSONSerialization.jsonObject(with:JSONEncoder().encode(job.snapshot))
                         var request:[String:Any]=["op":"export","path":job.source.path,"settings":job.snapshot.controls.dictionary,
                             "advanced":job.snapshot.advanced.dictionary,"destination":url.path,"editor_settings":editorSettings]
+                        if let virtualCopy=job.virtualCopy {request["virtual_copy"]=virtualCopy}
                         if let overwrite=job.overwrite {request["overwrite"]=overwrite.dictionary}
                         let r=try worker.request(request)
                         let exportedURL=(r["file"] as? String).map{URL(fileURLWithPath:$0)}
                         let thumb=exportedURL.flatMap{thumbnailImage(url:$0)}
                         DispatchQueue.main.async {
                             if let photo=exportedURL,let path=r["sidecar"] as? String {
-                                self.exportSession.remember(source:job.source,folder:url,family:job.family,file:photo,sidecar:URL(fileURLWithPath:path))
+                                self.exportSession.remember(source:job.source,folder:url,family:job.family,copyID:job.virtualCopy?.id,file:photo,sidecar:URL(fileURLWithPath:path))
                             }
                             if let thumb=thumb {
                                 self.filmstripThumbnails[job.id,default:FilmstripThumbnail()].exported=thumb
@@ -1463,7 +1503,7 @@ final class Model: ObservableObject {
                     }
             }
             let errors=zip(jobs,results).compactMap{job,result -> String? in
-                if case .failure(let error)=result {return job.source.lastPathComponent+": "+error.localizedDescription};return nil
+                if case .failure(let error)=result {return (job.virtualCopy?.displayName(for:job.source) ?? job.source.lastPathComponent)+": "+error.localizedDescription};return nil
             }
             let outputs=results.compactMap{try? $0.get()}
             DispatchQueue.main.async {
@@ -1710,7 +1750,7 @@ private struct FilmstripCell:View,Equatable {
     let onSelect:()->Void
     @State private var hovering=false
     static func ==(lhs:Self,rhs:Self)->Bool {
-        lhs.entry.id==rhs.entry.id && lhs.entry.source==rhs.entry.source && lhs.entry.disposition==rhs.entry.disposition &&
+        lhs.entry.id==rhs.entry.id && lhs.entry.source==rhs.entry.source && lhs.entry.virtualCopy==rhs.entry.virtualCopy && lhs.entry.disposition==rhs.entry.disposition &&
         lhs.selected==rhs.selected && lhs.active==rhs.active && lhs.thumbnailHeight==rhs.thumbnailHeight &&
         lhs.thumbnails.original===rhs.thumbnails.original && lhs.thumbnails.preview===rhs.thumbnails.preview &&
         lhs.thumbnails.exported===rhs.thumbnails.exported && lhs.thumbnails.exportedURL==rhs.thumbnails.exportedURL &&
@@ -1754,12 +1794,12 @@ private struct FilmstripCell:View,Equatable {
                     .frame(width:7,height:7)
                     .accessibilityLabel(phase == .complete ? "Rendered" : (phase == .rendering ? "Rendering":"Pending render"))
             }
-            Text(entry.source.lastPathComponent).lineLimit(1).truncationMode(.middle)
+            Text(entry.displayName).lineLimit(1).truncationMode(.middle)
         }.font(.caption2).foregroundStyle(selected ? .primary:.secondary)
          .frame(width:imageWidth)
     }
     private var accessibleTitle:String {
-        var text=entry.source.lastPathComponent
+        var text=entry.displayName
         text += thumbnails.exportedURL != nil ? ", exported":", queued"
         switch thumbnails.renderState.visiblePhase {
         case .rendering:text += ", rendering"
@@ -1773,7 +1813,7 @@ private struct FilmstripCell:View,Equatable {
     }
     private var tooltip:String {
         let kind=thumbnails.exportedURL != nil ? " — Exported":" — Queued"
-        return entry.source.lastPathComponent+kind+markDescription+"; hover for original · P: Pick · X: Reject · ⌘ double-click: Show original in Finder"
+        return entry.displayName+kind+markDescription+"; hover for original · P: Pick · X: Reject · ⌘ double-click: Show original in Finder"
     }
     private func revealOriginal() {
         NSWorkspace.shared.activateFileViewerSelecting([entry.source])
@@ -2173,9 +2213,7 @@ struct ContentView: View {
         CropLiveReader(live:cropSession.live) {draft in
                 let actual=m.outputDimensions(for:draft ?? m.advanced.cropSelection)
                 let fields=m.resolutionChoice == -1 ? m.requestedDimensions:actual
-                VStack(alignment:.leading,spacing:4) {
-                    Text(m.resolutionChoice == -1 && fields != actual ? "RESOLUTION · \(actual.0) × \(actual.1)":"RESOLUTION").font(.caption2.weight(.semibold)).foregroundStyle(.secondary)
-                    HStack(spacing:5) {
+                HStack(spacing:5) {
                         Picker("Resolution",selection:Binding(get:{m.resolutionChoice},set:{m.setResolution($0)})) {
                             Text("2K").tag(1920);Text("4K").tag(3840);Text("8K").tag(7680);Text("Native").tag(20000);Text("Custom").tag(-1)
                         }.labelsHidden().frame(width:88).controlSize(.small).focusEffectDisabled()
@@ -2184,14 +2222,12 @@ struct ContentView: View {
                         Text("×").foregroundStyle(.secondary)
                         TextField("Height",value:Binding(get:{fields.1},set:{m.changeDimension($0,width:false)}),format:.number.grouping(.never))
                             .textFieldStyle(.roundedBorder).frame(width:54).monospacedDigit().help("Output fit-box height in pixels")
-                    }
                 }.fixedSize(horizontal:true,vertical:false)
+                 .help("Actual output: \(actual.0) × \(actual.1) pixels")
         }
     }
     var outputSelectors:some View {
-                VStack(alignment:.leading,spacing:4) {
-                    Text("FORMAT").font(.caption2.weight(.semibold)).foregroundStyle(.secondary)
-                    HStack(spacing:6) {
+                HStack(spacing:6) {
                         Picker("Format",selection:Binding(get:{m.advanced.outputFamily},set:{m.setOutputFamily($0)})) {
                             Text("JPEG").tag("JPEG");Text("HEIC").tag("HEIC")
                         }.pickerStyle(.segmented).labelsHidden().frame(width:112)
@@ -2212,13 +2248,10 @@ struct ContentView: View {
                             }.labelsHidden().frame(width:145).controlSize(.small)
                              .help("Choose 8-bit or 10-bit SDR, Adaptive HDR, or 10-bit PQ HDR. HDR bit depth is determined by its encoder.")
                         }
-                    }
                 }.fixedSize(horizontal:true,vertical:false).focusEffectDisabled()
     }
     var photoTools:some View {
-        VStack(alignment:.leading,spacing:4) {
-            Text("TOOLS").font(.caption2.weight(.semibold)).foregroundStyle(.secondary)
-            HStack(spacing:5) {
+        HStack(spacing:5) {
                 Button {
                     if m.cropEditing {
                         if let crop=cropSession.currentCrop {m.applyCrop(crop)}
@@ -2237,7 +2270,6 @@ struct ContentView: View {
                  .accessibilityAddTraits(m.cropEditing ? .isSelected:[])
                 EyeHoldButton(enabled:m.originalPhoto != nil,onHold:m.setEyeHeld)
                 AuxiliaryMapButton(source:m.auxiliarySourceURL,hdrStrength:$m.controls.hdr)
-            }
         }.fixedSize(horizontal:true,vertical:false)
     }
     var exportControls:some View {
@@ -2334,9 +2366,9 @@ struct ContentView: View {
             ViewThatFits(in:.horizontal) {
                 HStack(spacing:12) {
                     outputSelectors
-                    Divider().frame(height:34)
+                    Divider().frame(height:28)
                     resolutionControls
-                    Divider().frame(height:34)
+                    Divider().frame(height:28)
                     photoTools
                     toolbarDragSpace(minLength:8)
                     exportControls
@@ -2344,9 +2376,9 @@ struct ContentView: View {
                 VStack(spacing:6) {
                     HStack(spacing:12) {
                         outputSelectors
-                        Divider().frame(height:34)
+                        Divider().frame(height:28)
                         resolutionControls
-                        Divider().frame(height:34)
+                        Divider().frame(height:28)
                         photoTools
                         toolbarDragSpace(minLength:0)
                     }
@@ -2357,12 +2389,12 @@ struct ContentView: View {
                 }
             }
             if m.advanced.outputSelection=="heic_sdr" {codecSettingsRow}
-        }.padding(.leading,92).padding(.trailing,15).padding(.vertical,7).background(Color(white:0.065))
+        }.padding(.leading,92).padding(.trailing,15).padding(.vertical,5).background(Color(white:0.065))
          .onChange(of:m.advanced.outputSelection){_,_ in updateOutputNavigation()}
     }
     // Use a dedicated blank region for window dragging, never the editor controls.
     private func toolbarDragSpace(minLength:CGFloat)->some View {
-        Spacer(minLength:minLength).frame(height:34)
+        Spacer(minLength:minLength).frame(height:28)
             .contentShape(Rectangle()).gesture(WindowDragGesture())
     }
     var hdrSettingsPanel:some View {
@@ -3048,6 +3080,9 @@ struct StorageSaverStudioCommands:Commands {
                 .disabled(model?.filmstrip.entries.isEmpty != false)
             Button("Next Photo") {model?.switchPhoto(1)}
                 .disabled(model?.filmstrip.entries.isEmpty != false)
+            Button("Duplicate Selected Photos") {model?.duplicateSelectedPhotos()}
+                .keyboardShortcut("d",modifiers:.command)
+                .disabled(model?.canDuplicatePhotos != true)
             Button("Remove Selected Photos from Carousel") {model?.removeSelectedPhotos()}
                 .disabled(model?.filmstrip.selectedIDs.isEmpty != false)
             Button("Select All Photos") {model?.selectAllPhotos()}

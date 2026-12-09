@@ -431,7 +431,7 @@ final class Worker {
             return ["preset":path.path]
         case "export":
             guard let url=url else{throw nativeFailure("Open a RAW photo first")}
-            return try export(url,preset:preset,folder:URL(fileURLWithPath:q["destination"] as! String),editor:q["editor_settings"] ?? NSNull(),overwrite:q["overwrite"] as? [String:String])
+            return try export(url,preset:preset,folder:URL(fileURLWithPath:q["destination"] as! String),editor:q["editor_settings"] ?? NSNull(),overwrite:q["overwrite"] as? [String:String],virtualCopy:q["virtual_copy"] as? VirtualPhotoCopy)
         default:throw nativeFailure("Unknown native image operation: "+op)
         }
     }
@@ -450,7 +450,7 @@ final class Worker {
         }
         return ["file":result.0.path,"sidecar":result.1.path,"folder":folder.path,"sizes":["jpeg_original_container":before],"export_ms":milliseconds(started),"development_ms":0,"original_bytes":before,"target_width":w,"target_height":h,"original_hdr_gain_map":true,"hdr_source":"uncalibrated_original_preserved"]
     }
-    func export(_ url:URL,preset:[String:Any],folder:URL,editor:Any,overwrite:[String:String]?=nil)throws->[String:Any] {
+    func export(_ url:URL,preset:[String:Any],folder:URL,editor:Any,overwrite:[String:String]?=nil,virtualCopy:VirtualPhotoCopy?=nil)throws->[String:Any] {
         pl_set_cpu_budget(Int32(cpuBudget));defer{pl_set_cpu_budget(0)}
         let started=now,source=url.resolvingSymlinksInPath()
         let before=try size(source),format=preset["output_selection"] as? String ?? "jpeg_hdr"
@@ -473,10 +473,11 @@ final class Worker {
               (props[kCGImagePropertyPixelWidth as String] as? NSNumber)?.intValue==w,
               (props[kCGImagePropertyPixelHeight as String] as? NSNumber)?.intValue==h else{throw nativeFailure("Output validation failed")}
         let ext=format.hasPrefix("heic") ? ".heic":".jpg"
-        let stem=source.deletingPathExtension().lastPathComponent
+        let stem=virtualCopy?.stem(for:source) ?? source.deletingPathExtension().lastPathComponent
         let result=try ExportPairWriter.publish(source:source,folder:folder,stem:stem,ext:ext,image:image,overwrite:overwrite) {file in
             let receipt:[String:Any]=["source":source.lastPathComponent,"width":w,"height":h,"raw_bytes":before,"development_seconds":Double(development)/1000,"selected_format":format,"selected_file":file,"selected_bytes":image.count,"export_ms":milliseconds(started),"original_hdr_gain_map":hasSourceHDR,"hdr_source":hdr != nil ? "imageio_preserved":"none_or_raw"]
-            let document:[String:Any]=["photo_lab_sidecar_version":1,"source_file":source.lastPathComponent,"source_path":source.path,"output_file":file,"editor_settings":editor,"pipeline_preset":preset,"export_result":receipt]
+            var document:[String:Any]=["photo_lab_sidecar_version":1,"source_file":source.lastPathComponent,"source_path":source.path,"output_file":file,"editor_settings":editor,"pipeline_preset":preset,"export_result":receipt]
+            if let virtualCopy=virtualCopy {document["virtual_copy"]=try JSONSerialization.jsonObject(with:JSONEncoder().encode(virtualCopy))}
             return try JSONSerialization.data(withJSONObject:document,options:[.prettyPrinted,.sortedKeys])
         }
         return ["file":result.0.path,"sidecar":result.1.path,"folder":folder.path,"sizes":[format:Int64(image.count)],"export_ms":milliseconds(started),"development_ms":development,"original_bytes":before,"target_width":w,"target_height":h,"original_hdr_gain_map":hasSourceHDR,"hdr_source":hdr != nil ? "imageio_preserved":"none_or_raw"]

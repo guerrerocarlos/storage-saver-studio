@@ -30,6 +30,7 @@ struct PersistedFilmstrip:Codable,Equatable {
         let rendered:Bool
         // Optional so manifests written before review marks remain readable.
         var disposition:PhotoDisposition?=nil
+        var virtualCopy:VirtualPhotoCopy?=nil
     }
     let version:Int
     let entries:[Record]
@@ -73,12 +74,14 @@ struct PhotoLabSidecar:Decodable {
     let sourceFile:String?
     let sourcePath:String?
     let outputFile:String?
+    let virtualCopy:VirtualPhotoCopy?
     enum CodingKeys:String,CodingKey {
         case photoLabSidecarVersion="photo_lab_sidecar_version"
         case editorSettings="editor_settings"
         case sourceFile="source_file"
         case sourcePath="source_path"
         case outputFile="output_file"
+        case virtualCopy="virtual_copy"
     }
 }
 

@@ -112,6 +112,39 @@ import Foundation
         let readded=undoSession.append([b],initialState:5).ids[0]
         let skipped=undoSession.restoreRemoval(removed,available:[bb])
         precondition(skipped.restored.isEmpty && undoSession.entries.contains(where:{$0.id==readded}))
+        // Virtual copies share the source file but never its edit state,
+        // history, review mark or persisted identity.
+        var variants=FilmstripSession<Int>()
+        let base=variants.append([a,b],initialState:0).ids[0]
+        variants.selectOnly(base)
+        _=variants.select(base,storing:0,history:EditHistory<Int>())
+        _=variants.toggleDisposition(.picked)
+        let instant=Date(timeIntervalSince1970:1_765_000_000.123)
+        let copy1=variants.duplicateSelected(activeState:42,at:instant)[0].copy
+        precondition(copy1.source==a && copy1.id != base && copy1.opened && copy1.state==42)
+        precondition(copy1.disposition == .unmarked && !copy1.history.canUndo)
+        precondition(variants.entries[1].id==copy1.id)
+        variants.selectOnly(copy1.id)
+        _=variants.select(copy1.id,storing:42,history:EditHistory<Int>())
+        let copy2=variants.duplicateSelected(activeState:81,at:instant)[0].copy
+        precondition(copy2.virtualCopy != copy1.virtualCopy && copy2.displayName != copy1.displayName)
+        variants.selectOnly(copy2.id)
+        _=variants.select(copy2.id,storing:81,history:EditHistory<Int>())
+        precondition(variants.exportItems(activeState:99,all:true).map(\.state)==[42,81,99,99])
+        precondition(variants.append([a],initialState:0).ids==[base])
+        let restoredVariants=variants.entries
+        var restoredCopies=FilmstripSession<Int>()
+        restoredCopies.restoreEntries(restoredVariants+[copy1,copy2])
+        precondition(restoredCopies.entries.count==4)
+        precondition(restoredCopies.appendVariants([(a,copy1.virtualCopy)],initialState:0).ids==[copy1.id])
+        let copyRemoval=variants.captureRemoval([copy1.id],activeState:99,activeHistory:EditHistory<Int>())!
+        _=variants.remove(copyRemoval.ids)
+        precondition(variants.restoreRemoval(copyRemoval,available:[copy1.id]).restored==[copy1.id])
+        precondition(variants.entries.map(\.id)==restoredVariants.map(\.id))
+        variants.selectAll()
+        let batchCopies=variants.duplicateSelected(activeState:100,at:instant)
+        precondition(batchCopies.count==4 && Set(batchCopies.compactMap{ $0.copy.virtualCopy?.id }).count==4)
+        print("Virtual-copy creation, independent edits, re-drop, removal restoration and multi-photo duplication verified")
         print("Filmstrip resize, range selection, synchronized edits, render phases, missing-source removal and individual state verified")
     }
 }

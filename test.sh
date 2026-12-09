@@ -10,7 +10,7 @@ source macos-photo-lab/native/build-native.sh
 cd macos-photo-lab
 native_optimization=(-O)
 if [[ "${SSS_HEADLESS_CI:-0}" == 1 ]]; then native_optimization=(-Onone -g); fi
-swiftc -parse-as-library -swift-version 5 "${native_optimization[@]}" -target "$(uname -m)-apple-macosx15.0" NativeWorker.swift AuxiliaryImage.swift PhotoSettings.swift CropGeometry.swift CurveMath.swift test_native_pipeline.swift "${native_flags[@]}" -o "$tmp/native_pipeline"
+swiftc -parse-as-library -swift-version 5 "${native_optimization[@]}" -target "$(uname -m)-apple-macosx15.0" VirtualPhotoCopy.swift NativeWorker.swift AuxiliaryImage.swift PhotoSettings.swift CropGeometry.swift CurveMath.swift test_native_pipeline.swift "${native_flags[@]}" -o "$tmp/native_pipeline"
 PHOTO_LAB_PROFILE="$root/profiles/manual-look-v1-experimental.json" "$tmp/native_pipeline"
 run() {
   local name="$1"; shift
@@ -20,9 +20,9 @@ run() {
 run curve CurveMath.swift
 run crop_geometry CropGeometry.swift
 run history EditHistory.swift
-run filmstrip FilmstripSession.swift EditHistory.swift
-run export_session ExportSession.swift
-run exported_photo_import ExportedPhotoImport.swift SettingsWriter.swift PhotoSettings.swift CropGeometry.swift CurveMath.swift FilmstripSession.swift EditHistory.swift
+run filmstrip VirtualPhotoCopy.swift FilmstripSession.swift EditHistory.swift
+run export_session VirtualPhotoCopy.swift ExportSession.swift
+run exported_photo_import VirtualPhotoCopy.swift ExportedPhotoImport.swift SettingsWriter.swift PhotoSettings.swift CropGeometry.swift CurveMath.swift FilmstripSession.swift EditHistory.swift
 run comparison_shortcut ComparisonShortcut.swift
 run preview_zoom PreviewZoom.swift
 run preview_cache PreviewCache.swift
@@ -30,7 +30,7 @@ run vectorscope Vectorscope.swift
 run photo_scopes Vectorscope.swift PhotoScopes.swift
 run debounce PreviewDebouncer.swift
 run format_settings PhotoSettings.swift CropGeometry.swift CurveMath.swift
-run settings_writer SettingsWriter.swift PhotoSettings.swift CropGeometry.swift CurveMath.swift FilmstripSession.swift EditHistory.swift
+run settings_writer VirtualPhotoCopy.swift SettingsWriter.swift PhotoSettings.swift CropGeometry.swift CurveMath.swift FilmstripSession.swift EditHistory.swift
 if [[ "${SSS_HEADLESS_CI:-0}" == 1 ]]; then
   echo 'Skipping window-server interaction tests on hosted headless CI (run locally with ./test.sh).'
 else
