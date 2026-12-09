@@ -2365,16 +2365,6 @@ struct ContentView: View {
             Spacer(minLength:8)
         }.controlSize(.small).frame(maxWidth:.infinity,alignment:.leading).focusEffectDisabled()
     }
-    var compactTiming:some View {
-        let preview=m.sizesPending ? "Preview … / Encode …" : "Preview "+(m.previewMS.map{"\($0) ms"} ?? "—")+" / Encode "+(m.previewEncodeMS.map{"\($0) ms"} ?? "—")
-        let export=m.exporting ? " / Export …" : (m.exportMS.map{" / Export \($0) ms"} ?? "")
-        let development="Develop "+(m.rawDevelopmentMS.map{"\($0) ms"+(m.rawDevelopmentCached ? " (cached)":"")} ?? (m.busy ? "…":"—"))
-        let label=development+" / "+preview+export
-        return Text(label).font(.caption2.monospacedDigit()).foregroundStyle(.secondary).lineLimit(1).minimumScaleFactor(0.8)
-            .help("Last measured RAW development and proxy resizing (cached if reused), preview total / included encoding time, and actual export time when measured.")
-            .accessibilityLabel("RAW development / preview total / encode / export")
-            .accessibilityValue(label)
-    }
     var outputToolbar:some View {
         VStack(spacing:6) {
             ViewThatFits(in:.horizontal) {
@@ -2590,17 +2580,8 @@ struct ContentView: View {
     }
     var outputStatusSummary:some View {
         Group {
-            if !m.sizesPending && !m.exporting {
-                ViewThatFits(in:.horizontal) {
-                    HStack(spacing:5) {
-                        if m.status != "Encoded preview" && !m.status.hasPrefix("Waiting for adjustments") {Text(m.status).lineLimit(1)}
-                        compactTiming
-                    }
-                    VStack(alignment:.trailing,spacing:2) {
-                        if m.status != "Encoded preview" && !m.status.hasPrefix("Waiting for adjustments") {Text(m.status).lineLimit(1)}
-                        compactTiming
-                    }
-                }
+            if !m.sizesPending && !m.exporting && m.status != "Encoded preview" && !m.status.hasPrefix("Waiting for adjustments") {
+                Text(m.status).lineLimit(1)
             }
         }
     }

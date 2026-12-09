@@ -51,8 +51,7 @@ The native close, minimize and zoom/full-screen buttons share the top toolbar, w
    preview; the next render activates the correct source lazily.
    Thumbnail dots are gray while queued for a new render, red while
    rendering, and green after completion. Exported photos also
-   receive an actual export thumbnail. Hover to compare the original. The viewer is always
-   single-pane. Hold Space or the Eye button in Tools to compare with the original photo without edits;
+   receive an actual export thumbnail. Hover to compare the original. The viewer is single-pane unless the reference comparison is visible. Hold Space or the Eye button in Tools to compare with the original photo without edits;
    release to return to the edited preview. After a crop is applied, comparison uses the same cropped and rotated framing and zoom as the edited preview; the full uncropped original is retained for the crop editor. Pinch or use the mouse wheel
    (⌘ + two-finger scroll also works) to zoom at the cursor. Drag or
    two-finger scroll to pan. **⌘1** fits the image to the window, **⌘0** shows 1×
@@ -152,11 +151,7 @@ The native close, minimize and zoom/full-screen buttons share the top toolbar, w
    estimate following an export with matching settings. If an HDR HEIC
    cannot be generated at the selected settings, the interface labels
    the SDR fallback and does not fabricate an HDR estimate.
-   While previewing or exporting, the red status dot is the only rendering indicator in the footer; when idle the footer shows the last measured RAW development time (labeled Develop) (including proxy resizing), total preview / included encode milliseconds for the
-   selected proxy; the ≈ size marker indicates estimated bytes before export. Actual end-to-end export milliseconds appear after an
-   export of the exact settings. Changing settings clears the displayed
-   matching export measurement until that configuration has been exported;
-   switching back restores the matching session measurement.
+   While previewing or exporting, the red status dot is the only rendering indicator in the footer. The ≈ size marker indicates estimated bytes before export; exact matching export sizes remain available. Development, preview, encoding and export durations are not displayed in the UI.
 6. **Save** or **⌘S** opens a native destination-folder picker on the
    first save of the app session. Subsequent saves reuse that folder;
    if all photos are selected with ⌘A, ⌘S exports every selected photo
