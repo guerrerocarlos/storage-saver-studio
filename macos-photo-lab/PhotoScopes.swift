@@ -94,8 +94,8 @@ struct ScopeAccumulator {
               let rgb=Self.densityImage(parade,width:Self.paradeWidth,colors:[(1,0.32,0.32),(0.30,0.95,0.45),(0.36,0.58,1)]) else{return nil}
         return ScopeAnalysis(histogram:histogram,waveform:luma,rgbParade:rgb,vectorscope:vector.image,sampleCount:sampleCount)
     }
-    static func calculate(data:Data)->ScopeAnalysis? {
-        guard let image=ScopePixels.decode(data:data) else{return nil}
+    static func calculate(data:Data,bitmap:CGImage?=nil)->ScopeAnalysis? {
+        guard let image=bitmap.map({ScopePixels.decode(image:$0)}) ?? ScopePixels.decode(data:data) else{return nil}
         var accumulator=Self()
         for i in stride(from:0,to:image.rgba.count,by:4) {
             if i%16384==0 && Task.isCancelled {return nil}
@@ -132,7 +132,7 @@ struct ScopeAnalysis:@unchecked Sendable {
             recent.removeAll{$0==input.id};recent.append(input.id)
             return
         }
-        let task=Task.detached(priority:.utility){ScopeAccumulator.calculate(data:input.data)}
+        let task=Task.detached(priority:.utility){ScopeAccumulator.calculate(data:input.data,bitmap:input.image)}
         let result=await withTaskCancellationHandler(operation:{await task.value},onCancel:{task.cancel()})
         guard !Task.isCancelled else{return}
         guard let result=result else{failedID=input.id;return}

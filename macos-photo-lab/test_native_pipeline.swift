@@ -209,6 +209,22 @@ import Darwin
             precondition(loaded["original_image"] is Data && loaded["width"] as? Int==320)
             let preview=try worker.request(["op":"preview","path":jpegSource.path,"advanced":jpegAdvanced.dictionary,"settings":Controls().dictionary])
             precondition(preview["development_cached"] as? Bool==true && preview["preview_format"] as? String=="jpeg_sdr")
+            let live=try worker.request(["op":"live_preview","path":jpegSource.path,"advanced":jpegAdvanced.dictionary,"settings":Controls().dictionary])
+            let display=live["display"] as! LiveDisplayFrame
+            precondition(display.image.width==320 && display.image.height==240 && live["image"]==nil && live["encode_ms"]==nil)
+            let encoded=(live["encode_preview"] as! ()->[String:Any])()
+            precondition(encoded["image"] as? Data==preview["image"] as? Data && encoded["preview_format"] as? String=="jpeg_sdr")
+            // The same HDR pixel generator supplies the float display and actual gain map.
+            var hdrAdvanced=jpegAdvanced;hdrAdvanced.outputFormat="jpeg_hdr"
+            let hdrLive=try worker.request(["op":"live_preview","path":jpegSource.path,"advanced":hdrAdvanced.dictionary,"settings":Controls().dictionary])
+            let hdrFrame=hdrLive["display"] as! LiveDisplayFrame
+            precondition(hdrFrame.image.bitsPerComponent==16 && hdrFrame.image.bitmapInfo.contains(.floatComponents))
+            precondition(hdrFrame.sdr.bitsPerComponent==8 && hdrLive["image"]==nil)
+            let samples=hdrFrame.image.dataProvider!.data! as Data
+            let peak=samples.withUnsafeBytes{raw in raw.bindMemory(to:UInt16.self).max() ?? 0}
+            print("Direct HDR half-float peak bits: \(String(peak,radix:16))")
+            precondition(peak>0x3c00,"Direct HDR must contain values brighter than SDR white")
+            print("Direct SDR and HDR display bitmaps verified; codec invoked independently")
             var cropped=jpegAdvanced
             var jpegCrop=CropSettings();jpegCrop.setRect(CGRect(x:0.25,y:0.25,width:0.5,height:0.5));cropped.crop=jpegCrop
             let cropPreview=try worker.request(["op":"preview","path":jpegSource.path,"advanced":cropped.dictionary,"settings":Controls().dictionary,"comparison_options":[:]])

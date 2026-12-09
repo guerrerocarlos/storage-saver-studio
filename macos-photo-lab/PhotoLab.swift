@@ -66,7 +66,7 @@ final class Model: ObservableObject {
             return previewCache.original(id).map{.init(id:$0.id,data:$0.data)}
         }
         if let render=previewCache.latest(id) {
-            return .init(id:render.id,data:render.data)
+            return .init(id:render.id,data:render.data,image:render.sdrDisplay)
         }
         return nil
     }
@@ -420,7 +420,7 @@ final class Model: ObservableObject {
         for entry in ordered {
             let id=entry.id
             let original=previewCache.original(id),render=previewCache.latest(id)
-            let cost=(original?.data.count ?? 0)+(render?.data.count ?? 0)+(render?.comparison?.data.count ?? 0)
+            let cost=(original?.data.count ?? 0)+(render?.byteCost ?? 0)+(render?.comparison?.data.count ?? 0)
             let keep=cost<=remaining
             if keep {remaining-=cost}
             assets[id]=RemovedPhotoAssets(thumbnail:filmstripThumbnails[id],original:keep ? original:nil,render:keep ? render:nil)
@@ -452,8 +452,8 @@ final class Model: ObservableObject {
         if let pending=pendingFilmstripSelection,missing.contains(pending) {pendingFilmstripSelection=nil}
         if activeRemoved {
             cancelCropEditor()
-            previewGate.invalidateSource();loaded=false;ready=false
-            photo=nil;originalPhoto=nil;comparisonPhoto=nil;sourceURL=nil;cancelComparison()
+            invalidateEstimate();previewGate.invalidateSource();loaded=false;ready=false
+            photo=nil;liveSDRPhoto=nil;originalPhoto=nil;comparisonPhoto=nil;sourceURL=nil;cancelComparison()
             rawWidth=0;rawHeight=0;originalBytes=0;outputSizes=[:];sizesExact=false;sizesPending=false
             rawDevelopmentMS=nil;rawDevelopmentCached=false;previewMS=nil;previewEncodeMS=nil;previewFormat=""
             history=EditHistory<EditState>();publishHistoryAvailability()
@@ -509,7 +509,7 @@ final class Model: ObservableObject {
             if let original=previewCache.original(originalID) {previewCache.storeOriginal(original,for:id)}
             if let render=previewCache.matching(originalID,key:renderKey(source:pair.copy.source,state:pair.copy.state)) {
                 previewCache.store(render,for:id)
-                thumbnail.preview=filmstripThumbnails[originalID]?.preview ?? NSImage(data:render.data)
+                thumbnail.preview=filmstripThumbnails[originalID]?.preview ?? Self.previewImage(render)
                 thumbnail.renderState.restorePreviouslyRendered()
             }
             filmstripThumbnails[id]=thumbnail
@@ -558,7 +558,7 @@ final class Model: ObservableObject {
             queueBackgroundPreview(old,state:before)
         }
         cancelBackgroundPreview(id)
-        loaded=false;previewGate.invalidateSource()
+        loaded=false;invalidateEstimate();previewGate.invalidateSource()
         history=entry.history
         if previous != nil || entry.state != before {restoreEdit(entry.state)}
         else {publishHistoryAvailability()}
@@ -1035,6 +1035,8 @@ final class Model: ObservableObject {
     }
 
     @Published var photo: NSImage?
+    private var liveSDRPhoto:NSImage?
+    var displayedPhoto:NSImage? {guard photo != nil else{return nil};return effectiveHDRDisplay ? photo:(liveSDRPhoto ?? photo)}
     @Published private(set) var originalPhoto:NSImage?
     @Published private(set) var comparisonPhoto:NSImage?
     var uneditedPreview:NSImage? {comparisonPhoto ?? originalPhoto}
@@ -1176,6 +1178,10 @@ final class Model: ObservableObject {
     private func renderKey(source:URL,state:EditState)->RenderKey {
         RenderKey(source:source,controls:state.controls,advanced:state.advanced.renderIdentity)
     }
+    private static func previewImage(_ render:PreviewCache<RenderKey>.Render)->NSImage? {
+        if let image=render.display {return NSImage(cgImage:image,size:NSSize(width:image.width,height:image.height))}
+        return NSImage(data:render.data)
+    }
     private static func cachedRender(key:RenderKey,data:Data,response:[String:Any])->PreviewCache<RenderKey>.Render {
         .init(key:key,data:data,sizes:(response["sizes"] as? [String:NSNumber] ?? [:]).mapValues{$0.int64Value},
             format:response["preview_format"] as? String ?? "",
@@ -1189,13 +1195,14 @@ final class Model: ObservableObject {
     /// Push completed frames directly into the mounted AppKit viewer so
     /// native slider tracking cannot postpone display until mouse-up.
     private func refreshMountedPreview() {
-        guard !cropEditing,let image=showsOriginal ? uneditedPreview:photo,
+        guard !cropEditing,let image=showsOriginal ? uneditedPreview:displayedPhoto,
               let view=previewZoom.view else{return}
         let reference=comparisonPhoto != nil || previewHasCrop ? (photo ?? image):(originalPhoto ?? image)
         view.update(image:image,hdr:effectiveHDRDisplay && !showsOriginal,reference:reference,source:filmstrip.selectedID)
     }
     private func showCachedRender(_ render:PreviewCache<RenderKey>.Render,image:NSImage) {
         comparisonPhoto=render.comparison.flatMap{NSImage(data:$0.data)}
+        liveSDRPhoto=render.sdrDisplay.map{NSImage(cgImage:$0,size:NSSize(width:$0.width,height:$0.height))}
         photo=image
         refreshMountedPreview()
         originalBytes=render.originalBytes
@@ -1240,6 +1247,50 @@ final class Model: ObservableObject {
         }
     }
     private let previewQueue=DispatchQueue(label:"PhotoLab.preview",qos:.userInitiated)
+    private let estimateQueue=DispatchQueue(label:"PhotoLab.preview-encoding",qos:.utility)
+    private var estimateRunning=false
+    private var pendingEstimate:(()->Void)?
+    private var estimateToken=UUID()
+    private func invalidateEstimate() {
+        estimateToken=UUID();pendingEstimate=nil
+    }
+    private func startEstimate() {
+        guard !estimateRunning,let job=pendingEstimate else{return}
+        pendingEstimate=nil;estimateRunning=true
+        job()
+    }
+    private func queueEstimate(_ encode:@escaping ()->[String:Any],key:RenderKey,itemID:UUID?) {
+        let token=UUID();estimateToken=token
+        // Only compression waits briefly for idle; display pixels never wait.
+        DispatchQueue.main.asyncAfter(deadline:.now()+0.18) {
+            guard self.estimateToken==token,self.loaded,self.timingKey==key,self.filmstrip.selectedID==itemID else{return}
+            self.pendingEstimate={
+                self.estimateQueue.async {
+                    let output=encode()
+                    RunLoop.main.perform(inModes:[.common,.eventTracking]) {
+                        self.estimateRunning=false
+                        if self.estimateToken==token,self.loaded,self.timingKey==key,self.filmstrip.selectedID==itemID {
+                            if let error=output["encoding_error"] as? String {
+                                self.sizesPending=false;self.outputSizes=[:];self.status="Encoding estimate unavailable: "+error
+                            } else {
+                                if let itemID=itemID,var cached=self.previewCache.latest(itemID),cached.key==key {
+                                    cached.data=output["image"] as? Data ?? Data()
+                                    cached.sizes=(output["sizes"] as? [String:NSNumber] ?? [:]).mapValues{$0.int64Value}
+                                    cached.format=output["preview_format"] as? String ?? cached.format
+                                    cached.encodeMS=output["encode_ms"] as? Int
+                                    self.previewCache.store(cached,for:itemID)
+                                }
+                                self.status=output["preview_format"] as? String=="jpeg_sdr_fallback" ? "HDR unavailable · SDR fallback":"Encoded preview"
+                                self.acceptSizes(output,exact:false)
+                            }
+                        }
+                        self.startEstimate()
+                    }
+                }
+            }
+            self.startEstimate()
+        }
+    }
     private let exportQueue=DispatchQueue(label:"PhotoLab.export",qos:.utility)
     private var exportSession=ExportSession()
     private let profileQueue=DispatchQueue(label:"PhotoLab.profiles",qos:.utility)
@@ -1288,9 +1339,10 @@ final class Model: ObservableObject {
     private func load(_ url: URL) {
         guard !busy else {return}
         cancelCropEditor()
-        previewGate.invalidateSource(); loaded = false; ready = false
+        invalidateEstimate();previewGate.invalidateSource(); loaded = false; ready = false
         busy = true; status = NativePipeline.isJPEGSource(url) ? "Decoding JPEG…":"Developing RAW…"; name = filmstrip.entries.first(where:{$0.id==filmstrip.selectedID})?.displayName ?? url.lastPathComponent
         let cachedThumbnail=filmstrip.selectedID.flatMap{filmstripThumbnails[$0]}
+        liveSDRPhoto=nil
         photo=cachedThumbnail?.preview ?? cachedThumbnail?.exported ?? cachedThumbnail?.original
         originalPhoto=nil;comparisonPhoto=nil;sourceURL=nil;cancelComparison()
         rawWidth=0;rawHeight=0
@@ -1302,13 +1354,13 @@ final class Model: ObservableObject {
             rawWidth=original.width;rawHeight=original.height
             ready=true;loaded=true;busy=false
             UserDefaults.standard.set(url.path,forKey:"lastRaw")
-            if let cached=previewCache.matching(itemID,key:timingKey),let image=NSImage(data:cached.data) {
+            if let cached=previewCache.matching(itemID,key:timingKey),let image=Self.previewImage(cached) {
                 showCachedRender(cached,image:image)
                 let revision=filmstripThumbnails[itemID,default:FilmstripThumbnail()].renderState.queue()
                 _=filmstripThumbnails[itemID,default:FilmstripThumbnail()].renderState.complete(revision)
-                return
+                if cached.display != nil {return}
             }
-            if let latest=previewCache.latest(itemID) {comparisonPhoto=latest.comparison.flatMap{NSImage(data:$0.data)};photo=NSImage(data:latest.data);originalBytes=latest.originalBytes}
+            if let latest=previewCache.latest(itemID) {comparisonPhoto=latest.comparison.flatMap{NSImage(data:$0.data)};liveSDRPhoto=latest.sdrDisplay.map{NSImage(cgImage:$0,size:NSSize(width:$0.width,height:$0.height))};photo=Self.previewImage(latest);originalBytes=latest.originalBytes}
             schedule()
             return
         }
@@ -1363,8 +1415,9 @@ final class Model: ObservableObject {
     }
     func schedule() {
         guard loaded else{return}
+        invalidateEstimate()
         previewGate.request()
-        if let id=filmstrip.selectedID,let cached=previewCache.matching(id,key:timingKey),let image=NSImage(data:cached.data) {
+        if let id=filmstrip.selectedID,let cached=previewCache.matching(id,key:timingKey),cached.display != nil,let image=Self.previewImage(cached) {
             previewGate.useCachedFrame()
             showCachedRender(cached,image:image)
             let revision=filmstripThumbnails[id,default:FilmstripThumbnail()].renderState.queue()
@@ -1389,12 +1442,18 @@ final class Model: ObservableObject {
         previewQueue.async {
             do {
                 if self.previewWorker==nil {self.previewWorker=try Worker()}
-                let r=try self.previewWorker!.request(["op":"preview","path":source.path,"settings":settings.dictionary,"advanced":advancedSettings.dictionary,
+                let r=try self.previewWorker!.request(["op":"live_preview","path":source.path,"settings":settings.dictionary,"advanced":advancedSettings.dictionary,
                     "comparison_options":AdvancedSettings.defaults.dictionary["raw_options"]!])
-                guard let data=r["image"] as? Data,let image=NSImage(data:data) else {
+                guard let frame=r["display"] as? LiveDisplayFrame,let encode=r["encode_preview"] as? ()->[String:Any] else {
                     throw NSError(domain:"PhotoLab",code:5,userInfo:[NSLocalizedDescriptionKey:"Unreadable preview"])
                 }
-                let thumb=thumbnailImage(data:data)
+                let display=frame.image,sdr=frame.sdr
+                let image=NSImage(cgImage:display,size:NSSize(width:display.width,height:display.height))
+                let scale=min(1,384.0/Double(max(sdr.width,sdr.height)))
+                let tw=max(1,Int(Double(sdr.width)*scale)),th=max(1,Int(Double(sdr.height)*scale))
+                let ctx=CGContext(data:nil,width:tw,height:th,bitsPerComponent:8,bytesPerRow:tw*4,space:NativePipeline.srgb,bitmapInfo:CGImageAlphaInfo.premultipliedLast.rawValue)
+                ctx?.draw(sdr,in:CGRect(x:0,y:0,width:tw,height:th))
+                let thumb=ctx?.makeImage().map{NSImage(cgImage:$0,size:NSSize(width:tw,height:th))}
                 let comparison=(r["comparison_image"] as? Data).flatMap{NSImage(data:$0)}
                 RunLoop.main.perform(inModes:[.common,.eventTracking]) {
                     let completion=self.previewGate.finish(ticket)
@@ -1404,8 +1463,11 @@ final class Model: ObservableObject {
                     if completion != .discard,self.loaded,self.filmstrip.selectedID==itemID,self.sourceURL==source {
                         self.comparisonPhoto=comparison
                         if let itemID=itemID {
-                            self.previewCache.store(Self.cachedRender(key:key,data:data,response:r),for:itemID)
+                            var cached=Self.cachedRender(key:key,data:Data(),response:r)
+                            cached.display=display;cached.sdrDisplay=sdr
+                            self.previewCache.store(cached,for:itemID)
                         }
+                        self.liveSDRPhoto=NSImage(cgImage:sdr,size:NSSize(width:sdr.width,height:sdr.height))
                         self.photo=image
                         self.refreshMountedPreview()
                         // If the user moved away and back to the same render
@@ -1418,8 +1480,9 @@ final class Model: ObservableObject {
                                 if let thumb=thumb {self.filmstripThumbnails[itemID,default:FilmstripThumbnail()].preview=thumb}
                                 self.persistSettings()
                             }
-                            self.status=r["preview_format"] as? String=="jpeg_sdr_fallback" ? "HDR unavailable · SDR fallback":"Encoded preview"
-                            self.acceptSizes(r,exact:false)
+                            self.originalBytes=(r["original_bytes"] as? NSNumber)?.int64Value ?? self.originalBytes
+                            self.previewFormat=r["preview_format"] as? String ?? self.previewFormat
+                            self.queueEstimate(encode,key:key,itemID:itemID)
                         }
                     }
                     // Start only the newest outstanding request, never enqueue
@@ -2762,7 +2825,7 @@ struct ContentView: View {
     }
 
     var livePane:some View {
-        let image=m.showsOriginal ? m.uneditedPreview : m.photo
+        let image=m.showsOriginal ? m.uneditedPreview : m.displayedPhoto
         return VStack(spacing:8) {
             GeometryReader {geometry in
                 let width=max(0,geometry.size.width),height=max(0,geometry.size.height)

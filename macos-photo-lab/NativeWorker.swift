@@ -49,6 +49,11 @@ final class NativePixels {
     }
 }
 
+struct LiveDisplayFrame {
+    let image:CGImage
+    let sdr:CGImage
+}
+
 enum NativePipeline {
     static let srgb=CGColorSpace(name:CGColorSpace.sRGB)!
     static let linear=CGColorSpace(name:CGColorSpace.extendedLinearSRGB)!
@@ -112,10 +117,14 @@ enum NativePipeline {
         let p=try NativePixels(url.path.withCString{path in text.withCString{pl_develop(path,$0,Int32(edge),&w,&h)}})
         return(p,Int(w),Int(h))
     }
-    static func neutral(_ p:NativePixels,gammaEncode:Bool=true)throws->Data {
+    static func bitmap(_ p:NativePixels,gammaEncode:Bool=false)throws->CGImage {
         let rgb=try data(pl_rgb8(p.pointer,gammaEncode ? 1:0))
         guard let provider=CGDataProvider(data:rgb as CFData),
               let image=CGImage(width:p.width,height:p.height,bitsPerComponent:8,bitsPerPixel:24,bytesPerRow:p.width*3,space:srgb,bitmapInfo:CGBitmapInfo(rawValue:CGImageAlphaInfo.none.rawValue),provider:provider,decode:nil,shouldInterpolate:true,intent:.defaultIntent) else{throw nativeFailure("Cannot create original proxy")}
+        return image
+    }
+    static func neutral(_ p:NativePixels,gammaEncode:Bool=true)throws->Data {
+        let image=try bitmap(p,gammaEncode:gammaEncode)
         let output=NSMutableData()
         guard let dest=CGImageDestinationCreateWithData(output,UTType.png.identifier as CFString,1,nil) else{throw nativeFailure("Cannot encode original")}
         CGImageDestinationAddImage(dest,image,nil)
@@ -477,7 +486,7 @@ final class Worker {
         if edited==nil || nextEdit != editKey {edited=try baselinePixels!.styled(preset,stage:1);editKey=nextEdit}
         return edited!
     }
-    private func preview(_ url:URL,preset:[String:Any],edge:Int,originalOptions:[String:Any]?,comparisonOptions:[String:Any]?)throws->[String:Any] {
+    private func preview(_ url:URL,preset:[String:Any],edge:Int,originalOptions:[String:Any]?,comparisonOptions:[String:Any]?,live:Bool=false)throws->[String:Any] {
         let crop=CropSettings(dictionary:dictionary(preset,"crop"))
         let start=now,cached=try ensure(url,preset:preset,edge:edge,crop:crop)
         guard let raw=raw else{throw nativeFailure("RAW missing")}
@@ -488,14 +497,40 @@ final class Worker {
         let (pw,ph)=NativePipeline.fit(tw,th,boxWidth:edge,boxHeight:edge)
         let (w,h)=NativePipeline.fit(styled.width,styled.height,boxWidth:pw,boxHeight:ph)
         let a=try raw.resized(w,h),b=try styled.resized(w,h)
-        let encodeStart=now,format=preset["output_selection"] as? String ?? "jpeg_hdr"
-        if sourceHasUncalibratedHDR && format != "jpeg_sdr" && format != "heic_sdr" {throw nativeFailure("Embedded HDR map lacks usable calibration; choose SDR or preserve the original container.")}
+        let format=preset["output_selection"] as? String ?? "jpeg_hdr"
+        let wantsHDR=format != "jpeg_sdr" && format != "heic_sdr"
+        let invalidHDR=sourceHasUncalibratedHDR && wantsHDR
         let hdr=try sourceHDR?.resized(w,h)
-        let (image,selected)=try NativePipeline.encode(raw:a,styled:b,preset:preset,format:format,allowFallback:true,sourceHDR:hdr)
-        let encodeMS=milliseconds(encodeStart)
-        var result:[String:Any]=["image":image,"ms":milliseconds(start),"encode_ms":encodeMS,"development_ms":developMS,
-            "development_cached":cached,"sizes":selected==format ? [format:Int64((Double(image.count)*Double(tw*th)/Double(w*h)).rounded())]:[:],
-            "preview_format":selected,"original_bytes":try size(url),"width":width,"height":height,"target_width":tw,"target_height":th,"proxy_bytes":image.count]
+        let before=try size(url)
+        let encode:()->[String:Any] = {
+            // Immutable developed/styled buffers, independent of the foreground worker.
+            do {
+                if invalidHDR {throw nativeFailure("Embedded HDR map lacks usable calibration; choose SDR or preserve the original container.")}
+                let encodeStart=now
+                let (image,selected)=try NativePipeline.encode(raw:a,styled:b,preset:preset,format:format,allowFallback:true,sourceHDR:hdr)
+                return ["image":image,"encode_ms":milliseconds(encodeStart),"sizes":selected==format ? [format:Int64((Double(image.count)*Double(tw*th)/Double(w*h)).rounded())]:[:],"preview_format":selected,"proxy_bytes":image.count,"original_bytes":before]
+            } catch {return ["encoding_error":error.localizedDescription]}
+        }
+        var result:[String:Any]=["development_ms":developMS,"development_cached":cached,"original_bytes":before,"width":width,"height":height,"target_width":tw,"target_height":th]
+        if live {
+            let sdr=try NativePipeline.bitmap(b)
+            var display=sdr
+            if wantsHDR && !invalidHDR {
+                let json=try jsonString(preset)
+                let rgba=try NativePipeline.data(json.withCString{pl_preview_hdr(a.pointer,b.pointer,hdr?.pointer,$0)})
+                guard let provider=CGDataProvider(data:rgba as CFData),
+                      let image=CGImage(width:w,height:h,bitsPerComponent:16,bitsPerPixel:64,bytesPerRow:w*8,space:NativePipeline.linear,
+                        bitmapInfo:CGBitmapInfo(rawValue:CGImageAlphaInfo.premultipliedLast.rawValue).union([.floatComponents,.byteOrder16Little]),
+                        provider:provider,decode:nil,shouldInterpolate:true,intent:.defaultIntent) else{throw nativeFailure("Cannot create HDR display bitmap")}
+                display=image
+            }
+            result["display"]=LiveDisplayFrame(image:display,sdr:sdr);result["preview_format"]=format
+            result["encode_preview"]=encode
+        } else {
+            let encoded=encode()
+            if let error=encoded["encoding_error"] as? String {throw nativeFailure(error)}
+            result.merge(encoded){_,new in new}
+        }
         if let options=originalOptions {result["original_image"]=try original(options:options)}
         if !crop.isIdentity,let options=comparisonOptions ?? originalOptions {
             result["comparison_image"]=try comparison(options:options,crop:crop,width:w,height:h)
@@ -524,9 +559,9 @@ final class Worker {
             _=try ensure(url,preset:preset,edge:1440)
             guard let raw=raw else{throw nativeFailure("RAW missing")}
             return ["image":try NativePipeline.neutral(style(raw:raw,preset:preset,cache:true),gammaEncode:false)]
-        case "preview","filmstrip_preview":
+        case "preview","filmstrip_preview","live_preview":
             guard let url=url else{throw nativeFailure("Open a RAW photo first")}
-            return try preview(url,preset:preset,edge:integer(q,"long_edge",1440),originalOptions:q["original_options"] as? [String:Any],comparisonOptions:q["comparison_options"] as? [String:Any])
+            return try preview(url,preset:preset,edge:integer(q,"long_edge",1440),originalOptions:q["original_options"] as? [String:Any],comparisonOptions:q["comparison_options"] as? [String:Any],live:op=="live_preview")
         case "save_profile":
             var p=preset;p["name"]=q["name"];p["photo_lab_profile_version"]=1;p.removeValue(forKey:"reference_holdout_psnr_db")
             let path=URL(fileURLWithPath:q["destination"] as! String)

@@ -236,9 +236,9 @@ static std::vector<uint8_t> heif(const PLImage *p,NSDictionary *ex,const void *i
     std::vector<uint8_t> result;heif_writer w{1,heifWrite};checkHeif(heif_context_write(c.get(),&w,&result));return result;
 }
 static void checkHDR(uhdr_error_info_t e){if(e.error_code!=UHDR_CODEC_OK)throw std::runtime_error(e.has_detail?e.detail:"Ultra HDR encode error");}
-static std::vector<uint8_t> hdr(const PLImage *raw,const PLImage *p,NSDictionary *preset,const std::vector<uint8_t>& base,const PLImage *sourceHDR=nullptr){
+static void renderHDRPixels(const PLImage *raw,const PLImage *p,NSDictionary *preset,const PLImage *sourceHDR,PixelStorage<uint8_t>& sdr,PixelStorage<__fp16>& hdr){
     auto h=dict(preset,@"hdr_options");float cap=num(h,@"headroom",4),scale=num(h,@"scene_scale",4),threshold=num(h,@"threshold",.65),transition=num(h,@"transition",.35),strength=num(preset,@"hdr_strength",1);
-    PixelStorage<uint8_t> sdr(p->pixels.size()*4);PixelStorage<__fp16> hdr(p->pixels.size()*4);auto s=sdr.data();auto t=hdr.data();
+    auto s=sdr.data();auto t=hdr.data();
     auto aBuffer=raw->pixels.buffer(),bBuffer=p->pixels.buffer(),sBuffer=sdr.buffer(),hBuffer=hdr.buffer();
     struct {uint32_t count;float cap,scale,threshold,transition,strength;} params{(uint32_t)p->pixels.size(),cap,scale,threshold,transition,strength};
     if(sourceHDR&&(sourceHDR->w!=p->w||sourceHDR->h!=p->h||raw->w!=p->w||raw->h!=p->h))throw std::runtime_error("HDR source geometry differs");
@@ -256,6 +256,19 @@ static std::vector<uint8_t> hdr(const PLImage *raw,const PLImage *p,NSDictionary
         }});
     } else
     if(!generated) rows(p->h,^(int y){for(int x=0;x<p->w;x++){size_t i=size_t(y)*p->w+x;auto v=p->pixels[i],l=lin(v);float light=lum(l),scene=lum(raw->pixels[i])*scale,w=clip((scene-threshold)/std::max(transition,1e-6f));w=w*w*(3-2*w);float gain=clip((light+strength*w*std::max(scene-light,0.f))/std::max(light,1e-5f),1,cap);s[i*4]=lrintf(v.r*255);s[i*4+1]=lrintf(v.g*255);s[i*4+2]=lrintf(v.b*255);s[i*4+3]=255;t[i*4]=clip(l.r*gain,0,cap);t[i*4+1]=clip(l.g*gain,0,cap);t[i*4+2]=clip(l.b*gain,0,cap);t[i*4+3]=1;}});
+ }
+extern "C" PLBytes pl_preview_hdr(const PLImage *raw,const PLImage *p,const PLImage *sourceHDR,const char *preset){
+    @autoreleasepool{try{
+        PixelStorage<uint8_t> sdr(p->pixels.size()*4);PixelStorage<__fp16> hdr(p->pixels.size()*4);
+        renderHDRPixels(raw,p,json(preset),sourceHDR,sdr,hdr);
+        return bytes(hdr.data(),p->pixels.size()*4*sizeof(__fp16));
+    }catch(const std::exception&e){lastError=e.what();return {};}}
+}
+static std::vector<uint8_t> hdr(const PLImage *raw,const PLImage *p,NSDictionary *preset,const std::vector<uint8_t>& base,const PLImage *sourceHDR=nullptr){
+    auto h=dict(preset,@"hdr_options");
+    PixelStorage<uint8_t> sdr(p->pixels.size()*4);PixelStorage<__fp16> hdr(p->pixels.size()*4);
+    renderHDRPixels(raw,p,preset,sourceHDR,sdr,hdr);
+    auto s=sdr.data();auto t=hdr.data();
     std::unique_ptr<uhdr_codec_private_t,decltype(&uhdr_release_encoder)> enc(uhdr_create_encoder(),uhdr_release_encoder);auto e=enc.get();
     uhdr_raw_image_t a{};a.fmt=UHDR_IMG_FMT_64bppRGBAHalfFloat;a.cg=UHDR_CG_BT_709;a.ct=UHDR_CT_LINEAR;a.range=UHDR_CR_FULL_RANGE;a.w=p->w;a.h=p->h;a.planes[0]=t;a.stride[0]=p->w;checkHDR(uhdr_enc_set_raw_image(e,&a,UHDR_HDR_IMG));
     a.fmt=UHDR_IMG_FMT_32bppRGBA8888;a.ct=UHDR_CT_SRGB;a.planes[0]=s;checkHDR(uhdr_enc_set_raw_image(e,&a,UHDR_SDR_IMG));

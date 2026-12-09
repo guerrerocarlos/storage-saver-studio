@@ -1,4 +1,5 @@
 import Foundation
+import CoreGraphics
 
 @main struct PreviewCacheTests {
     static func main() {
@@ -27,6 +28,15 @@ import Foundation
         precondition(cache.matching(a,key:2)?.data==Data([3]))
         precondition(cache.original(a)?.data==Data([9]))
         precondition(cache.original(b)==nil)
+        let context=CGContext(data:nil,width:2,height:2,bitsPerComponent:8,bytesPerRow:8,space:CGColorSpace(name:CGColorSpace.sRGB)!,bitmapInfo:CGImageAlphaInfo.premultipliedLast.rawValue)!
+        let bitmap=context.makeImage()!
+        var direct=render(3,3);direct.data=Data();direct.display=bitmap;direct.sdrDisplay=bitmap
+        let pending=UUID()
+        cache.store(direct,for:pending)
+        precondition(cache.latest(pending)?.display != nil && cache.matching(pending,key:3)==nil)
+        direct.data=Data([5]);cache.store(direct,for:pending)
+        for _ in 0..<3 {cache.store(direct,for:UUID())}
+        precondition(cache.matching(pending,key:3)?.data==Data([5]) && cache.latest(pending)?.display==nil)
         print("Per-photo cache reuse, edit invalidation, original preservation and source isolation verified")
     }
 }

@@ -44,6 +44,8 @@ import UniformTypeIdentifiers
         precondition(CGImageDestinationFinalize(destination))
         let decoded=ScopeAccumulator.calculate(data:png as Data)!
         precondition(decoded.sampleCount==32 && decoded.histogram[1][255]==16 && decoded.histogram[3][255]==16)
+        let direct=ScopeAccumulator.calculate(data:Data(),bitmap:ctx.makeImage()!)!
+        precondition(direct.histogram==decoded.histogram && direct.sampleCount==decoded.sampleCount)
         let waveform=decoded.waveform.dataProvider!.data! as Data
         precondition(waveform[left*4+3]>0 && waveform[right*4+3]>0)
         precondition(ScopeAccumulator.calculate(data:Data())==nil)

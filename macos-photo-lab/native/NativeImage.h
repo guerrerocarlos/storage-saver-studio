@@ -26,6 +26,7 @@ PLImage *pl_style(const PLImage *image,const char *preset,int stage);
 PLBytes pl_thumbnail(const char *path);
 PLBytes pl_encode(const PLImage *raw,const PLImage *styled,const char *preset,const char *format,const void *icc,size_t iccSize,const void *exif,size_t exifSize);
 PLBytes pl_encode_preserved_hdr(const PLImage *sdr,const PLImage *styled,const PLImage *originalHDR,const char *preset,const char *format,const void *icc,size_t iccSize,const void *exif,size_t exifSize);
+PLBytes pl_preview_hdr(const PLImage *raw,const PLImage *styled,const PLImage *sourceHDR,const char *preset);
 PLBytes pl_rgb8(const PLImage *image,int gammaEncode);
 PLImage *pl_test_image(int width,int height);
 int pl_test_uhdr_decode(const void *data,size_t size,int width,int height);

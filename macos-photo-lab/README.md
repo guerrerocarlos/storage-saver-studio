@@ -115,7 +115,7 @@ The native close, minimize and zoom/full-screen buttons share the top toolbar, w
    direct values only; previous Bézier edits are baked to direct samples
    on migration. Editing resets do not propagate.
 4. A dedicated user-initiated native preview queue caches RAW development at up to
-   1440 pixels and reuses styled pixels for encoder-only changes. Applying a crop develops a fresh full-resolution RAW, samples the selected region at up to 1440 pixels, and caches that cropped sample for subsequent adjustments. Full export
+   1440 pixels and reuses styled pixels for encoder-only changes. The live viewer receives uncompressed adjusted SDR or extended-linear HDR pixels immediately, using the same native styling and HDR gain calculation as export. Scopes use the uncompressed SDR rendition. A separate low-priority single-flight encoder waits for 180 ms of stable adjustments, then encodes the latest proxy for the size estimate; obsolete estimates are discarded. The live image does not simulate lossy compression artifacts. Full-resolution exports still use the selected codec and all its settings. Applying a crop develops a fresh full-resolution RAW, samples the selected region at up to 1440 pixels, and caches that cropped sample for subsequent adjustments. Full export
    and preset compilation use independent lower-priority native engine instances
    and queues, so they do not block subsequent previews. Metal compute accelerates Lanczos resizing, tone and RGB curves, relative light, OKLab saturation/hue, detail filtering and HDR pixel generation. Shared reusable buffers avoid unnecessary CPU/GPU copies on Apple Silicon; CPU fallback preserves the same operations when Metal is unavailable (or `SSS_DISABLE_METAL=1` is set). HDR HEIC reuses Core Image contexts and encodes in memory. The filmstrip uses separate low-priority thumbnail and full-size edited-preview workers for queued RAWs; background filmstrip renders yield to batch exports. Switching photos during export does not change the exported source. Preference writes
    coalesce on a utility queue; unchanged preview images are not reassigned
@@ -134,7 +134,7 @@ The native close, minimize and zoom/full-screen buttons share the top toolbar, w
    (not x265). These settings are saved per output format. Lossless HEVC
    coding does not guarantee lossless RGB if chroma subsampling or
    color conversion occurs. The SDR HEIC bit-depth selector controls both
-   encoded preview and export. Switching formats, HDR variants, and undo/redo use the same single-flight latest-state rendering queue. Legacy A/B output favorites migrate by their actual JPEG/HEIC family, retaining the active settings.
+   live preview and export. Switching formats, HDR variants, and undo/redo use the same single-flight latest-state rendering queue. Legacy A/B output favorites migrate by their actual JPEG/HEIC family, retaining the active settings.
    The displayed proxy is now the actual selected encoded format at that
    quality, not a separate high-quality JPEG. For smaller export dimensions
    it shrinks to fit. Display HDR depends on the display and macOS. Hold H to temporarily display SDR; releasing H restores the prior HDR Display preference, without changing output settings or rendering again.

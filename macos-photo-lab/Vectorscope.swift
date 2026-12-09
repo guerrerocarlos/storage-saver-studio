@@ -7,6 +7,7 @@ import SwiftUI
 struct ScopeInput:Equatable {
     let id:UUID
     let data:Data
+    var image:CGImage?=nil
     static func ==(lhs:Self,rhs:Self)->Bool {lhs.id==rhs.id}
 }
 
@@ -100,9 +101,13 @@ struct ScopePixels {
                 kCGImageSourceThumbnailMaxPixelSize:512,
                 kCGImageSourceCreateThumbnailWithTransform:true,
                 kCGImageSourceShouldCacheImmediately:true
-              ] as CFDictionary),
-              let space=CGColorSpace(name:CGColorSpace.sRGB) else{return nil}
-        let w=image.width,h=image.height
+              ] as CFDictionary) else{return nil}
+        return decode(image:image)
+    }
+    static func decode(image:CGImage)->Self? {
+        guard let space=CGColorSpace(name:CGColorSpace.sRGB) else{return nil}
+        let scale=min(1.0,512.0/Double(max(image.width,image.height)))
+        let w=max(1,Int(Double(image.width)*scale)),h=max(1,Int(Double(image.height)*scale))
         guard w>0,h>0 else{return nil}
         var pixels=[UInt8](repeating:0,count:w*h*4)
         let decoded=pixels.withUnsafeMutableBytes{raw -> Bool in
