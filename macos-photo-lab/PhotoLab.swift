@@ -2381,20 +2381,24 @@ struct ContentView: View {
     var codecSettingsRow:some View {
         HStack(spacing:10) {
             if m.advanced.outputSelection=="heic_sdr" {
-                Text("x265 HEVC").font(.caption2.weight(.semibold)).foregroundStyle(.secondary)
-                Picker("Preset",selection:Binding(get:{m.advanced.heicPreset ?? "fast"},set:{m.advanced.heicPreset=$0})) {
-                    ForEach(["ultrafast","superfast","veryfast","faster","fast","medium","slow","slower","veryslow","placebo"],id:\.self){Text($0).tag($0)}
-                }.frame(width:156).help("x265 speed versus compression efficiency")
-                Picker("Tune",selection:Binding(get:{m.advanced.heicTune ?? "ssim"},set:{m.advanced.heicTune=$0})) {
-                    ForEach(["psnr","ssim","grain","fastdecode"],id:\.self){Text($0).tag($0)}
-                }.frame(width:130)
-                Picker("TU intra depth",selection:Binding(get:{m.advanced.heicTU ?? 0},set:{m.advanced.heicTU=$0==0 ? nil:$0})) {
-                    Text("Default").tag(0);ForEach(1...4,id:\.self){Text("\($0)").tag($0)}
-                }.frame(width:160)
-                Picker("Complexity",selection:Binding(get:{m.advanced.heicComplexity ?? -1},set:{m.advanced.heicComplexity=$0<0 ? nil:$0})) {
-                    Text("Default").tag(-1);ForEach(Array(stride(from:0,through:100,by:10)),id:\.self){Text("\($0)").tag($0)}
-                }.frame(width:155)
-                Toggle("Lossless codec",isOn:Binding(get:{m.advanced.heicLossless ?? false},set:{m.advanced.heicLossless=$0})).help("Lossless HEVC coding; RGB conversion and chroma subsampling may still lose information.")
+                EncoderPopup(fullName:"Preset",detail:"Encoding speed versus compression efficiency. Slower presets spend more time optimizing the image.",
+                             options:["ultrafast","superfast","veryfast","faster","fast","medium","slow","slower","veryslow","placebo"].map{($0,$0)},
+                             selection:Binding(get:{m.advanced.heicPreset ?? "fast"},set:{m.advanced.heicPreset=$0}))
+                    .frame(width:110)
+                EncoderPopup(fullName:"Tune",detail:"Optimize for PSNR, SSIM, grain preservation, or fast decoding.",
+                             options:["psnr","ssim","grain","fastdecode"].map{($0,$0)},
+                             selection:Binding(get:{m.advanced.heicTune ?? "ssim"},set:{m.advanced.heicTune=$0}))
+                    .frame(width:100)
+                EncoderPopup(fullName:"TU intra depth",detail:"Maximum intra transform-unit subdivision depth. Default follows the encoder preset; larger values permit more subdivisions.",
+                             options:[("Default",0)]+(1...4).map{(String($0),$0)},
+                             selection:Binding(get:{m.advanced.heicTU ?? 0},set:{m.advanced.heicTU=$0==0 ? nil:$0}))
+                    .frame(width:85)
+                EncoderPopup(fullName:"Complexity",detail:"Encoder complexity override (0–100). Default leaves the encoder's preset unchanged.",
+                             options:[("Default",-1)]+stride(from:0,through:100,by:10).map{(String($0),$0)},
+                             selection:Binding(get:{m.advanced.heicComplexity ?? -1},set:{m.advanced.heicComplexity=$0<0 ? nil:$0}))
+                    .frame(width:85)
+                EncoderCheckbox(title:"Lossless codec",fullName:"Lossless HEVC",detail:"Lossless codec mode; RGB conversion and chroma subsampling may still lose information.",
+                                isOn:Binding(get:{m.advanced.heicLossless ?? false},set:{m.advanced.heicLossless=$0}))
             }
             Spacer(minLength:8)
         }.controlSize(.small).frame(maxWidth:.infinity,alignment:.leading).focusEffectDisabled()

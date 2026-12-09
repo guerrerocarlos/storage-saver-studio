@@ -38,3 +38,49 @@ struct EncoderCheckbox:NSViewRepresentable {
         nsView.fittingSize
     }
 }
+
+/// A label-free encoder pop-up with a native hover tooltip and an explicit
+/// accessibility label. The selected value remains the actual typed option.
+final class EncoderPopupAction:NSObject {
+    var onSelection:(Int)->Void={_ in}
+    @objc func changed(_ sender:NSPopUpButton){onSelection(sender.indexOfSelectedItem)}
+}
+struct EncoderPopup<Value:Equatable>:NSViewRepresentable {
+    let fullName:String
+    let detail:String
+    let options:[(title:String,value:Value)]
+    @Binding var selection:Value
+
+    func makeCoordinator()->EncoderPopupAction {let action=EncoderPopupAction();bind(action);return action}
+    private func bind(_ action:EncoderPopupAction) {
+        let binding=$selection,options=self.options
+        action.onSelection={index in
+            guard options.indices.contains(index) else{return}
+            binding.wrappedValue=options[index].value
+        }
+    }
+    func makeNativeButton(target:AnyObject?,action:Selector?)->NSPopUpButton {
+        let button=NSPopUpButton(frame:.zero,pullsDown:false)
+        button.controlSize = .small
+        button.font=NSFont.systemFont(ofSize:NSFont.smallSystemFontSize)
+        button.focusRingType = .none
+        button.toolTip=fullName+" — "+detail
+        button.setAccessibilityLabel(fullName)
+        button.addItems(withTitles:options.map(\.title))
+        button.selectItem(at:options.firstIndex(where:{$0.value==selection}) ?? -1)
+        button.target=target;button.action=action
+        button.sizeToFit()
+        return button
+    }
+    func makeNSView(context:Context)->NSPopUpButton {
+        makeNativeButton(target:context.coordinator,action:#selector(EncoderPopupAction.changed(_:)))
+    }
+    func updateNSView(_ button:NSPopUpButton,context:Context) {
+        bind(context.coordinator)
+        let index=options.firstIndex(where:{$0.value==selection}) ?? -1
+        if button.indexOfSelectedItem != index {button.selectItem(at:index)}
+    }
+    func sizeThatFits(_ proposal:ProposedViewSize,nsView:NSPopUpButton,context:Context)->CGSize? {
+        nsView.fittingSize
+    }
+}
