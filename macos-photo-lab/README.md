@@ -26,6 +26,8 @@ The layered-map button beside Eye appears only when ImageIO can identify auxilia
 
 ## Use
 
+**Reference comparison:** when you drag a photo over the live viewer, the left half is labeled Reference only, and the right half imports to the carousel. Drop a single RAW, JPEG or other supported image on the left to display it beside the edited photo, without adding it to the carousel or affecting edits, scopes or export. The Reference toolbar toggle hides or restores the last reference for the current session; drop another on the left to replace it. Reference images are decoded independently at up to 1440 pixels. Crop and image-only presentation temporarily hide the reference. Settings-file drops and carousel imports remain unchanged.
+
 The native close, minimize and zoom/full-screen buttons share the top toolbar, with no separate title bar. Drag an empty toolbar area to move the window. The app opens maximized to the available desktop area on its current screen, leaving the menu bar and Dock accessible. It stays in the normal macOS Space; ⌘X remains the independent image-only full-screen presentation shortcut.
 
 1. Drag one or more camera RAW or JPEG photos onto the live preview or the
@@ -91,7 +93,7 @@ The native close, minimize and zoom/full-screen buttons share the top toolbar, w
    pointer, or the last selected slider when not hovering one. It uses the same 100 ms idle delay as every other adjustment. Up/Down
    navigates sliders.
    The interface remains grayscale apart from the status dot and subtle blue-to-gold Warmth, green-to-magenta Tint, gray-to-coral Saturation and gray-to-teal Vibrance tracks. Individual hue saturation, luminance and rotation tracks update to represent the selected OKLab hue sector; rotation shows its ±60° range. Tonal, detail and encoder controls remain grayscale.
-   Sliders have thin gradient tracks, round thumbs and borderless editable numeric labels; their native AppKit interaction is unchanged. Tab navigation remains active but button and slider focus halos are hidden; editable text fields and actual selections retain their visual cues. The bottom-right status dot is green when idle, orange while waiting for adjustments to settle, and red while rendering; the last known output size remains in the preview
+   Sliders have thin gradient tracks, round thumbs and borderless editable numeric labels; their native AppKit interaction is unchanged. Tab navigation remains active but button and slider focus halos are hidden; editable text fields and actual selections retain their visual cues. The bottom-right status dot is green when idle, orange while waiting for adjustments to settle, and red while rendering; no waiting message is displayed, and the last known output size remains in the preview
    footer. **Undo / Redo** (⌘Z / ⇧⌘Z)
    remains keyboard-only and restores explicit carousel removals or the previous/next complete editing state, including Basic and
    Advanced settings, graph edits, per-format output configurations and preset selections.

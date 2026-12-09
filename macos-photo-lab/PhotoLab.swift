@@ -1837,6 +1837,15 @@ private struct FilmstripCell:View,Equatable {
 }
 struct ContentView: View {
     @StateObject var m=Model()
+    @StateObject private var referencePhoto=ReferencePhotoStore(fallback:{url in
+        // Use an independent low-priority RAW decoder when ImageIO cannot
+        // display the source (for example, an unsupported camera RAW).
+        guard let worker=try? Worker(quality:.utility) else{return nil}
+        let defaults=AdvancedSettings.defaults.dictionary
+        let response=try? worker.request(["op":"load","path":url.path,"advanced":defaults,
+                                          "original_options":defaults["raw_options"]!])
+        return (response?["original_image"] as? Data).flatMap{NSImage(data:$0)}
+    })
     @StateObject private var navigation=SliderNavigation()
     @StateObject private var scopeStore=ScopeStore()
     @AppStorage("photoScopeMode") private var scopeMode:PhotoScopeMode = .vectorscope
@@ -2270,6 +2279,11 @@ struct ContentView: View {
                  .accessibilityAddTraits(m.cropEditing ? .isSelected:[])
                 EyeHoldButton(enabled:m.originalPhoto != nil,onHold:m.setEyeHeld)
                 AuxiliaryMapButton(source:m.auxiliarySourceURL,hdrStrength:$m.controls.hdr)
+                Toggle(isOn:$referencePhoto.isVisible) {
+                    Label("Reference",systemImage:"rectangle.split.2x1")
+                }.toggleStyle(.button).controlSize(.small).focusEffectDisabled()
+                 .disabled(!referencePhoto.canShow || m.cropEditing)
+                 .help(referencePhoto.canShow ? "Show or hide the reference image on the left":"Drop an image onto the left half of the viewer to set a reference")
         }.fixedSize(horizontal:true,vertical:false)
     }
     var exportControls:some View {
@@ -2579,11 +2593,11 @@ struct ContentView: View {
             if !m.sizesPending && !m.exporting {
                 ViewThatFits(in:.horizontal) {
                     HStack(spacing:5) {
-                        if m.status != "Encoded preview" {Text(m.status).lineLimit(1)}
+                        if m.status != "Encoded preview" && !m.status.hasPrefix("Waiting for adjustments") {Text(m.status).lineLimit(1)}
                         compactTiming
                     }
                     VStack(alignment:.trailing,spacing:2) {
-                        if m.status != "Encoded preview" {Text(m.status).lineLimit(1)}
+                        if m.status != "Encoded preview" && !m.status.hasPrefix("Waiting for adjustments") {Text(m.status).lineLimit(1)}
                         compactTiming
                     }
                 }
@@ -2615,10 +2629,65 @@ struct ContentView: View {
             }
         }.font(.caption2).foregroundStyle(.secondary).lineLimit(1).minimumScaleFactor(0.75)
     }
-    var livePane:some View {
-        let image=m.showsOriginal ? m.uneditedPreview : m.photo
-        return VStack(spacing:8) {
-            ZStack {
+    private var referenceDropEnabled:Bool {!m.cropEditing && !m.imageFullscreen}
+    private var showsReference:Bool {referenceDropEnabled && referencePhoto.isVisible && referencePhoto.canShow}
+
+    private func handleLiveViewerDrop(_ urls:[URL],location:CGPoint,width:CGFloat)->Bool {
+        // Settings drops keep their original behavior on either side.
+        if urls.count==1,let url=urls.first {
+            let name=url.lastPathComponent.lowercased()
+            if name.hasSuffix(".photolab.json") || name=="settings.json" || url.pathExtension.lowercased()=="photolab" {
+                return handleFileDrop(urls)
+            }
+        }
+        switch LiveViewerDropTarget.route(x:location.x,width:width,referenceEnabled:referenceDropEnabled) {
+        case .photos:return handleFileDrop(urls)
+        case .reference:
+            // The left pane is a single reference, not a batch import.
+            guard let url=urls.first(where:{$0.isFileURL}) else{return false}
+            return referencePhoto.load(url){message in m.error=message}
+        }
+    }
+    private var referencePane:some View {
+        ZStack {
+            Color.black
+            if let photo=referencePhoto.photo {
+                Image(nsImage:photo.image).resizable().interpolation(.high).scaledToFit()
+                    .accessibilityLabel("Reference image: "+photo.source.lastPathComponent)
+            }
+            if referencePhoto.isLoading {
+                ProgressView().controlSize(.small).padding(8).background(Color(white:0.065),in:Capsule())
+                    .accessibilityLabel("Loading reference image")
+            }
+        }
+        .overlay(alignment:.topLeading) {
+            Text("REFERENCE"+(referencePhoto.photo.map{" · "+$0.source.lastPathComponent} ?? ""))
+                .font(.caption2.weight(.semibold)).foregroundStyle(.secondary)
+                .lineLimit(1).truncationMode(.middle).padding(6)
+                .background(Color(white:0.065)).padding(4)
+                .allowsHitTesting(false)
+        }
+        .clipped()
+    }
+    private var dropSplitOverlay:some View {
+        HStack(spacing:0) {
+            dropZone("Reference only",icon:"rectangle.lefthalf.inset.filled",detail:"Does not import")
+            Rectangle().fill(Color.white.opacity(0.75)).frame(width:1)
+            dropZone("Import photos",icon:"photo.on.rectangle.angled",detail:"Add to carousel")
+        }.background(Color.black.opacity(0.55))
+         .overlay {Rectangle().strokeBorder(Color.white.opacity(0.8),lineWidth:1)}
+         .allowsHitTesting(false)
+         .accessibilityHidden(true)
+    }
+    private func dropZone(_ title:String,icon:String,detail:String)->some View {
+        VStack(spacing:6) {
+            Image(systemName:icon).font(.system(size:24))
+            Text(title).font(.callout.weight(.semibold))
+            Text(detail).font(.caption).foregroundStyle(.secondary)
+        }.foregroundStyle(Color.white).frame(maxWidth:.infinity,maxHeight:.infinity)
+    }
+    private func editedImagePane(_ image:NSImage?)->some View {
+        ZStack {
                 Color.black
                 if m.cropEditing,let full=(m.showsOriginal ? m.originalPhoto:m.cropEditorImage ?? m.originalPhoto) {
                     CropCommittedReader(session:cropSession) {draft in
@@ -2645,10 +2714,34 @@ struct ContentView: View {
                     }.foregroundStyle(.secondary)
                 }
             }
+    }
+
+    var livePane:some View {
+        let image=m.showsOriginal ? m.uneditedPreview : m.photo
+        return VStack(spacing:8) {
+            GeometryReader {geometry in
+                let width=max(0,geometry.size.width),height=max(0,geometry.size.height)
+                let referenceWidth=showsReference ? width/2:0
+                HStack(spacing:0) {
+                    if showsReference {
+                        referencePane.frame(width:referenceWidth,height:height)
+                            .overlay(alignment:.trailing){Rectangle().fill(Color(white:0.25)).frame(width:1)}
+                    }
+                    editedImagePane(image).frame(width:width-referenceWidth,height:height).clipped()
+                }
+                .frame(width:width,height:height)
+                .contentShape(Rectangle())
+                .overlay {
+                    if rawDropTargeted && referenceDropEnabled {dropSplitOverlay}
+                    else if rawDropTargeted {Rectangle().strokeBorder(Color.white,lineWidth:2).allowsHitTesting(false)}
+                }
+                .dropDestination(for:URL.self) {urls,location in
+                    rawDropTargeted=false
+                    return handleLiveViewerDrop(urls,location:location,width:width)
+                } isTargeted:{rawDropTargeted=$0}
+            }
             .background(SliderRowRegion(title:"Preview",registry:navigation.previewRegions).allowsHitTesting(false))
             .clipShape(RoundedRectangle(cornerRadius:m.imageFullscreen ? 0:8))
-            .overlay {RoundedRectangle(cornerRadius:m.imageFullscreen ? 0:8).strokeBorder(rawDropTargeted ? Color.white:Color.clear,lineWidth:2).allowsHitTesting(false)}
-            .dropDestination(for:URL.self) {urls,_ in handleFileDrop(urls)} isTargeted:{rawDropTargeted=$0}
             if !m.imageFullscreen {
                 previewFileSummary.padding(.horizontal,6).padding(.vertical,3)
                     .background(Color(white:0.065))
