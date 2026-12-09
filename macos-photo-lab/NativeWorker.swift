@@ -134,26 +134,126 @@ enum NativePipeline {
         }
         return try neutral(develop(url,options:options,edge:384).0)
     }
+    /// Preserve capture facts and descriptive metadata, not properties that
+    /// describe the source's pixel encoding, RAW layout or old edit geometry.
     static func captureProperties(_ url:URL)->[String:Any] {
         guard let src=CGImageSourceCreateWithURL(url as CFURL,nil),
               let original=CGImageSourceCopyPropertiesAtIndex(src,0,nil) as? [String:Any] else{return [:]}
         var metadata:[String:Any]=[kCGImagePropertyOrientation as String:1]
-        let groups:[(CFString,[String])]=[
-            (kCGImagePropertyTIFFDictionary,["Make","Model","Artist","Copyright","DateTime"]),
-            (kCGImagePropertyExifDictionary,["DateTimeOriginal","DateTimeDigitized","SubsecTimeOriginal","SubsecTimeDigitized","LensModel","LensMake","FocalLength","FNumber","ExposureTime","ISOSpeedRatings","ISOSpeed","SensitivityType","RecommendedExposureIndex","StandardOutputSensitivity","ExposureBiasValue","OffsetTime","OffsetTimeOriginal","OffsetTimeDigitized"])]
-        for (key,names) in groups {
-            if let values=original[key as String] as? [String:Any] {
-                var selected=values.filter{names.contains($0.key)}
-                if key==kCGImagePropertyExifDictionary,selected["ISOSpeedRatings"]==nil,let iso=selected["ISOSpeed"] as? NSNumber {selected["ISOSpeedRatings"]=[iso]}
-                metadata[key as String]=selected
+        let tiffNames:Set<String>=["Make","Model","Artist","Copyright","DateTime","ImageDescription","DocumentName","Software",
+                                  "XResolution","YResolution","ResolutionUnit"]
+        let exifNames:Set<String>=[
+            "DateTimeOriginal","DateTimeDigitized","SubsecTime","SubsecTimeOriginal","SubsecTimeDigitized",
+            "OffsetTime","OffsetTimeOriginal","OffsetTimeDigitized",
+            "LensMake","LensModel","LensSpecification","LensSerialNumber","BodySerialNumber","CameraOwnerName",
+            "FocalLength","FocalLenIn35mmFilm","FNumber","ApertureValue","MaxApertureValue",
+            "ExposureTime","ShutterSpeedValue","ExposureBiasValue","ExposureProgram","ExposureMode",
+            "ISOSpeedRatings","ISOSpeed","PhotographicSensitivity","SensitivityType","RecommendedExposureIndex",
+            "StandardOutputSensitivity","ISOSpeedLatitudeyyy","ISOSpeedLatitudezzz",
+            "BrightnessValue","MeteringMode","LightSource","Flash","FlashEnergy","WhiteBalance",
+            "SubjectDistance","SubjectDistRange","DigitalZoomRatio","SceneCaptureType","SceneType","FileSource",
+            "SensingMethod","FocalPlaneXResolution","FocalPlaneYResolution","FocalPlaneResolutionUnit",
+            "ExposureIndex","GainControl","Contrast","Saturation","Sharpness",
+            "UserComment","ImageUniqueID","SpectralSensitivity","Temperature","Humidity","Pressure",
+            "WaterDepth","Acceleration","CameraElevationAngle"
+        ]
+        var tiff=dictionary(original,kCGImagePropertyTIFFDictionary as String).filter{tiffNames.contains($0.key)}
+        var capture=dictionary(original,kCGImagePropertyExifDictionary as String).filter{exifNames.contains($0.key)}
+        let aux=dictionary(original,kCGImagePropertyExifAuxDictionary as String)
+        // Some camera RAW readers expose serial and lens data only as
+        // ExifAux. Map into standardized EXIF tags when the primary tag is absent.
+        for (target,candidates) in [("BodySerialNumber",["BodySerialNumber","SerialNumber"]),
+                                    ("LensSerialNumber",["LensSerialNumber"]),
+                                    ("LensModel",["LensModel","Lens"]),
+                                    ("CameraOwnerName",["OwnerName"])] {
+            if capture[target]==nil {
+                let value:String?=candidates.compactMap{aux[$0] as? String}.first
+                if let value=value {capture[target]=value}
             }
         }
+        if capture["LensSpecification"]==nil,let info=aux["LensInfo"] as? [NSNumber],info.count==4 {
+            capture["LensSpecification"]=info
+        }
+        if capture["ISOSpeedRatings"]==nil,let iso=(capture["ISOSpeed"] ?? capture["PhotographicSensitivity"]) as? NSNumber {
+            capture["ISOSpeedRatings"]=[iso]
+        }
+        // Descriptive IPTC fields have safe equivalents in TIFF/EXIF. Do
+        // not copy source XMP packets (especially gain-map/edit namespaces).
+        let iptc=dictionary(original,kCGImagePropertyIPTCDictionary as String)
+        if tiff["ImageDescription"]==nil {tiff["ImageDescription"]=iptc["Caption/Abstract"]}
+        if tiff["Copyright"]==nil {tiff["Copyright"]=iptc["CopyrightNotice"]}
+        if tiff["Artist"]==nil {
+            tiff["Artist"]=(iptc["Byline"] as? [String])?.joined(separator:", ") ?? iptc["Byline"] as? String
+        }
+        if !tiff.isEmpty {metadata[kCGImagePropertyTIFFDictionary as String]=tiff}
+        if !capture.isEmpty {metadata[kCGImagePropertyExifDictionary as String]=capture}
         if let gps=original[kCGImagePropertyGPSDictionary as String] {metadata[kCGImagePropertyGPSDictionary as String]=gps}
         return metadata
     }
-    /// Serialize just the capture metadata into an EXIF APP1 segment for the
-    /// native JPEG and HEIF encoders; do not copy the RAW's orientation/size.
-    static func exif(_ properties:[String:Any])->Data {
+    private static func outputMetadata(_ properties:[String:Any],width:Int,height:Int)->[String:Any] {
+        guard !properties.isEmpty else{return [:]}
+        var result=properties
+        result[kCGImagePropertyOrientation as String]=1
+        var exif=dictionary(result,kCGImagePropertyExifDictionary as String)
+        exif["PixelXDimension"]=width;exif["PixelYDimension"]=height
+        result[kCGImagePropertyExifDictionary as String]=exif
+        return result
+    }
+    /// ImageIO overwrites EXIF dimensions with the placeholder raster's 1×1
+    /// dimensions. Fix the generated TIFF's geometry in-place, leaving its
+    /// byte order, offsets, capture metadata and the actual encoded pixels intact.
+    static func correctEXIFDimensions(_ payload:Data,width:Int,height:Int)->Data {
+        var bytes=[UInt8](payload)
+        let base=6
+        guard bytes.count>=14,Array(bytes.prefix(base))==[69,120,105,102,0,0],
+              width>0,height>0,width<=Int(UInt32.max),height<=Int(UInt32.max) else{return payload}
+        let little=bytes[base]==73 && bytes[base+1]==73
+        guard little || (bytes[base]==77 && bytes[base+1]==77) else{return payload}
+        func read(_ offset:Int,_ count:Int)->UInt32? {
+            guard offset>=base,offset<=bytes.count-count else{return nil}
+            var value:UInt32=0
+            for i in 0..<count {
+                let shift=little ? i*8:(count-1-i)*8
+                value |= UInt32(bytes[offset+i]) << shift
+            }
+            return value
+        }
+        func write(_ value:UInt32,_ offset:Int,_ count:Int) {
+            guard offset>=base,offset<=bytes.count-count else{return}
+            for i in 0..<count {
+                let shift=little ? i*8:(count-1-i)*8
+                bytes[offset+i]=UInt8(truncatingIfNeeded:value >> shift)
+            }
+        }
+        guard read(base+2,2)==42,let first=read(base+4,4) else{return payload}
+        func patchIFD(_ relative:UInt32,exif:Bool)->UInt32? {
+            let offset=base+Int(relative)
+            guard let count=read(offset,2),Int(count)<=(bytes.count-offset-2)/12 else{return nil}
+            var child:UInt32?
+            for i in 0..<Int(count) {
+                let entry=offset+2+i*12
+                guard let tag=read(entry,2),let type=read(entry+2,2),read(entry+4,4)==1 else{continue}
+                if !exif,tag==0x8769,type==4 {child=read(entry+8,4);continue}
+                let value:UInt32
+                switch tag {
+                case 0x0100 where !exif,0xA002 where exif:value=UInt32(width)
+                case 0x0101 where !exif,0xA003 where exif:value=UInt32(height)
+                default:continue
+                }
+                if type==4 {write(value,entry+8,4)}
+                else if type==3 {
+                    if value<=UInt16.max {write(value,entry+8,2)}
+                    else {write(4,entry+2,2);write(value,entry+8,4)}
+                }
+            }
+            return child
+        }
+        if let exifIFD=patchIFD(first,exif:false) {_=patchIFD(exifIFD,exif:true)}
+        return Data(bytes)
+    }
+    /// Serialize capture metadata into a compact EXIF APP1 payload for the
+    /// native JPEG and HEIF encoders without generating another full-size raster.
+    static func exif(_ properties:[String:Any],width:Int,height:Int)->Data {
         guard !properties.isEmpty,let provider=CGDataProvider(data:Data([0,0,0]) as CFData),
               let im=CGImage(width:1,height:1,bitsPerComponent:8,bitsPerPixel:24,bytesPerRow:3,space:srgb,bitmapInfo:CGBitmapInfo(rawValue:0),provider:provider,decode:nil,shouldInterpolate:false,intent:.defaultIntent) else{return Data()}
         let out=NSMutableData()
@@ -164,21 +264,24 @@ enum NativePipeline {
         while i+4<b.count,b[i]==255,b[i+1] != 218 {
             let n=Int(b[i+2])*256+Int(b[i+3])
             guard n>=2,i+2+n<=b.count else{break}
-            if b[i+1]==225,n>=8,Array(b[i+4..<i+10])==[69,120,105,102,0,0] {return Data(b[i+4..<i+2+n])}
+            if b[i+1]==225,n>=8,Array(b[i+4..<i+10])==[69,120,105,102,0,0] {
+                return correctEXIFDimensions(Data(b[i+4..<i+2+n]),width:width,height:height)
+            }
             i+=2+n
         }
         return Data()
     }
     static func encode(raw:NativePixels,styled:NativePixels,preset:[String:Any],format:String,metadata:[String:Any]=[:],allowFallback:Bool,sourceHDR:NativePixels?=nil)throws->(Data,String) {
         guard ["jpeg_sdr","jpeg_hdr","heic_sdr","heic_adaptive","heic_pq"].contains(format) else{throw nativeFailure("Invalid output format")}
-        let text=try jsonString(preset),exif=exif(metadata)
+        let properties=outputMetadata(metadata,width:styled.width,height:styled.height)
+        let text=try jsonString(preset),exif=exif(properties,width:styled.width,height:styled.height)
         let base=try data(text.withCString{p in format.withCString{f in icc.withUnsafeBytes{ic in exif.withUnsafeBytes{ex in
             if let hdr=sourceHDR {return pl_encode_preserved_hdr(raw.pointer,styled.pointer,hdr.pointer,p,f,ic.baseAddress,ic.count,ex.baseAddress,ex.count)}
             return pl_encode(raw.pointer,styled.pointer,p,f,ic.baseAddress,ic.count,ex.baseAddress,ex.count)
         }}}})
         guard format=="heic_adaptive" || format=="heic_pq" else{return (base,format)}
         do {
-            return (try hdrHEIC(base,format:format,quality:number(dictionary(preset,"export_options"),"heic_quality",40)/100,metadata:metadata),format)
+            return (try hdrHEIC(base,format:format,quality:number(dictionary(preset,"export_options"),"heic_quality",40)/100,metadata:properties),format)
         } catch {
             guard allowFallback else{throw error}
             let plain=try data(text.withCString{p in icc.withUnsafeBytes{ic in

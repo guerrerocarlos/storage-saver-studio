@@ -165,7 +165,17 @@ The native close, minimize and zoom/full-screen buttons share the top toolbar, w
    (including both output configurations), portable rendering preset and
    export receipt. The full RAW is developed independently at the selected
    output resolution; actual dimensions, decoding and capture metadata are
-   verified by the benchmark. Intermediate files are private temporary
+   verified by the benchmark. Exports preserve readable capture EXIF and
+   descriptive TIFF metadata including camera/lens identification and serials,
+   original/digitized timestamps (and offsets/subseconds when available), exposure,
+   ISO, focal length, aperture/shutter, metering, flash, white balance, capture
+   settings, author/copyright/caption, comments and GPS. EXIF output dimensions
+   and orientation describe the actual resized/cropped/rotated result. Camera
+   maker notes, original thumbnails, source geometry, RAW-specific offsets,
+   old color profiles and arbitrary source XMP are not copied into a newly
+   encoded derivative; it uses its own color profile and HDR metadata.
+   ImageIO-readable descriptive IPTC fields are mapped to their TIFF equivalents
+   when needed. The original file remains intact. Intermediate files are private temporary
    files. The first save of each RAW/format in a folder uses a new pair;
    if either destination file already exists, both new names receive the same
    timestamp (and a counter for duplicate timestamps), such as

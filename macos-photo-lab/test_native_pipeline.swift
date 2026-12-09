@@ -80,12 +80,32 @@ import Darwin
         let brighter=NativePipeline.preset(settings:["hdr":1,"exposure":0.5],advanced:advanced,baseline:baseline)
         let edited=try raw.styled(brighter,stage:0).styled(brighter,stage:1)
         let originalPNG=try NativePipeline.neutral(styled),editedPNG=try NativePipeline.neutral(edited);precondition(originalPNG != editedPNG)
+        let fm=FileManager.default,tmp=fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try fm.createDirectory(at:tmp,withIntermediateDirectories:false);defer{try? fm.removeItem(at:tmp)}
+        let metadataFixture=tmp.appendingPathComponent("metadata-source.jpg")
+        let metadataImage=CGImageSourceCreateImageAtIndex(CGImageSourceCreateWithData(originalPNG as CFData,nil)!,0,nil)!
+        let metaDest=CGImageDestinationCreateWithURL(metadataFixture as CFURL,UTType.jpeg.identifier as CFString,1,nil)!
+        let inputMetadata:[String:Any]=[
+            kCGImagePropertyOrientation as String:6,
+            kCGImagePropertyTIFFDictionary as String:["Make":"Test Camera Co","Model":"Capture Model","Artist":"Photographer","Copyright":"Copyright test","ImageDescription":"Capture caption"],
+            kCGImagePropertyExifDictionary as String:["DateTimeOriginal":"2026:12:09 12:34:56","LensModel":"Capture lens","FocalLength":50,"FocalLenIn35mmFilm":75,"FNumber":2.8,"ExposureTime":0.01,"ISOSpeedRatings":[200],"ExposureProgram":3,"MeteringMode":5,"Flash":0,"WhiteBalance":1,"UserComment":"Capture note","SubjectArea":[160,120,50,50]],
+            kCGImagePropertyExifAuxDictionary as String:["SerialNumber":"body-123","LensSerialNumber":"lens-456"],
+            kCGImagePropertyGPSDictionary as String:["Latitude":12.34,"LatitudeRef":"N","Longitude":56.78,"LongitudeRef":"W"]
+        ]
+        CGImageDestinationAddImage(metaDest,metadataImage,inputMetadata as CFDictionary)
+        precondition(CGImageDestinationFinalize(metaDest))
+        let captureMetadata=NativePipeline.captureProperties(metadataFixture)
+        let captureExif=captureMetadata[kCGImagePropertyExifDictionary as String] as! [String:Any]
+        precondition(captureExif["ExposureProgram"] as? Int==3 && captureExif["FocalLenIn35mmFilm"] as? Int==75)
+        precondition(captureExif["BodySerialNumber"] as? String=="body-123" && captureExif["LensSerialNumber"] as? String=="lens-456")
+        precondition(captureExif["SubjectArea"]==nil && captureExif["PixelXDimension"]==nil)
+        precondition(captureMetadata[kCGImagePropertyOrientation as String] as? Int==1)
         for format in ["jpeg_sdr","jpeg_hdr","heic_sdr","heic_adaptive","heic_pq"] {
             print("Encoding \(format)")
             let before=pl_metal_dispatch_count()
             let bytes:Data,actual:String
             do {
-                (bytes,actual)=try NativePipeline.encode(raw:raw,styled:styled,preset:preset,format:format,allowFallback:false)
+                (bytes,actual)=try NativePipeline.encode(raw:raw,styled:styled,preset:preset,format:format,metadata:captureMetadata,allowFallback:false)
             } catch {
                 // Hosted VMs do not necessarily expose the Apple HDR HEIC encoder.
                 if headless,format=="heic_adaptive" || format=="heic_pq" {
@@ -100,6 +120,18 @@ import Darwin
                   let props=CGImageSourceCopyPropertiesAtIndex(src,0,nil) as? [String:Any] else{fatalError("Unreadable "+format)}
             precondition((props[kCGImagePropertyPixelWidth as String] as? Int)==320)
             precondition((props[kCGImagePropertyPixelHeight as String] as? Int)==240)
+            let exportExif=props[kCGImagePropertyExifDictionary as String] as? [String:Any] ?? [:]
+            let exportTIFF=props[kCGImagePropertyTIFFDictionary as String] as? [String:Any] ?? [:]
+            let exportGPS=props[kCGImagePropertyGPSDictionary as String] as? [String:Any] ?? [:]
+            precondition(exportExif["DateTimeOriginal"] as? String=="2026:12:09 12:34:56",format+" capture time")
+            precondition(exportExif["LensModel"] as? String=="Capture lens",format+" lens")
+            precondition(exportExif["ExposureProgram"] as? Int==3 && exportExif["FocalLenIn35mmFilm"] as? Int==75,format+" exposure details")
+            precondition(exportExif["BodySerialNumber"] as? String=="body-123" && exportExif["LensSerialNumber"] as? String=="lens-456",format+" serial metadata")
+            precondition(exportExif["UserComment"] as? String=="Capture note" && exportExif["WhiteBalance"] as? Int==1,format+" capture notes and white balance")
+            precondition(exportExif["PixelXDimension"] as? Int==320 && exportExif["PixelYDimension"] as? Int==240,format+" EXIF dimensions")
+            precondition(exportTIFF["Make"] as? String=="Test Camera Co" && exportTIFF["ImageDescription"] as? String=="Capture caption",format+" descriptive metadata")
+            precondition(abs(((exportGPS["Latitude"] as? NSNumber)?.doubleValue ?? 0)-12.34)<0.01,format+" GPS")
+            precondition((props[kCGImagePropertyOrientation as String] as? Int ?? 1)==1,format+" output orientation")
             if format=="jpeg_hdr" {
                 // Independently decode the gain map with libultrahdr; a real
                 // brighter-than-white pixel is required even on hosted VMs.
@@ -109,20 +141,21 @@ import Darwin
                 guard let expanded=CIImage(data:bytes,options:[.expandToHDR:true]) else{fatalError("Missing HDR")}
                 precondition(expanded.contentHeadroom>1,format)
             }
-            print("Native \(format): \(bytes.count) bytes, decoded 320×240")
+            print("Native \(format): \(bytes.count) bytes, decoded 320×240; EXIF, GPS and output geometry verified")
         }
         var savedCrop=CropSettings();savedCrop.setRect(CGRect(x:0.25,y:0.25,width:0.5,height:0.5))
         let croppedRAW=try raw.cropped(savedCrop,width:160,height:120)
         let croppedStyled=try croppedRAW.styled(preset,stage:0).styled(preset,stage:1)
-        let (cropJPEG,_)=try NativePipeline.encode(raw:croppedRAW,styled:croppedStyled,preset:preset,format:"jpeg_hdr",allowFallback:false)
+        let (cropJPEG,_)=try NativePipeline.encode(raw:croppedRAW,styled:croppedStyled,preset:preset,format:"jpeg_hdr",metadata:captureMetadata,allowFallback:false)
+        let cropMetadata=CGImageSourceCopyPropertiesAtIndex(CGImageSourceCreateWithData(cropJPEG as CFData,nil)!,0,nil) as! [String:Any]
+        let cropExif=cropMetadata[kCGImagePropertyExifDictionary as String] as! [String:Any]
+        precondition(cropExif["PixelXDimension"] as? Int==160 && cropExif["PixelYDimension"] as? Int==120)
         precondition(cropJPEG.withUnsafeBytes{pl_test_uhdr_decode($0.baseAddress,$0.count,160,120)}==1,
                      "HDR gain map must remain aligned after crop")
         var eight=preset;var ex=advanced["export_options"] as! [String:Any];ex["heic_bit_depth"]=8;eight["export_options"]=ex
         let (encoded,_)=try NativePipeline.encode(raw:raw,styled:styled,preset:eight,format:"heic_sdr",allowFallback:false)
         precondition(CGImageSourceCreateWithData(encoded as CFData,nil) != nil)
         let (w,h)=NativePipeline.fit(6000,4000,boxWidth:3840,boxHeight:3840);precondition(w==3840 && h==2560)
-        let fm=FileManager.default,tmp=fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        try fm.createDirectory(at:tmp,withIntermediateDirectories:false);defer{try? fm.removeItem(at:tmp)}
         // Use an actual encoded JPEG, not a disguised RAW fixture. Check
         // color-managed decode, row orientation, preview, crop and publication.
         // Existing HDR sources must use their actual gain, not RAW scene synthesis.
