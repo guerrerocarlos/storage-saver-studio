@@ -31,6 +31,7 @@ struct PersistedFilmstrip:Codable,Equatable {
         // Optional so manifests written before review marks remain readable.
         var disposition:PhotoDisposition?=nil
         var virtualCopy:VirtualPhotoCopy?=nil
+        var reference:PhotoReference?=nil
     }
     let version:Int
     let entries:[Record]

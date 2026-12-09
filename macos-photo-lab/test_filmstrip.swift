@@ -120,7 +120,12 @@ import Foundation
         _=variants.select(base,storing:0,history:EditHistory<Int>())
         _=variants.toggleDisposition(.picked)
         let instant=Date(timeIntervalSince1970:1_765_000_000.123)
+        let reference=PhotoReference(source:URL(fileURLWithPath:"/tmp/reference.jpg"),visible:false)
+        precondition(variants.setReference(reference,for:base))
         let copy1=variants.duplicateSelected(activeState:42,at:instant)[0].copy
+        precondition(copy1.reference==reference)
+        precondition(variants.setReference(PhotoReference(source:reference.source,visible:true),for:copy1.id))
+        precondition(variants.entries.first(where:{$0.id==base})?.reference==reference)
         precondition(copy1.source==a && copy1.id != base && copy1.opened && copy1.state==42)
         precondition(copy1.disposition == .unmarked && !copy1.history.canUndo)
         precondition(variants.entries[1].id==copy1.id)

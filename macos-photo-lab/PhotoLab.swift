@@ -357,7 +357,7 @@ final class Model: ObservableObject {
             state.advanced.migrateCurves()
             state.advanced.syncFavorites(hdrStrength:state.controls.hdr)
             return FilmstripSession<EditState>.Entry(id:record.id,source:record.source.standardizedFileURL,
-                state:state,opened:record.opened,disposition:record.disposition ?? .unmarked,virtualCopy:record.virtualCopy)
+                state:state,opened:record.opened,disposition:record.disposition ?? .unmarked,virtualCopy:record.virtualCopy,reference:record.reference)
         }
         filmstrip.restoreEntries(entries)
         for record in availableRecords {
@@ -522,6 +522,12 @@ final class Model: ObservableObject {
         }
         publishHistoryAvailability()
         persistSettings()
+    }
+    func reference(for id:UUID?)->PhotoReference? {
+        filmstrip.entries.first(where:{$0.id==id})?.reference
+    }
+    func setReference(_ reference:PhotoReference?,for id:UUID) {
+        if filmstrip.setReference(reference,for:id) {persistSettings()}
     }
     func selectAllPhotos() {filmstrip.selectAll()}
     func switchPhoto(_ direction:Int) {
@@ -899,7 +905,7 @@ final class Model: ObservableObject {
             return PersistedFilmstrip.Record(id:entry.id,source:entry.source,
                 state:entry.id==filmstrip.selectedID ? editState:entry.state,
                 opened:entry.opened,exportedURL:thumbnail?.exportedURL,rendered:thumbnail?.rendered ?? false,
-                disposition:entry.disposition == .unmarked ? nil:entry.disposition,virtualCopy:entry.virtualCopy)
+                disposition:entry.disposition == .unmarked ? nil:entry.disposition,virtualCopy:entry.virtualCopy,reference:entry.reference)
         }
         return PersistedFilmstrip(entries:records,selectedID:filmstrip.selectedID)
     }
@@ -1942,7 +1948,10 @@ struct ContentView: View {
                  cropSession.clear();updateOutputNavigation()
              }
          }
-         .onChange(of:m.filmstrip.selectedID){_,_ in if m.cropEditing {m.cancelCropEditor();cropSession.clear()}}
+         .onChange(of:m.filmstrip.selectedID,initial:true){_,id in
+             if m.cropEditing {m.cancelCropEditor();cropSession.clear()}
+             referencePhoto.activate(owner:id,reference:m.reference(for:id))
+         }
          .onChange(of:m.imageFullscreen){_,active in
              navigation.presentationActive=active || m.cropEditing
              if !active {updateOutputNavigation()}
@@ -1959,9 +1968,10 @@ struct ContentView: View {
                  if let crop=cropSession.currentCrop {m?.applyCrop(crop)}
              }
              m.start()
+             referencePhoto.activate(owner:m.filmstrip.selectedID,reference:m.reference(for:m.filmstrip.selectedID))
              m.installSpaceMonitor(referenceAvailable:{[weak referencePhoto,weak m] in
                  guard let referencePhoto=referencePhoto,let m=m else{return false}
-                 return referencePhoto.photo != nil && !m.cropEditing && (m.imageFullscreen || !referencePhoto.isVisible)
+                 return referencePhoto.activeOwner==m.filmstrip.selectedID && referencePhoto.photo != nil && !m.cropEditing && (m.imageFullscreen || !referencePhoto.isVisible)
              })
              m.installHistoryMonitor();navigation.install();updateOutputNavigation()
          }
@@ -2302,11 +2312,14 @@ struct ContentView: View {
                  .accessibilityAddTraits(m.cropEditing ? .isSelected:[])
                 EyeHoldButton(enabled:m.originalPhoto != nil,onHold:m.setEyeHeld)
                 AuxiliaryMapButton(source:m.auxiliarySourceURL,hdrStrength:$m.controls.hdr)
-                Toggle(isOn:$referencePhoto.isVisible) {
+                Toggle(isOn:Binding(get:{referenceIsCurrent && referencePhoto.isVisible},set:{visible in
+                    guard let id=m.filmstrip.selectedID,referenceIsCurrent else{return}
+                    if let link=referencePhoto.setVisible(visible,for:id) {m.setReference(link,for:id)}
+                })) {
                     Label("Reference",systemImage:"rectangle.split.2x1")
                 }.toggleStyle(.button).controlSize(.small).focusEffectDisabled()
-                 .disabled(!referencePhoto.canShow || m.cropEditing)
-                 .help(referencePhoto.canShow ? "Show or hide the reference image on the left · hold ⌃Space when hidden to compare":"Drop an image onto the left half of the viewer to set a reference")
+                 .disabled(!referenceIsCurrent || !referencePhoto.canShow || m.cropEditing)
+                 .help(referenceIsCurrent && referencePhoto.canShow ? "Show or hide the reference image on the left · hold ⌃Space when hidden to compare":"Drop an image onto the left half of the viewer to set a reference")
         }.fixedSize(horizontal:true,vertical:false)
     }
     var exportControls:some View {
@@ -2632,8 +2645,9 @@ struct ContentView: View {
             }
         }.font(.caption2).foregroundStyle(.secondary).lineLimit(1).minimumScaleFactor(0.75)
     }
-    private var referenceDropEnabled:Bool {!m.cropEditing && !m.imageFullscreen}
-    private var showsReference:Bool {referenceDropEnabled && referencePhoto.isVisible && referencePhoto.canShow}
+    private var referenceDropEnabled:Bool {m.filmstrip.selectedID != nil && !m.cropEditing && !m.imageFullscreen}
+    private var referenceIsCurrent:Bool {referencePhoto.activeOwner != nil && referencePhoto.activeOwner==m.filmstrip.selectedID}
+    private var showsReference:Bool {referenceDropEnabled && referenceIsCurrent && referencePhoto.isVisible && referencePhoto.canShow}
 
     private func handleLiveViewerDrop(_ urls:[URL],location:CGPoint,width:CGFloat)->Bool {
         // Settings drops keep their original behavior on either side.
@@ -2647,8 +2661,10 @@ struct ContentView: View {
         case .photos:return handleFileDrop(urls)
         case .reference:
             // The left pane is a single reference, not a batch import.
-            guard let url=urls.first(where:{$0.isFileURL}) else{return false}
-            return referencePhoto.load(url){message in m.error=message}
+            guard let url=urls.first(where:{$0.isFileURL}),let owner=m.filmstrip.selectedID else{return false}
+            referencePhoto.activate(owner:owner,reference:m.reference(for:owner))
+            return referencePhoto.load(url,for:owner,onSuccess:{[weak m] id,link in m?.setReference(link,for:id)},
+                                       onFailure:{[weak m] message in m?.error=message})
         }
     }
     private var referencePane:some View {
@@ -2731,7 +2747,7 @@ struct ContentView: View {
                     }
                     editedImagePane(image)
                         .overlay {
-                            if m.showsReferenceComparison && !showsReference && !m.cropEditing && referencePhoto.photo != nil {
+                            if m.showsReferenceComparison && referenceIsCurrent && !showsReference && !m.cropEditing && referencePhoto.photo != nil {
                                 referencePane
                             }
                         }

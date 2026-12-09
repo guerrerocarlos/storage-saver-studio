@@ -63,12 +63,13 @@ import Foundation
         precondition(latest==updated && latest?.entries[0].state.controls.exposure==1)
         precondition(latest?.entries.map(\.disposition)==[.picked,.rejected])
         let copy=VirtualPhotoCopy(createdAt:Date(timeIntervalSince1970:1_765_000_000.123))
-        let variantRecord=PersistedFilmstrip.Record(id:UUID(),source:manifest.entries[0].source,state:state,opened:true,exportedURL:nil,rendered:false,virtualCopy:copy)
+        let variantRecord=PersistedFilmstrip.Record(id:UUID(),source:manifest.entries[0].source,state:state,opened:true,exportedURL:nil,rendered:false,virtualCopy:copy,reference:PhotoReference(source:URL(fileURLWithPath:"/tmp/reference.jpg"),visible:false))
         let withCopy=PersistedFilmstrip(entries:updated.entries+[variantRecord],selectedID:variantRecord.id)
         writer.submit(.init(controls:Controls(),advanced:.defaults,editTouched:false,curvesTouched:false,filmstrip:withCopy))
         writer.flush()
         let loadedCopy=try reopened.loadFilmstrip()
         precondition(loadedCopy==withCopy && loadedCopy?.entries.last?.virtualCopy?.suffix==copy.suffix)
+        precondition(loadedCopy?.entries.last?.reference?.visible==false && loadedCopy?.entries.first?.reference==nil)
         print("Coalesced settings, Last unsaved, full filmstrip and individual edits round trip verified")
     }
 }

@@ -56,6 +56,12 @@ enum PhotoDisposition:String,Codable,Equatable {
     }
 }
 
+/// A display-only comparison link belonging to a particular carousel edition.
+struct PhotoReference:Codable,Equatable {
+    let source:URL
+    var visible:Bool=true
+}
+
 /// RAW queue; each source retains its own editable state and session history.
 struct FilmstripSession<State:Equatable> {
     struct Entry:Identifiable {
@@ -65,6 +71,7 @@ struct FilmstripSession<State:Equatable> {
         var opened=false
         var disposition:PhotoDisposition = .unmarked
         var virtualCopy:VirtualPhotoCopy?=nil
+        var reference:PhotoReference?=nil
         var displayName:String {virtualCopy?.displayName(for:source) ?? source.lastPathComponent}
         var history=EditHistory<State>()
     }
@@ -113,11 +120,17 @@ struct FilmstripSession<State:Equatable> {
         entries=entries.flatMap {entry -> [Entry] in
             guard selectedIDs.contains(entry.id) else{return [entry]}
             let state=entry.id==selectedID || !entry.opened ? activeState:entry.state
-            let copy=Entry(id:UUID(),source:entry.source,state:state,opened:true,virtualCopy:VirtualPhotoCopy(createdAt:time))
+            let copy=Entry(id:UUID(),source:entry.source,state:state,opened:true,virtualCopy:VirtualPhotoCopy(createdAt:time),reference:entry.reference)
             pairs.append((entry,copy))
             return [entry,copy]
         }
         return pairs
+    }
+
+    @discardableResult mutating func setReference(_ reference:PhotoReference?,for id:UUID)->Bool {
+        guard let index=entries.firstIndex(where:{$0.id==id}),entries[index].reference != reference else{return false}
+        entries[index].reference=reference
+        return true
     }
 
     /// Explicitly imported settings must not be overwritten by first-open inheritance.

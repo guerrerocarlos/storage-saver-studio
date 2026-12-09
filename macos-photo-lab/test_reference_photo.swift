@@ -26,7 +26,10 @@ import UniformTypeIdentifiers
         precondition(decoded.size==NSSize(width:720,height:1440),"Reference honors orientation and bounded size")
         let sourceBytes=try Data(contentsOf:source)
         let store=ReferencePhotoStore()
+        let ownerA=UUID(),ownerB=UUID(),ownerC=UUID()
+        var links:[UUID:PhotoReference]=[:]
         var failure:String?
+        func associate(_ id:UUID,_ link:PhotoReference){links[id]=link}
         func waitForLoad() async {
             for _ in 0..<200 {
                 if !store.isLoading {return}
@@ -34,26 +37,53 @@ import UniformTypeIdentifiers
             }
             preconditionFailure("Reference decode timed out")
         }
+        func waitForLink(_ owner:UUID) async {
+            for _ in 0..<200 {
+                if links[owner] != nil {return}
+                try? await Task.sleep(nanoseconds:20_000_000)
+            }
+            preconditionFailure("Reference link timed out")
+        }
+        store.activate(owner:ownerA,reference:nil)
         precondition(!store.canShow && !store.isVisible)
-        precondition(store.load(source){failure=$0})
+        precondition(store.load(source,for:ownerA,onSuccess:associate,onFailure:{failure=$0}))
         precondition(store.canShow && store.isVisible && store.isLoading)
-        store.isVisible=false
+        store.setVisible(false,for:ownerA)
+        // Switch before decode completes: never show A's new reference on B.
+        store.activate(owner:ownerB,reference:nil)
+        precondition(!store.canShow && !store.isVisible)
+        await waitForLink(ownerA)
+        precondition(links[ownerA]?.source==source.standardizedFileURL && links[ownerA]?.visible==false)
+        precondition(store.activeOwner==ownerB && store.photo==nil && failure==nil)
+        precondition(store.load(second,for:ownerB,onSuccess:associate,onFailure:{failure=$0}))
         await waitForLoad()
-        precondition(store.photo?.source==source && !store.isVisible && failure==nil)
-        store.isVisible=true
-        precondition(store.photo?.source==source)
-        // Replacing a hidden/visible reference never changes source files.
-        precondition(store.load(second){failure=$0})
-        await waitForLoad()
-        precondition(store.photo?.source==second && store.isVisible && failure==nil)
+        precondition(store.photo?.source==second.standardizedFileURL && store.isVisible && failure==nil)
+        store.activate(owner:ownerA,reference:links[ownerA])
+        precondition(store.photo?.source==source.standardizedFileURL && !store.isVisible)
+        if let link=store.setVisible(true,for:ownerA) {associate(ownerA,link)}
+        store.activate(owner:ownerB,reference:links[ownerB])
+        precondition(store.photo?.source==second.standardizedFileURL && store.isVisible)
+        store.activate(owner:ownerC,reference:nil)
+        precondition(!store.canShow && !store.isVisible && store.photo==nil)
+        // Revisit A and reject invalid replacements without losing its link.
+        store.activate(owner:ownerA,reference:links[ownerA])
         let invalid=dir.appendingPathComponent("not-an-image.txt")
         try Data("invalid".utf8).write(to:invalid)
-        precondition(store.load(invalid){failure=$0})
+        precondition(store.load(invalid,for:ownerA,onSuccess:associate,onFailure:{failure=$0}))
         await waitForLoad()
-        precondition(failure != nil && store.photo?.source==second && store.isVisible)
+        precondition(failure != nil && store.photo?.source==source.standardizedFileURL && store.isVisible)
+        precondition(links[ownerA]?.source==source.standardizedFileURL && links[ownerB]?.source==second.standardizedFileURL)
         let unchanged=try Data(contentsOf:source)
         precondition(unchanged==sourceBytes)
-        precondition(!store.load(dir){_ in preconditionFailure("Directory is not an image")})
-        print("Reference split drop routing, bounded oriented image decode, replacement, toggle and original preservation verified")
+        precondition(!store.load(dir,for:ownerA,onSuccess:associate,onFailure:{_ in preconditionFailure("Directory is not an image")}))
+        // A new store restores the persisted link lazily.
+        let reopened=ReferencePhotoStore()
+        reopened.activate(owner:ownerB,reference:links[ownerB])
+        for _ in 0..<200 {
+            if !reopened.isLoading {break}
+            try? await Task.sleep(nanoseconds:20_000_000)
+        }
+        precondition(reopened.photo?.source==second.standardizedFileURL && reopened.isVisible)
+        print("Per-edition reference routing, switch-during-load ownership, visibility, recovery and original preservation verified")
     }
 }
