@@ -39,5 +39,6 @@ else
   run crop_canvas CropGeometry.swift CropEditor.swift
   run native_preview_view PreviewZoom.swift
   run selectable_slider SelectableSlider.swift PreviewDebouncer.swift PreviewZoom.swift
+  run encoder_checkbox EncoderCheckbox.swift
   run slider_hit_regions SliderHitRegions.swift
 fi

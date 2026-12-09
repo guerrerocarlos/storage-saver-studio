@@ -2372,13 +2372,11 @@ struct ContentView: View {
     }
     var jpegEncodingChecks:some View {
         HStack(spacing:8) {
-            Toggle("Opt.",isOn:Binding(get:{m.advanced.jpegOptimize ?? true},set:{m.advanced.jpegOptimize=$0}))
-                .help("Optimize — Huffman tables")
-                .accessibilityLabel("Optimize")
-            Toggle("Prog.",isOn:Binding(get:{m.advanced.jpegProgressive ?? false},set:{m.advanced.jpegProgressive=$0}))
-                .help("Progressive — JPEG scans")
-                .accessibilityLabel("Progressive")
-        }.controlSize(.small).fixedSize()
+            EncoderCheckbox(title:"Opt.",fullName:"Optimized",detail:"Optimize JPEG Huffman tables to reduce file size without changing image quality.",
+                            isOn:Binding(get:{m.advanced.jpegOptimize ?? true},set:{m.advanced.jpegOptimize=$0}))
+            EncoderCheckbox(title:"Prog.",fullName:"Progressive",detail:"Encode JPEG in multiple scans so it appears progressively as it loads.",
+                            isOn:Binding(get:{m.advanced.jpegProgressive ?? false},set:{m.advanced.jpegProgressive=$0}))
+        }.fixedSize()
     }
     var codecSettingsRow:some View {
         HStack(spacing:10) {

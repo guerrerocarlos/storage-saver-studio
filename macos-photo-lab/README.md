@@ -129,7 +129,7 @@ The native close, minimize and zoom/full-screen buttons share the top toolbar, w
    exposes actual encoder controls: SDR HEIC (x265) supports all ten
    speed presets, psnr/ssim/grain/fastdecode tuning, optional TU intra depth
    and complexity, 4:2:0/4:2:2/4:4:4 and codec lossless mode. x265's worker pool and LibRaw's OpenMP work are sized to the CPU budget rather than restricted to one worker. JPEG supports
-   optimized Huffman tables and progressive scans (side by side as Opt. and Prog. in Format, with full-name tooltips). Ultra HDR uses
+   optimized Huffman tables and progressive scans (side by side as Opt. and Prog. in Format, with native full-name and explanatory tooltips). Ultra HDR uses
    Realtime/Best quality, and Apple HDR HEIC uses its automatic encoder
    (not x265). These settings are saved per output format. Lossless HEVC
    coding does not guarantee lossless RGB if chroma subsampling or
