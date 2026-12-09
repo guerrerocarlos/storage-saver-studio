@@ -30,6 +30,7 @@ run preview_cache PreviewCache.swift
 run vectorscope Vectorscope.swift
 run photo_scopes Vectorscope.swift PhotoScopes.swift
 run debounce PreviewDebouncer.swift
+run latest_preview PreviewDebouncer.swift
 run format_settings PhotoSettings.swift CropGeometry.swift CurveMath.swift
 run settings_writer VirtualPhotoCopy.swift SettingsWriter.swift PhotoSettings.swift CropGeometry.swift CurveMath.swift FilmstripSession.swift EditHistory.swift
 if [[ "${SSS_HEADLESS_CI:-0}" == 1 ]]; then

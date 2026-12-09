@@ -330,7 +330,7 @@ final class Model: ObservableObject {
             filmstripThumbnails[id,default:FilmstripThumbnail()].exported=nil
             queueStoredExportThumbnail(id:id,url:imported.image)
             if id != filmstrip.selectedID {queueBackgroundPreview(entry,state:state)}
-            else {schedule(delay:0)}
+            else {schedule()}
         }
         selectFilmstrip(first)
         // Older builds may have incorrectly queued the exported image as RAW.
@@ -452,7 +452,7 @@ final class Model: ObservableObject {
         if let pending=pendingFilmstripSelection,missing.contains(pending) {pendingFilmstripSelection=nil}
         if activeRemoved {
             cancelCropEditor()
-            generation+=1;renderDebouncer.cancel();needsRender=false;loaded=false;ready=false
+            previewGate.invalidateSource();loaded=false;ready=false
             photo=nil;originalPhoto=nil;comparisonPhoto=nil;sourceURL=nil;cancelComparison()
             rawWidth=0;rawHeight=0;originalBytes=0;outputSizes=[:];sizesExact=false;sizesPending=false
             rawDevelopmentMS=nil;rawDevelopmentCached=false;previewMS=nil;previewEncodeMS=nil;previewFormat=""
@@ -552,7 +552,7 @@ final class Model: ObservableObject {
             queueBackgroundPreview(old,state:before)
         }
         cancelBackgroundPreview(id)
-        loaded=false;renderDebouncer.cancel();needsRender=false
+        loaded=false;previewGate.invalidateSource()
         history=entry.history
         if previous != nil || entry.state != before {restoreEdit(entry.state)}
         else {publishHistoryAvailability()}
@@ -1033,6 +1033,7 @@ final class Model: ObservableObject {
     @Published private(set) var comparisonPhoto:NSImage?
     var uneditedPreview:NSImage? {comparisonPhoto ?? originalPhoto}
     @Published private(set) var showsOriginal = false
+    @Published private(set) var showsReferenceComparison=false
     private var comparisonShortcut=ComparisonShortcut()
     @Published private(set) var hdrDisplayShortcut=HDRDisplayShortcut()
     var effectiveHDRDisplay:Bool {hdrDisplayShortcut.effectiveDisplay(preferred:hdrDisplay)}
@@ -1041,6 +1042,9 @@ final class Model: ObservableObject {
     private func updateComparison() {
         if showsOriginal != comparisonShortcut.showing {
             showsOriginal=comparisonShortcut.showing
+        }
+        if showsReferenceComparison != comparisonShortcut.showingReference {
+            showsReferenceComparison=comparisonShortcut.showingReference
         }
     }
     func setEyeHeld(_ held:Bool) {
@@ -1052,7 +1056,7 @@ final class Model: ObservableObject {
         if hdrDisplayShortcut.isPressed {hdrDisplayShortcut.cancel()}
         updateComparison()
     }
-    func installSpaceMonitor() {
+    func installSpaceMonitor(referenceAvailable:@escaping ()->Bool={false}) {
         guard spaceMonitor == nil else { return }
         spaceMonitor = NSEvent.addLocalMonitorForEvents(matching:[.keyDown,.keyUp]) { [weak self] event in
             guard let self=self else{return event}
@@ -1068,13 +1072,15 @@ final class Model: ObservableObject {
                 } else {return event}
                 return nil
             }
-            guard (space ? self.originalPhoto != nil : self.photo != nil), NSApp.modalWindow == nil,
-                  NSApp.keyWindow?.attachedSheet==nil,NSApp.keyWindow?.sheetParent==nil,
-                  event.modifierFlags.intersection([.command,.control,.option,.shift]).isEmpty else {return event}
+            let modifiers=event.modifierFlags.intersection([.command,.control,.option,.shift])
+            let reference=space && modifiers == .control && referenceAvailable()
+            guard (reference ? self.photo != nil : (space ? self.originalPhoto != nil : self.photo != nil)),
+                  reference || modifiers.isEmpty,NSApp.modalWindow == nil,
+                  NSApp.keyWindow?.attachedSheet==nil,NSApp.keyWindow?.sheetParent==nil else {return event}
             if let responder=NSApp.keyWindow?.firstResponder as? NSTextView,responder.isEditable {return event}
             if !event.isARepeat {
                 if space {
-                    self.comparisonShortcut.keyDown()
+                    self.comparisonShortcut.keyDown(target:reference ? .reference:.original)
                     self.updateComparison()
                 } else {
                     self.hdrDisplayShortcut.keyDown()
@@ -1150,7 +1156,7 @@ final class Model: ObservableObject {
         if selected != advanced.outputSelection {advanced.outputFormat=selected}
     }
     @Published var sizesExact=false
-    // True only while the current preview is actually being processed, never while debouncing.
+    // True while a live preview is being generated or its latest successor is pending.
     @Published var sizesPending=false
     @Published var rawDevelopmentMS:Int?=nil
     @Published var rawDevelopmentCached=false
@@ -1174,9 +1180,18 @@ final class Model: ObservableObject {
             encodeMS:(response["encode_ms"] as? NSNumber)?.intValue,
             comparison:(response["comparison_image"] as? Data).map{.init(data:$0)})
     }
+    /// Push completed frames directly into the mounted AppKit viewer so
+    /// native slider tracking cannot postpone display until mouse-up.
+    private func refreshMountedPreview() {
+        guard !cropEditing,let image=showsOriginal ? uneditedPreview:photo,
+              let view=previewZoom.view else{return}
+        let reference=comparisonPhoto != nil || previewHasCrop ? (photo ?? image):(originalPhoto ?? image)
+        view.update(image:image,hdr:effectiveHDRDisplay && !showsOriginal,reference:reference,source:filmstrip.selectedID)
+    }
     private func showCachedRender(_ render:PreviewCache<RenderKey>.Render,image:NSImage) {
         comparisonPhoto=render.comparison.flatMap{NSImage(data:$0.data)}
         photo=image
+        refreshMountedPreview()
         originalBytes=render.originalBytes
         if let exported=exportTimings.last(where:{$0.key==render.key}) {
             outputSizes=exported.sizes;sizesExact=true
@@ -1225,10 +1240,7 @@ final class Model: ObservableObject {
     private var previewWorker:Worker?
     var auxiliarySourceURL:URL? {sourceIsJPEG ? sourceURL:nil}
     private var sourceURL:URL?
-    private let renderDebouncer=PreviewDebouncer()
-    private var generation = 0
-    private var rendering = false
-    private var needsRender = false
+    private var previewGate=LatestPreviewGate()
     private var loaded = false
     private var first = true
     func start() {
@@ -1270,7 +1282,7 @@ final class Model: ObservableObject {
     private func load(_ url: URL) {
         guard !busy else {return}
         cancelCropEditor()
-        renderDebouncer.cancel(); needsRender=false; generation += 1; loaded = false; ready = false
+        previewGate.invalidateSource(); loaded = false; ready = false
         busy = true; status = NativePipeline.isJPEGSource(url) ? "Decoding JPEG…":"Developing RAW…"; name = filmstrip.entries.first(where:{$0.id==filmstrip.selectedID})?.displayName ?? url.lastPathComponent
         let cachedThumbnail=filmstrip.selectedID.flatMap{filmstripThumbnails[$0]}
         photo=cachedThumbnail?.preview ?? cachedThumbnail?.exported ?? cachedThumbnail?.original
@@ -1291,7 +1303,7 @@ final class Model: ObservableObject {
                 return
             }
             if let latest=previewCache.latest(itemID) {comparisonPhoto=latest.comparison.flatMap{NSImage(data:$0.data)};photo=NSImage(data:latest.data);originalBytes=latest.originalBytes}
-            schedule(delay:0)
+            schedule()
             return
         }
         let snapshot=advanced,itemID=filmstrip.selectedID
@@ -1322,7 +1334,7 @@ final class Model: ObservableObject {
                     self.rawWidth=(response["width"] as? NSNumber)?.intValue ?? 0
                     self.rawHeight=(response["height"] as? NSNumber)?.intValue ?? 0
                     self.status = "\(NativePipeline.isJPEGSource(url) ? "JPEG":"RAW") \(response["width"] ?? "?") × \(response["height"] ?? "?")"
-                    if !self.selectPendingFilmstrip() {self.schedule(delay:0)}
+                    if !self.selectPendingFilmstrip() {self.schedule()}
                 }
             } catch {DispatchQueue.main.async {
                 self.busy=false
@@ -1343,11 +1355,11 @@ final class Model: ObservableObject {
         }
         profileMessage="Reset to defaults"
     }
-    func schedule(delay:TimeInterval=PreviewDebouncer.idleDelay) {
+    func schedule() {
         guard loaded else{return}
-        generation+=1;needsRender=false
+        previewGate.request()
         if let id=filmstrip.selectedID,let cached=previewCache.matching(id,key:timingKey),let image=NSImage(data:cached.data) {
-            renderDebouncer.cancel()
+            previewGate.useCachedFrame()
             showCachedRender(cached,image:image)
             let revision=filmstripThumbnails[id,default:FilmstripThumbnail()].renderState.queue()
             _=filmstripThumbnails[id,default:FilmstripThumbnail()].renderState.complete(revision)
@@ -1357,23 +1369,15 @@ final class Model: ObservableObject {
         if let id=filmstrip.selectedID,filmstripThumbnails[id]?.renderState.phase != .pending {
             filmstripThumbnails[id,default:FilmstripThumbnail()].renderState.queue()
         }
-        if delay>0 {
-            // Supersede any older in-flight preview without signaling completion.
-            // Its worker may finish, but no new render/indicator starts until idle.
-            if sizesPending {sizesPending=false}
-            if status != "Waiting for adjustments to settle…" {status="Waiting for adjustments to settle…"}
-        }
-        renderDebouncer.schedule(delay:delay) {[weak self] in
-            guard let self=self else{return}
-            self.needsRender=true;self.render()
-        }
+        if !sizesPending {sizesPending=true}
+        if status != "Rendering preview…" {status="Rendering preview…"}
+        render()
     }
     func render() {
-        guard loaded && !rendering && needsRender,let source=sourceURL else { return }
-        needsRender=false; rendering=true
-        sizesPending=true
-        status="Rendering preview…"
-        let id=generation, settings=controls, advancedSettings=advanced,itemID=filmstrip.selectedID,key=timingKey
+        guard loaded,let source=sourceURL,let ticket=previewGate.begin() else{return}
+        if !sizesPending {sizesPending=true}
+        if status != "Rendering preview…" {status="Rendering preview…"}
+        let settings=controls,advancedSettings=advanced,itemID=filmstrip.selectedID,key=timingKey
         let thumbnailRevision=itemID.flatMap{filmstripThumbnails[$0]?.renderState.revision}
         if let itemID=itemID,let revision=thumbnailRevision {filmstripThumbnails[itemID,default:FilmstripThumbnail()].renderState.begin(revision)}
         previewQueue.async {
@@ -1381,38 +1385,52 @@ final class Model: ObservableObject {
                 if self.previewWorker==nil {self.previewWorker=try Worker()}
                 let r=try self.previewWorker!.request(["op":"preview","path":source.path,"settings":settings.dictionary,"advanced":advancedSettings.dictionary,
                     "comparison_options":AdvancedSettings.defaults.dictionary["raw_options"]!])
-                guard let data=r["image"] as? Data, let image=NSImage(data:data) else {
+                guard let data=r["image"] as? Data,let image=NSImage(data:data) else {
                     throw NSError(domain:"PhotoLab",code:5,userInfo:[NSLocalizedDescriptionKey:"Unreadable preview"])
                 }
                 let thumb=thumbnailImage(data:data)
                 let comparison=(r["comparison_image"] as? Data).flatMap{NSImage(data:$0)}
                 RunLoop.main.perform(inModes:[.common,.eventTracking]) {
-                    self.rendering=false
-                    if id == self.generation {
+                    let completion=self.previewGate.finish(ticket)
+                    // Show intermediate frames from this photo, even during a
+                    // continuous drag. Cache the actual rendered settings so
+                    // comparison/crop geometry and scopes follow the pixels.
+                    if completion != .discard,self.loaded,self.filmstrip.selectedID==itemID,self.sourceURL==source {
                         self.comparisonPhoto=comparison
-                        self.photo=image
-                        if let itemID=itemID,let revision=thumbnailRevision,
-                           self.filmstripThumbnails[itemID,default:FilmstripThumbnail()].renderState.complete(revision) {
+                        if let itemID=itemID {
                             self.previewCache.store(Self.cachedRender(key:key,data:data,response:r),for:itemID)
-                            if let thumb=thumb {self.filmstripThumbnails[itemID,default:FilmstripThumbnail()].preview=thumb}
-                            self.persistSettings()
                         }
-                        self.status=r["preview_format"] as? String=="jpeg_sdr_fallback" ? "HDR unavailable · SDR fallback" : "Encoded preview"
-                        self.acceptSizes(r,exact:false)
+                        self.photo=image
+                        self.refreshMountedPreview()
+                        // If the user moved away and back to the same render
+                        // key, this completed frame already satisfies the
+                        // newest slider position; no redundant encode is needed.
+                        if completion == .latest || self.timingKey==key {
+                            self.previewGate.useCachedFrame()
+                            if let itemID=itemID,let revision=self.filmstripThumbnails[itemID]?.renderState.revision,
+                               self.filmstripThumbnails[itemID,default:FilmstripThumbnail()].renderState.complete(revision) {
+                                if let thumb=thumb {self.filmstripThumbnails[itemID,default:FilmstripThumbnail()].preview=thumb}
+                                self.persistSettings()
+                            }
+                            self.status=r["preview_format"] as? String=="jpeg_sdr_fallback" ? "HDR unavailable · SDR fallback":"Encoded preview"
+                            self.acceptSizes(r,exact:false)
+                        }
                     }
-                    if self.needsRender { self.render() }
+                    // Start only the newest outstanding request, never enqueue
+                    // every slider event or wait for the user to stop dragging.
+                    self.render()
                 }
-            } catch { RunLoop.main.perform(inModes:[.common,.eventTracking]) {
-                self.rendering=false
-                if id==self.generation {
+            } catch {RunLoop.main.perform(inModes:[.common,.eventTracking]) {
+                let completion=self.previewGate.finish(ticket)
+                if completion == .latest,self.loaded,self.filmstrip.selectedID==itemID,self.sourceURL==source {
                     if let itemID=itemID,!FileManager.default.fileExists(atPath:source.path),!self.exporting {
                         self.removeCarouselPhotos([itemID]);return
                     }
                     self.error=error.localizedDescription;self.status="Preview failed";self.sizesPending=false
                     if let itemID=itemID,let revision=thumbnailRevision {self.filmstripThumbnails[itemID,default:FilmstripThumbnail()].renderState.failed(revision)}
                 }
-                if self.needsRender {self.render()}
-            } }
+                self.render()
+            }}
         }
     }
     private struct ExportJob {
@@ -1510,7 +1528,7 @@ final class Model: ObservableObject {
                 self.exporting=false
                 self.startBackgroundPreview()
                 for job in jobs {self.filmstripThumbnails[job.id,default:FilmstripThumbnail()].renderState.exportActivity=nil}
-                if !self.sizesPending && self.status != "Waiting for adjustments to settle…" {
+                if !self.sizesPending {
                     self.status=errors.isEmpty ? (jobs.count==1 ? "Photo saved":"\(outputs.count) photos saved") : "Save failed"
                 }
                 if !errors.isEmpty {self.error=errors.joined(separator:"\n")}
@@ -1940,7 +1958,12 @@ struct ContentView: View {
              m.cropApplyAction={ [weak m, cropSession] in
                  if let crop=cropSession.currentCrop {m?.applyCrop(crop)}
              }
-             m.start();m.installSpaceMonitor();m.installHistoryMonitor();navigation.install();updateOutputNavigation()
+             m.start()
+             m.installSpaceMonitor(referenceAvailable:{[weak referencePhoto,weak m] in
+                 guard let referencePhoto=referencePhoto,let m=m else{return false}
+                 return referencePhoto.photo != nil && !m.cropEditing && (m.imageFullscreen || !referencePhoto.isVisible)
+             })
+             m.installHistoryMonitor();navigation.install();updateOutputNavigation()
          }
          .onDisappear { m.cropApplyAction=nil;m.removeSpaceMonitor();m.removeHistoryMonitor();navigation.remove() }
          .alert("Storage Saver Studio",isPresented:Binding(get:{m.error != nil},set:{if !$0 {m.error=nil}})) { Button("OK"){m.error=nil} } message:{Text(m.error ?? "")}
@@ -2283,7 +2306,7 @@ struct ContentView: View {
                     Label("Reference",systemImage:"rectangle.split.2x1")
                 }.toggleStyle(.button).controlSize(.small).focusEffectDisabled()
                  .disabled(!referencePhoto.canShow || m.cropEditing)
-                 .help(referencePhoto.canShow ? "Show or hide the reference image on the left":"Drop an image onto the left half of the viewer to set a reference")
+                 .help(referencePhoto.canShow ? "Show or hide the reference image on the left · hold ⌃Space when hidden to compare":"Drop an image onto the left half of the viewer to set a reference")
         }.fixedSize(horizontal:true,vertical:false)
     }
     var exportControls:some View {
@@ -2562,7 +2585,6 @@ struct ContentView: View {
         let output=m.outputSizes[m.sizeFormat] ?? 0
         let label=output>0 ? "\(outputFormatLabel) \(m.sizesExact ? "":"≈ ")\(byteLabel(output))" : "\(outputFormatLabel) —"
         let sizeHelp=m.sizesExact ? "Measured output file size":"Estimated output file size"
-        let waiting=m.status.hasPrefix("Waiting for adjustments")
         return HStack(spacing:6) {
             if let url=m.lastOutput {
                 Button {NSWorkspace.shared.open(url)} label:{Text(label)}
@@ -2574,13 +2596,13 @@ struct ContentView: View {
                 Text(label).help(sizeHelp).fixedSize(horizontal:true,vertical:false)
             }
             let rendering=m.sizesPending || m.exporting
-            Circle().fill(rendering ? Color.red : (waiting ? Color.orange:Color.green)).frame(width:10,height:10)
-                .accessibilityLabel(rendering ? "Rendering" : (waiting ? "Waiting for adjustments":"Idle"))
+            Circle().fill(rendering ? Color.red:Color.green).frame(width:10,height:10)
+                .accessibilityLabel(rendering ? "Rendering":"Idle")
         }
     }
     var outputStatusSummary:some View {
         Group {
-            if !m.sizesPending && !m.exporting && m.status != "Encoded preview" && !m.status.hasPrefix("Waiting for adjustments") {
+            if !m.sizesPending && !m.exporting && m.status != "Encoded preview" {
                 Text(m.status).lineLimit(1)
             }
         }
@@ -2708,7 +2730,13 @@ struct ContentView: View {
                         referencePane.frame(width:referenceWidth,height:height)
                             .overlay(alignment:.trailing){Rectangle().fill(Color(white:0.25)).frame(width:1)}
                     }
-                    editedImagePane(image).frame(width:width-referenceWidth,height:height).clipped()
+                    editedImagePane(image)
+                        .overlay {
+                            if m.showsReferenceComparison && !showsReference && !m.cropEditing && referencePhoto.photo != nil {
+                                referencePane
+                            }
+                        }
+                        .frame(width:width-referenceWidth,height:height).clipped()
                 }
                 .frame(width:width,height:height)
                 .contentShape(Rectangle())
@@ -3037,7 +3065,7 @@ struct BaselineEditor: View {
                 draft.toneBezier=nil
             }.controlSize(.small).focusEffectDisabled().fixedSize()
             Spacer(minLength:3)
-            Text("Hover + ↑↓ · Shift coarse · live after 100 ms")
+            Text("Hover + ↑↓ · Shift coarse · live preview")
                 .font(.caption2).foregroundStyle(.secondary).lineLimit(1).minimumScaleFactor(0.65)
         }
     }

@@ -26,7 +26,7 @@ The layered-map button beside Eye appears only when ImageIO can identify auxilia
 
 ## Use
 
-**Reference comparison:** when you drag a photo over the live viewer, the left half is labeled Reference only, and the right half imports to the carousel. Drop a single RAW, JPEG or other supported image on the left to display it beside the edited photo, without adding it to the carousel or affecting edits, scopes or export. The Reference toolbar toggle hides or restores the last reference for the current session; drop another on the left to replace it. Reference images are decoded independently at up to 1440 pixels. Crop and image-only presentation temporarily hide the reference. Settings-file drops and carousel imports remain unchanged.
+**Reference comparison:** when you drag a photo over the live viewer, the left half is labeled Reference only, and the right half imports to the carousel. Drop a single RAW, JPEG or other supported image on the left to display it beside the edited photo, without adding it to the carousel or affecting edits, scopes or export. The Reference toolbar toggle hides or restores the last reference for the current session. With the reference hidden, hold **Control-Space** to temporarily show it in the single live viewer; release Space to restore the edited image. Plain Space and Eye still show the original source; drop another on the left to replace it. Reference images are decoded independently at up to 1440 pixels. Crop and image-only presentation temporarily hide the reference. Settings-file drops and carousel imports remain unchanged.
 
 The native close, minimize and zoom/full-screen buttons share the top toolbar, with no separate title bar. Drag an empty toolbar area to move the window. The app opens maximized to the available desktop area on its current screen, leaving the menu bar and Dock accessible. It stays in the normal macOS Space; ⌘X remains the independent image-only full-screen presentation shortcut.
 
@@ -89,10 +89,10 @@ The native close, minimize and zoom/full-screen buttons share the top toolbar, w
    the first click on a different slider selects it without changing its value;
    dragging during that initial click adjusts it normally. The native thumb tracks each pointer event; model updates are coalesced to 60 Hz and the exact final value is committed on mouse-up. Carousel settings snapshots wait for 200 ms of idle and unchanged preview/thumbnail views skip unnecessary updates.
    Horizontal two-finger scrolling selects and adjusts the slider under the
-   pointer, or the last selected slider when not hovering one. It uses the same 100 ms idle delay as every other adjustment. Up/Down
+   pointer, or the last selected slider when not hovering one. It uses the same single-flight live preview queue as every other adjustment. Up/Down
    navigates sliders.
    The interface remains grayscale apart from the status dot and subtle blue-to-gold Warmth, green-to-magenta Tint, gray-to-coral Saturation and gray-to-teal Vibrance tracks. Individual hue saturation, luminance and rotation tracks update to represent the selected OKLab hue sector; rotation shows its ±60° range. Tonal, detail and encoder controls remain grayscale.
-   Sliders have thin gradient tracks, round thumbs and borderless editable numeric labels; their native AppKit interaction is unchanged. Tab navigation remains active but button and slider focus halos are hidden; editable text fields and actual selections retain their visual cues. The bottom-right status dot is green when idle, orange while waiting for adjustments to settle, and red while rendering; no waiting message is displayed, and the last known output size remains in the preview
+   Sliders have thin gradient tracks, round thumbs and borderless editable numeric labels; their native AppKit interaction is unchanged. Tab navigation remains active but button and slider focus halos are hidden; editable text fields and actual selections retain their visual cues. The bottom-right status dot is green when idle and red while rendering; no waiting message is displayed, and the last known output size remains in the preview
    footer. **Undo / Redo** (⌘Z / ⇧⌘Z)
    remains keyboard-only and restores explicit carousel removals or the previous/next complete editing state, including Basic and
    Advanced settings, graph edits, per-format output configurations and preset selections.
@@ -119,11 +119,7 @@ The native close, minimize and zoom/full-screen buttons share the top toolbar, w
    and preset compilation use independent lower-priority native engine instances
    and queues, so they do not block subsequent previews. Metal compute accelerates Lanczos resizing, tone and RGB curves, relative light, OKLab saturation/hue, detail filtering and HDR pixel generation. Shared reusable buffers avoid unnecessary CPU/GPU copies on Apple Silicon; CPU fallback preserves the same operations when Metal is unavailable (or `SSS_DISABLE_METAL=1` is set). HDR HEIC reuses Core Image contexts and encodes in memory. The filmstrip uses separate low-priority thumbnail and full-size edited-preview workers for queued RAWs; background filmstrip renders yield to batch exports. Switching photos during export does not change the exported source. Preference writes
    coalesce on a utility queue; unchanged preview images are not reassigned
-   to AppKit on each slider update. All slider
-   changes start a render only after 100 uninterrupted milliseconds without another
-   change, including during native slider tracking. The status dot is orange during the debounce and turns red when the
-   render begins;
-   the previous preview stays visible during the debounce. Changing a RAW option redevelops the original.
+   to AppKit on each slider update. Slider changes start a render immediately when the foreground worker is idle, including during native slider tracking. While it renders, only the newest requested state is retained; completed intermediate frames update the viewer, and the next render starts immediately using the latest state. The exact final slider position is rendered without an idle delay. Stale results from a previous photo or an already-satisfied cached state are discarded. The red dot remains visible while rendering. Changing a RAW option redevelops the original.
    **Format** remembers independent JPEG and HEIC configurations: resolution,
    quality, HDR variant, mapping and encoding settings. Choose JPEG (SDR or Ultra HDR) or HEIC
    (8-bit or 10-bit SDR, adaptive HDR or 10-bit PQ HDR) using its format/bit-depth dropdown. Quality (Q10–Q100 in tens) is shown when adjustable, and chroma is shown only for JPEG and SDR HEIC. JPEG-only Opt. and Prog. are hidden in HEIC. HDR HEIC uses the bit depth and chroma of the selected Apple encoder variant.
@@ -138,7 +134,7 @@ The native close, minimize and zoom/full-screen buttons share the top toolbar, w
    (not x265). These settings are saved per output format. Lossless HEVC
    coding does not guarantee lossless RGB if chroma subsampling or
    color conversion occurs. The SDR HEIC bit-depth selector controls both
-   encoded preview and export. Switching formats, HDR variants, and undo/redo follow the same 100 ms trailing-edge render delay. Legacy A/B output favorites migrate by their actual JPEG/HEIC family, retaining the active settings.
+   encoded preview and export. Switching formats, HDR variants, and undo/redo use the same single-flight latest-state rendering queue. Legacy A/B output favorites migrate by their actual JPEG/HEIC family, retaining the active settings.
    The displayed proxy is now the actual selected encoded format at that
    quality, not a separate high-quality JPEG. For smaller export dimensions
    it shrinks to fit. Display HDR depends on the display and macOS. Hold H to temporarily display SDR; releasing H restores the prior HDR Display preference, without changing output settings or rendering again.
