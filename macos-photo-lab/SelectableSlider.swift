@@ -1,7 +1,7 @@
 import AppKit
 
-/// Draw only the slider's appearance; NSSliderCell still owns its native
-/// geometry, keyboard/accessibility actions, and mouse tracking.
+/// Draw only the slider's appearance; NSSliderCell still owns native
+/// geometry and keyboard/accessibility actions.
 final class PhotoAdjustmentSliderCell:NSSliderCell {
     enum Palette:Equatable {
         case neutral,temperature,tint,saturation,vibrance
@@ -128,8 +128,10 @@ final class SliderInputCoalescer {
     deinit {cancel()}
 }
 
-/// Native slider whose initial click selects without jumping. A deliberate
-/// drag on that same mouse-down still adjusts the slider continuously.
+/// Native slider with nonblocking mouse tracking. A first click selects
+/// without jumping; a deliberate drag still edits. Do not enter NSSlider's
+/// nested mouse-down tracking loop, which can postpone preview presentation
+/// until release when the already-selected slider is dragged.
 final class SelectableNSSlider:NSSlider {
     override class var cellClass:AnyClass? {
         get {PhotoAdjustmentSliderCell.self}
@@ -146,28 +148,36 @@ final class SelectableNSSlider:NSSlider {
     private var selectionDragStart:NSPoint?
     private var dragOffset:CGFloat=0
     private var selectionDragActive=false
+    private var dragThreshold:CGFloat=2
 
     override func mouseDown(with event:NSEvent) {
-        selectionDragStart=nil;selectionDragActive=false
+        guard isEnabled else{return}
+        selectionDragActive=false
         isTrackingEdit=true
-        if didSelect?() ?? true {
-            defer {finishTracking()}
-            super.mouseDown(with:event)
-            return
-        }
+        let alreadySelected=didSelect?() ?? true
+        dragThreshold=alreadySelected ? 0.001:2
         let start=convert(event.locationInWindow,from:nil)
         selectionDragStart=start
         let knob=(cell as? NSSliderCell)?.knobRect(flipped:isFlipped) ?? .zero
-        dragOffset=knob.contains(start) ? start.x-knob.midX:0
+        let beganOnKnob=knob.contains(start)
+        dragOffset=beganOnKnob ? start.x-knob.midX:0
+        cell?.isHighlighted=true;needsDisplay=true
+        // Preserve normal selected-slider track clicks, without starting a
+        // modal event loop. Clicking a newly selected row never jumps.
+        if alreadySelected && !beganOnKnob {applyPosition(start)}
     }
 
     override func mouseDragged(with event:NSEvent) {
-        guard let start=selectionDragStart else{super.mouseDragged(with:event);return}
+        guard let start=selectionDragStart,isTrackingEdit else{return}
         let point=convert(event.locationInWindow,from:nil)
         if !selectionDragActive {
-            guard abs(point.x-start.x)>=2 else{return}
+            guard abs(point.x-start.x)>=dragThreshold else{return}
             selectionDragActive=true
         }
+        applyPosition(point)
+    }
+
+    private func applyPosition(_ point:NSPoint) {
         let sliderCell=cell as? NSSliderCell
         let bar=sliderCell?.barRect(flipped:isFlipped) ?? bounds
         let knobWidth=sliderCell?.knobRect(flipped:isFlipped).width ?? 12
@@ -183,16 +193,15 @@ final class SelectableNSSlider:NSSlider {
     }
 
     override func mouseUp(with event:NSEvent) {
-        if selectionDragStart != nil {
-            selectionDragStart=nil;selectionDragActive=false
-            finishTracking()
-            return
-        }
-        super.mouseUp(with:event)
-    }
-
-    private func finishTracking() {
+        guard let start=selectionDragStart,isTrackingEdit else{return}
+        let point=convert(event.locationInWindow,from:nil)
+        // Even if AppKit coalesces the final drag event, commit the exact
+        // release position before flushing the model's coalescer.
+        if selectionDragActive || abs(point.x-start.x)>=dragThreshold {applyPosition(point)}
+        selectionDragStart=nil;selectionDragActive=false
         isTrackingEdit=false
+        cell?.isHighlighted=false;needsDisplay=true
         didFinishTracking?()
     }
+
 }

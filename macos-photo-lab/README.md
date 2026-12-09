@@ -87,12 +87,12 @@ The native close, minimize and zoom/full-screen buttons share the top toolbar, w
    Every slider's individual reset restores its true default only; resets
    do not propagate to neighbors. The last selected slider has a background highlight without an outline;
    the first click on a different slider selects it without changing its value;
-   dragging during that initial click adjusts it normally. The native thumb tracks each pointer event; model updates are coalesced to 60 Hz and the exact final value is committed on mouse-up. Carousel settings snapshots wait for 200 ms of idle and unchanged preview/thumbnail views skip unnecessary updates.
+   dragging during that initial click adjusts it normally. The native thumb tracks each pointer event without entering a blocking mouse-down event loop, even for an already-selected slider; model updates are coalesced to 60 Hz and the exact final value is committed on mouse-up. Carousel settings snapshots wait for 200 ms of idle and unchanged preview/thumbnail views skip unnecessary updates.
    Horizontal two-finger scrolling selects and adjusts the slider under the
    pointer, or the last selected slider when not hovering one. It uses the same single-flight live preview queue as every other adjustment. Up/Down
    navigates sliders.
    The interface remains grayscale apart from the status dot and subtle blue-to-gold Warmth, green-to-magenta Tint, gray-to-coral Saturation and gray-to-teal Vibrance tracks. Select any of the 12 OKLab hue ranges by clicking its colored dot (the selected dot has a white ring). Individual hue saturation, luminance and rotation tracks update to represent the selected OKLab hue sector; rotation shows its ±60° range. Tonal, detail and encoder controls remain grayscale.
-   Sliders have thin gradient tracks, round thumbs and borderless editable numeric labels; their native AppKit interaction is unchanged. Tab navigation remains active but button and slider focus halos are hidden; editable text fields and actual selections retain their visual cues. The bottom-right status dot is green when idle and red while rendering; no waiting message is displayed, and the last known output size remains in the preview
+   Sliders have thin gradient tracks, round thumbs and borderless editable numeric labels; keyboard and accessibility actions remain native AppKit operations. Tab navigation remains active but button and slider focus halos are hidden; editable text fields and actual selections retain their visual cues. The bottom-right status dot is green when idle and red while rendering; no waiting message is displayed, and the last known output size remains in the preview
    footer. **Undo / Redo** (⌘Z / ⇧⌘Z)
    remains keyboard-only and restores explicit carousel removals or the previous/next complete editing state, including Basic and
    Advanced settings, graph edits, per-format output configurations and preset selections.

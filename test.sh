@@ -38,6 +38,6 @@ if [[ "${SSS_HEADLESS_CI:-0}" == 1 ]]; then
 else
   run crop_canvas CropGeometry.swift CropEditor.swift
   run native_preview_view PreviewZoom.swift
-  run selectable_slider SelectableSlider.swift
+  run selectable_slider SelectableSlider.swift PreviewDebouncer.swift PreviewZoom.swift
   run slider_hit_regions SliderHitRegions.swift
 fi

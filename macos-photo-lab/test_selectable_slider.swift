@@ -3,7 +3,8 @@ import AppKit
 @main struct SliderDragTests {
     final class Receiver:NSObject {
         var changes=0
-        @objc func changed(_ slider:NSSlider){changes+=1}
+        var onChange:((Double)->Void)?
+        @objc func changed(_ slider:NSSlider){changes+=1;onChange?(slider.doubleValue)}
     }
     static func main() {
         _=NSApplication.shared
@@ -65,6 +66,66 @@ import AppKit
         while Date()<until {_=RunLoop.main.run(mode:.eventTracking,before:until)}
         precondition(values==[0,99,100,101],"Trailing value must publish during native tracking")
         gate.cancel()
+        // Exercise the already-selected slider path too. Previously this
+        // entered NSSlider's blocking mouseDown tracking loop; completed
+        // previews could not be reliably presented until release.
+        let preview=ZoomablePreviewView(frame:CGRect(x:0,y:0,width:180,height:100))
+        let previewController=PreviewZoomController()
+        previewController.attach(preview)
+        let reference=NSImage(size:NSSize(width:180,height:100))
+        let id=UUID()
+        var live=LatestPreviewGate()
+        var latest=slider.doubleValue,displayed:[Double]=[]
+        var concurrent=0,maxConcurrent=0
+        let worker=DispatchQueue(label:"test.native-slider-preview")
+        let input=SliderInputCoalescer()
+        func startPreview() {
+            guard let ticket=live.begin() else{return}
+            let value=latest
+            concurrent+=1;maxConcurrent=max(maxConcurrent,concurrent)
+            worker.asyncAfter(deadline:.now()+0.025) {
+                RunLoop.main.perform(inModes:[.common,.eventTracking]) {
+                    MainActor.assumeIsolated {
+                        concurrent-=1
+                        if live.finish(ticket) != .discard {
+                            let frame=NSImage(size:NSSize(width:180,height:100))
+                            preview.update(image:frame,hdr:false,reference:reference,source:id)
+                            displayed.append(value)
+                        }
+                        startPreview()
+                    }
+                }
+            }
+        }
+        receiver.onChange={value in
+            input.submit(value){next in
+                latest=next;live.request();startPreview()
+            }
+        }
+        slider.didFinishTracking={input.flush();finished+=1}
+        func pump(_ seconds:Double) {
+            let deadline=Date().addingTimeInterval(seconds)
+            while Date()<deadline {_=RunLoop.main.run(mode:.default,before:deadline)}
+        }
+        precondition(selected)
+        let knob=(slider.cell as! NSSliderCell).knobRect(flipped:slider.isFlipped)
+        slider.mouseDown(with:event(.leftMouseDown,knob.midX))
+        precondition(slider.isTrackingEdit,"Selected slider mouseDown must return without mouseUp")
+        for x in stride(from:160,through:40,by:-10) {
+            slider.mouseDragged(with:event(.leftMouseDragged,CGFloat(x)))
+            pump(0.025)
+        }
+        precondition(slider.isTrackingEdit && displayed.count>1 && preview.displayImage != nil,
+                     "Native selected-slider drag must present multiple previews before mouse-up")
+        slider.mouseUp(with:event(.leftMouseUp,25))
+        let exact=slider.doubleValue
+        let finalDeadline=Date().addingTimeInterval(1)
+        while Date()<finalDeadline && (live.inFlight != nil || live.pending != nil) {pump(0.01)}
+        precondition(!slider.isTrackingEdit && finished==3 && maxConcurrent==1)
+        precondition(displayed.last==exact && latest==exact && live.inFlight==nil && live.pending==nil,
+                     "The final mouse-up position must be rendered exactly")
+        receiver.onChange=nil;input.cancel()
+        print("Nonblocking selected-slider dragging presents intermediate native frames and renders the exact final position")
         print("Custom slider style, first-click drag and coalesced model updates with exact final value verified")
     }
 }
