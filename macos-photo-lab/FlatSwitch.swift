@@ -1,0 +1,42 @@
+import SwiftUI
+
+/// A compact, matte switch with a stationary track and an immediate thumb
+/// position change. No system switch material or transition is used to draw it.
+struct FlatSwitch: View {
+    let title: String
+    @Binding var isOn: Bool
+    @Environment(\.isEnabled) private var isEnabled
+
+    var body: some View {
+        Button {
+            var transaction = Transaction(animation: nil)
+            transaction.disablesAnimations = true
+            withTransaction(transaction) { isOn.toggle() }
+        } label: {
+            Capsule()
+                .fill(Color(white: isOn ? 0.48 : 0.18))
+                .overlay { Capsule().strokeBorder(Color.white.opacity(0.12), lineWidth: 1) }
+                .overlay(alignment: isOn ? .trailing : .leading) {
+                    Circle()
+                        .fill(Color(white: isOn ? 0.95 : 0.72))
+                        .frame(width: 12, height: 12)
+                        .padding(.horizontal, 2)
+                }
+                .frame(width: 30, height: 16)
+                .opacity(isEnabled ? 1 : 0.45)
+                .frame(width: 32, height: 22)
+                .contentShape(Rectangle())
+                .transaction {
+                    $0.animation = nil
+                    $0.disablesAnimations = true
+                }
+        }
+        .buttonStyle(.plain)
+        .focusEffectDisabled()
+        // Keep native switch semantics and the same binding for VoiceOver,
+        // without using the native glass switch for visual presentation.
+        .accessibilityRepresentation {
+            Toggle(title, isOn: $isOn).toggleStyle(.switch)
+        }
+    }
+}

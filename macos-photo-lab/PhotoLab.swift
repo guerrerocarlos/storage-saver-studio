@@ -3742,8 +3742,8 @@ struct BaselineEditor: View {
     }
     private var header:some View {
         HStack(spacing:6) {
-            Toggle("Enable Curves",isOn:$enabled)
-                .labelsHidden().toggleStyle(.switch).controlSize(.small).focusEffectDisabled().pointingCursor()
+            FlatSwitch(title:"Enable Curves",isOn:$enabled)
+                .pointingCursor()
                 .help("Enable or bypass the luminance curve and RGB coefficients without losing their values.")
             modelPicker.frame(maxWidth:155)
             Spacer(minLength:2)
