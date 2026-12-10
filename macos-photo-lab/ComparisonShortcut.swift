@@ -26,3 +26,30 @@ struct HDRDisplayShortcut {
     mutating func keyUp() {held.keyUp()}
     mutating func cancel() {held.cancel()}
 }
+
+/// The user's permanent preference is independent from temporary processing
+/// and comparison. The encoded view is never selected for stale bytes.
+enum PhotoPreviewMode:String,Equatable {
+    case original,adjustments,encoded
+}
+struct PhotoPreviewSelection:Equatable {
+    private(set) var preferred:PhotoPreviewMode
+    private(set) var encodedReady=false
+    private(set) var originalPinned=false
+    init(preferred:PhotoPreviewMode = .encoded) {
+        self.preferred=preferred == .adjustments ? .adjustments:.encoded
+    }
+    var visible:PhotoPreviewMode {
+        if originalPinned {return .original}
+        return preferred == .encoded && encodedReady ? .encoded:.adjustments
+    }
+    mutating func select(_ mode:PhotoPreviewMode) {
+        originalPinned=mode == .original
+        if !originalPinned {preferred=mode}
+    }
+    mutating func beginAdjustment() {
+        encodedReady=false
+        originalPinned=false
+    }
+    mutating func acceptEncoded(_ valid:Bool) {encodedReady=valid}
+}

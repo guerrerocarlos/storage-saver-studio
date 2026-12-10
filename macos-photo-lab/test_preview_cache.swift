@@ -14,6 +14,7 @@ import CoreGraphics
         cache.store(render(1,1),for:a)
         cache.store(render(2,2),for:b)
         for _ in 0..<10 {
+            precondition(cache.matching(a,key:1)?.id != cache.matching(a,key:1)?.encodedID)
             precondition(cache.matching(a,key:1)?.data==Data([1]))
             precondition(cache.matching(b,key:2)?.data==Data([2]))
         }

@@ -27,6 +27,7 @@ struct PreviewCache<Key:Equatable> {
         let previewMS:Int?
         var encodeMS:Int?
         var comparison:Comparison?=nil
+        let encodedID=UUID()
         var display:CGImage?=nil
         var sdrDisplay:CGImage?=nil
         var byteCost:Int {data.count+(display.map{$0.bytesPerRow*$0.height} ?? 0)+(sdrDisplay.map{$0.bytesPerRow*$0.height} ?? 0)}

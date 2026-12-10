@@ -136,6 +136,18 @@ import Darwin
                 throw error
             }
             precondition(actual==format)
+            let readback=try NativePipeline.decodeEncodedPreview(bytes,format:format)
+            precondition(readback.image.width==320 && readback.image.height==240 && readback.sdr.width==320 && readback.sdr.height==240)
+            if format=="jpeg_hdr" || format=="heic_adaptive" || format=="heic_pq" {
+                let ci=CIImage(cgImage:readback.image)
+                let ctx=CIContext(options:[.workingColorSpace:NativePipeline.linear])
+                var rgba=[Float](repeating:0,count:320*240*4)
+                rgba.withUnsafeMutableBytes{ctx.render(ci,toBitmap:$0.baseAddress!,rowBytes:320*16,bounds:ci.extent,format:.RGBAf,colorSpace:NativePipeline.linear)}
+                let peak=stride(from:0,to:rgba.count,by:4).map{max(rgba[$0],rgba[$0+1],rgba[$0+2])}.max() ?? 0
+                print("Encoded preview readback \(format) peak \(peak)")
+                precondition(peak>1,"The decoded encoded preview must retain genuine HDR")
+            } else {precondition(readback.image===readback.sdr)}
+
             if format=="jpeg_hdr",pl_metal_available() != 0 {precondition(pl_metal_dispatch_count()>before,"HDR generation must execute on Metal")}
             guard let src=CGImageSourceCreateWithData(bytes as CFData,nil),
                   let props=CGImageSourceCopyPropertiesAtIndex(src,0,nil) as? [String:Any] else{fatalError("Unreadable "+format)}

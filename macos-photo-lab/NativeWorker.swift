@@ -139,6 +139,24 @@ enum NativePipeline {
               let image=CGImage(width:p.width,height:p.height,bitsPerComponent:8,bitsPerPixel:24,bytesPerRow:p.width*3,space:srgb,bitmapInfo:CGBitmapInfo(rawValue:CGImageAlphaInfo.none.rawValue),provider:provider,decode:nil,shouldInterpolate:true,intent:.defaultIntent) else{throw nativeFailure("Cannot create original proxy")}
         return image
     }
+    /// Decode the exact compressed proxy bytes, not the pre-encode pixels.
+    /// Request an actual SDR base and a genuine HDR rendition separately.
+    static func decodeEncodedPreview(_ data:Data,format:String)throws->LiveDisplayFrame {
+        guard let source=CGImageSourceCreateWithData(data as CFData,nil),
+              let sdr=CGImageSourceCreateImageAtIndex(source,0,[
+                kCGImageSourceShouldCacheImmediately:true,
+                kCGImageSourceDecodeRequest:kCGImageSourceDecodeToSDR
+              ] as CFDictionary) else{throw nativeFailure("Cannot decode encoded preview")}
+        let hdr=["jpeg_hdr","heic_adaptive","heic_pq"].contains(format)
+        if !hdr {return .init(image:sdr,sdr:sdr)}
+        guard let expanded=CGImageSourceCreateImageAtIndex(source,0,[
+            kCGImageSourceShouldCacheImmediately:true,
+            kCGImageSourceDecodeRequest:kCGImageSourceDecodeToHDR
+        ] as CFDictionary),expanded.width==sdr.width,expanded.height==sdr.height else {
+            throw nativeFailure("Cannot decode HDR encoded preview")
+        }
+        return .init(image:expanded,sdr:sdr)
+    }
     static func neutral(_ p:NativePixels,gammaEncode:Bool=true)throws->Data {
         let image=try bitmap(p,gammaEncode:gammaEncode)
         let output=NSMutableData()
