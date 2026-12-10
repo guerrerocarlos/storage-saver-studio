@@ -181,10 +181,11 @@ final class Model: ObservableObject {
             return
         }
     }
-    private func syncSelectedEdits(before:EditState,after:EditState,replace:Bool=false) {
+    private func syncSelectedEdits(before:EditState,after:EditState,replace:Bool=false,transform:((EditState)->EditState)?=nil) {
         guard historyEnabled,filmstrip.selectedIDs.count>1,replace || before != after else{return}
         let changed=filmstrip.updateSelectedOthers(inheriting:before,at:ProcessInfo.processInfo.systemUptime,
             tracking:NSEvent.pressedMouseButtons & 1 != 0) {target in
+            if let transform=transform{return transform(target)}
             if replace {return after}
             var next=target
             next.controls.applyChanges(from:before.controls,to:after.controls)
@@ -215,18 +216,38 @@ final class Model: ObservableObject {
         NSPasteboard.general.setData(data,forType:Self.settingsPasteboardType)
         // The native type is lossless; plain text contains only changes from
         // versioned neutral defaults, no duplicated preset or provenance.
-        let portable=(try? CompactPhotoSettings.encode(snapshot)) ?? data
+        let calibration=AutoExposureCalibration(target:autoExposureTarget,highlightCeiling:autoExposureHighlightCeiling)
+        let portable=(try? CompactPhotoSettings.encode(snapshot,calibration:calibration)) ?? data
         if let text=String(data:portable,encoding:.utf8) {NSPasteboard.general.setString(text,forType:.string)}
     }
-    func pastePhotoSettings() {
-        guard var snapshot=clipboardSettings() else{return}
-        snapshot.advanced.migrateCurves()
-        snapshot.advanced.syncFavorites(hdrStrength:snapshot.controls.hdr)
-        atomicEdit(replaceSelected:true) {
-            controls=snapshot.controls;advanced=snapshot.advanced
-            activeSavedProfile=UnsavedSettings.selectionID
-            editTouched=snapshot.editTouched;curvesTouched=snapshot.curvesTouched
+    func pastePhotoSettings(mergeOnly:Bool=false) {
+        guard let full=clipboardSettings() else{return}
+        let text=NSPasteboard.general.string(forType:.string)?.data(using:.utf8)
+        let compact=text.flatMap{(try? CompactPhotoSettings.decode($0)) != nil ? $0:nil}
+        let calibration=AutoExposureCalibration(target:autoExposureTarget,highlightCeiling:autoExposureHighlightCeiling)
+        // Native and legacy full snapshots can be reduced to their explicit
+        // non-default values; sparse text retains explicitly written zeros.
+        let patch=compact ?? (try? CompactPhotoSettings.encode(full))
+        let transform:(EditState)->EditState={target in
+            var snapshot=full
+            if mergeOnly {
+                let base=UnsavedSettings(controls:target.controls,advanced:target.advanced,editTouched:target.editTouched,curvesTouched:target.curvesTouched)
+                guard let patch=patch,let merged=try? CompactPhotoSettings.decode(patch,onto:base) else{return target}
+                snapshot=merged
+            }
+            snapshot.advanced.migrateCurves()
+            snapshot.advanced.syncFavorites(hdrStrength:snapshot.controls.hdr)
+            return EditState(controls:snapshot.controls,advanced:snapshot.advanced,profile:UnsavedSettings.selectionID,editTouched:snapshot.editTouched,curvesTouched:snapshot.curvesTouched)
+        }
+        let next=transform(editState)
+        atomicEdit(replaceSelected:true,transformSelected:transform) {
+            controls=next.controls;advanced=next.advanced
+            activeSavedProfile=next.profile
+            editTouched=next.editTouched;curvesTouched=next.curvesTouched
             UserDefaults.standard.set(UnsavedSettings.selectionID.uuidString,forKey:"savedProfileID")
+        }
+        if let compact=compact,let newCalibration=try? CompactPhotoSettings.calibration(compact,onto:mergeOnly ? calibration:AutoExposureCalibration()) {
+            autoExposureTarget=newCalibration.target;autoExposureHighlightCeiling=newCalibration.highlightCeiling
         }
         historyRevision+=1
     }
@@ -631,12 +652,12 @@ final class Model: ObservableObject {
         history.record(before,after:editState,at:ProcessInfo.processInfo.systemUptime,tracking:NSEvent.pressedMouseButtons & 1 != 0)
         publishHistoryAvailability()
     }
-    private func atomicEdit(replaceSelected:Bool=false,_ action:()->Void) {
+    private func atomicEdit(replaceSelected:Bool=false,transformSelected:((EditState)->EditState)?=nil,_ action:()->Void) {
         let before=editState
         historyBoundary();applyingHistory=true
         action()
         applyingHistory=false;recordEdit(before);historyBoundary()
-        syncSelectedEdits(before:before,after:editState,replace:replaceSelected)
+        syncSelectedEdits(before:before,after:editState,replace:replaceSelected,transform:transformSelected)
         persistSettings()
     }
     private func restoreEdit(_ state:EditState) {
@@ -720,11 +741,12 @@ final class Model: ObservableObject {
                     if !event.isARepeat {self.toggleImageFullscreen()}
                     return nil
                 }
-                if modifiers == .command,let key=event.charactersIgnoringModifiers?.lowercased(),
+                if modifiers == .command || modifiers == [.command,.shift],
+                   let key=event.charactersIgnoringModifiers?.lowercased(),
                    ["c","v"].contains(key),!self.filmstrip.entries.isEmpty {
                     if let responder=NSApp.keyWindow?.firstResponder as? NSTextView,responder.isEditable{return event}
-                    if key=="c" {self.copyPhotoSettings();return nil}
-                    if self.canPastePhotoSettings {self.pastePhotoSettings();return nil}
+                    if key=="c" && modifiers == .command {self.copyPhotoSettings();return nil}
+                    if key=="v",self.canPastePhotoSettings {self.pastePhotoSettings(mergeOnly:modifiers.contains(.shift));return nil}
                 }
                 if event.charactersIgnoringModifiers?.lowercased()=="a",modifiers == .command,
                    !self.filmstrip.entries.isEmpty {
@@ -1492,14 +1514,15 @@ final class Model: ObservableObject {
         }
     }
     func resetAll() {
-        atomicEdit(replaceSelected:true) {
-            controls=Controls()
-            advanced=AdvancedSettings.defaults
-            activeSavedProfile=SavedSettings.defaultID
+        let transform:(EditState)->EditState={$0.resettingAdjustments(profile:SavedSettings.defaultID)}
+        let next=transform(editState)
+        atomicEdit(replaceSelected:true,transformSelected:transform) {
+            controls=next.controls;advanced=next.advanced
+            activeSavedProfile=next.profile
             editTouched=false;curvesTouched=false
             UserDefaults.standard.set(SavedSettings.defaultID.uuidString,forKey:"savedProfileID")
         }
-        profileMessage="Reset to defaults"
+        profileMessage="Adjustments reset; output and HDR retained"
     }
     func schedule() {
         guard loaded else{return}
@@ -3415,6 +3438,8 @@ struct StorageSaverStudioCommands:Commands {
             Button("Copy Photo Settings") {model?.copyPhotoSettings()}
                 .disabled(model?.filmstrip.entries.isEmpty != false)
             Button("Paste Photo Settings") {model?.pastePhotoSettings()}
+                .disabled(model?.filmstrip.entries.isEmpty != false)
+            Button("Paste Changed Photo Settings (⇧⌘V)") {model?.pastePhotoSettings(mergeOnly:true)}
                 .disabled(model?.filmstrip.entries.isEmpty != false)
         }
         CommandGroup(after:.importExport) {

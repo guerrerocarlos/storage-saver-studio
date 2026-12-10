@@ -74,7 +74,48 @@ import Foundation
         precondition(neutralDecoded==neutral)
         let neutralJSON=try JSONSerialization.jsonObject(with:neutralEncoded) as! [String:Any]
         precondition(neutralJSON.count==1)
-        print("Compact clipboard defaults, inactive codec, curves and exact round trips verified")
+        // Sparse merge keeps every omitted value on the destination, including
+        // explicit zero when someone enters it in a hand-written patch.
+        var destination=complex
+        destination.controls.exposure=1.2;destination.controls.shadows=0.83
+        destination.advanced.jpegQuality=90
+        destination.advanced.outputFormat="jpeg_sdr"
+        destination.advanced.syncFavorites(hdrStrength:destination.controls.hdr)
+        let sparse=Data(#"{"photo_settings_version":2,"controls":{"exposure":0,"vibrance":0.4},"advanced":{"rawEV":0.25}}"#.utf8)
+        let merged=try CompactPhotoSettings.decode(sparse,onto:destination)
+        precondition(merged.controls.exposure==0 && merged.controls.vibrance==0.4 && merged.controls.shadows==0.83)
+        precondition(merged.advanced.rawEV==0.25 && merged.advanced.jpegQuality==90 && merged.advanced.outputSelection=="jpeg_sdr")
+        precondition(merged.advanced.defaultToneOut==destination.advanced.defaultToneOut && merged.advanced.formatFavorites?["HEIC"]==destination.advanced.formatFavorites?["HEIC"])
+        let replaced=try CompactPhotoSettings.decode(sparse)
+        precondition(replaced.controls.shadows==0 && replaced.advanced.jpegQuality==40 && replaced.advanced.outputSelection=="jpeg_hdr")
+        var calibration=AutoExposureCalibration();calibration.target=0.0625
+        let portableCalibration=try CompactPhotoSettings.encode(changed,calibration:calibration)
+        let calJSON=try JSONSerialization.jsonObject(with:portableCalibration) as! [String:Any]
+        precondition((calJSON["auto_exposure"] as? [String:Any])?.keys.sorted()==["target"])
+        let decodedCal=try CompactPhotoSettings.calibration(portableCalibration)
+        precondition(decodedCal==calibration)
+        let fullTarget=AutoExposureCalibration(target:0.1,highlightCeiling:0.98)
+        let mergedCal=try CompactPhotoSettings.calibration(portableCalibration,onto:fullTarget)
+        precondition(mergedCal.target==0.0625 && mergedCal.highlightCeiling==0.98)
+        let invalidCal=Data(#"{"photo_settings_version":2,"auto_exposure":{"target":1}}"#.utf8)
+        precondition((try? CompactPhotoSettings.calibration(invalidCal))==nil)
+        // Reset only adjustments, preserving ALL output/HDR choices per photo.
+        for format in ["jpeg_sdr","jpeg_hdr","heic_sdr","heic_adaptive","heic_pq"] {
+            var edits=destination.advanced
+            edits.outputFormat=format;edits.headroom=7.5;edits.mapQuality=64
+            edits.minContentBoost=1.1;edits.maxContentBoost=3
+            var controls=destination.controls;controls.hdr=0.4
+            edits.syncFavorites(hdrStrength:controls.hdr)
+            let inactiveFamily=edits.outputFamily=="JPEG" ? "HEIC":"JPEG"
+            edits.formatFavorites?[inactiveFamily]?.mapGamma=1.5
+            let current=PhotoEditState(controls:controls,advanced:edits,profile:nil,editTouched:true,curvesTouched:true)
+            let reset=current.resettingAdjustments(profile:nil)
+            precondition(reset.controls.editMatches(Controls()) && reset.controls.hdr==0.4)
+            precondition(reset.advanced.editMatches(.defaults) && reset.advanced.curvesMatch(.defaults))
+            precondition(reset.advanced.outputSelection==format && reset.advanced.formatFavorites==edits.formatFavorites)
+            precondition(OutputFavorite(reset.advanced,hdrStrength:reset.controls.hdr)==OutputFavorite(edits,hdrStrength:controls.hdr))
+        }
+        print("Compact clipboard defaults, sparse merges, calibration, HDR-independent reset and exact round trips verified")
         let sidecar=try JSONSerialization.data(withJSONObject:["photo_lab_sidecar_version":1,"editor_settings":editor])
         let decoded=try JSONDecoder().decode(PhotoLabSidecar.self,from:sidecar)
         precondition(decoded.photoLabSidecarVersion==1 && decoded.editorSettings==unsaved)

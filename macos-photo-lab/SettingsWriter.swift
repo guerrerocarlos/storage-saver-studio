@@ -8,6 +8,16 @@ struct PhotoEditState:Codable,Equatable {
     var profile:UUID?
     var editTouched:Bool
     var curvesTouched:Bool
+    /// Reset creative and RAW adjustments without changing the output recipe
+    /// or either format's independent HDR/encoding configuration.
+    func resettingAdjustments(profile:UUID?)->Self {
+        var c=Controls();c.hdr=controls.hdr
+        var a=AdvancedSettings.defaults
+        OutputFavorite(advanced,hdrStrength:controls.hdr).restore(&a)
+        a.formatFavorites=advanced.formatFavorites
+        a.syncFavorites(hdrStrength:c.hdr)
+        return Self(controls:c,advanced:a,profile:profile,editTouched:false,curvesTouched:false)
+    }
     /// Already-developed sources start neutral, preserving compression and
     /// resolution settings rather than applying the previous RAW look.
     var compressionDefaults:Self {
@@ -169,6 +179,12 @@ struct SharedPhotoSettings:Decodable {
 // v2 plain-text clipboard: a sparse, reversible diff from neutral Studio
 // defaults. Native clipboard data remains the complete original snapshot.
 // Keep these v2 defaults stable if new application defaults are introduced.
+struct AutoExposureCalibration:Codable,Equatable {
+    var target=0.0325
+    var highlightCeiling=1.2
+    var valid:Bool {target.isFinite && highlightCeiling.isFinite && (0.005...0.25).contains(target) && (0.8...1.5).contains(highlightCeiling)}
+}
+
 enum CompactPhotoSettings {
     private static func object<T:Encodable>(_ value:T)throws->[String:Any] {
         guard let result=try JSONSerialization.jsonObject(with:JSONEncoder().encode(value)) as? [String:Any] else {
@@ -200,7 +216,7 @@ enum CompactPhotoSettings {
         }
         return result
     }
-    static func encode(_ snapshot:UnsavedSettings)throws->Data {
+    static func encode(_ snapshot:UnsavedSettings,calibration:AutoExposureCalibration=AutoExposureCalibration())throws->Data {
         let normalized=UnsavedSettings(controls:snapshot.controls,advanced:snapshot.advanced,editTouched:snapshot.editTouched,curvesTouched:snapshot.curvesTouched)
         var current=try object(normalized),base=try defaults()
         // The selected codec's favorite duplicates the top-level values;
@@ -224,20 +240,39 @@ enum CompactPhotoSettings {
             base[key]=inferred
         }
         var compact=diff(current,from:base)
+        let calibrationDiff=diff(try object(calibration),from:try object(AutoExposureCalibration()))
+        if !calibrationDiff.isEmpty {compact["auto_exposure"]=calibrationDiff}
         compact["photo_settings_version"]=2
         return try JSONSerialization.data(withJSONObject:compact,options:[.prettyPrinted,.sortedKeys])
     }
-    static func decode(_ data:Data)throws->UnsavedSettings {
+    private static func changes(_ data:Data)throws->[String:Any] {
         guard var changes=try JSONSerialization.jsonObject(with:data) as? [String:Any],
               changes.removeValue(forKey:"photo_settings_version") as? Int==2,
-              Set(changes.keys).isSubset(of:["controls","advanced","editTouched","curvesTouched"]) else {
+              Set(changes.keys).isSubset(of:["controls","advanced","editTouched","curvesTouched","auto_exposure"]) else {
             throw CocoaError(.coderInvalidValue)
         }
-        let expanded=merge(changes,into:try defaults())
-        // Derive normal indicators only after the full settings are decoded.
+        return changes
+    }
+    static func calibration(_ data:Data,onto base:AutoExposureCalibration=AutoExposureCalibration())throws->AutoExposureCalibration {
+        let changes=try changes(data)
+        guard let raw=changes["auto_exposure"] else{return base}
+        guard let patch=raw as? [String:Any],Set(patch.keys).isSubset(of:["target","highlightCeiling"]) else{throw CocoaError(.coderInvalidValue)}
+        let decoded=try JSONDecoder().decode(AutoExposureCalibration.self,from:JSONSerialization.data(withJSONObject:merge(patch,into:try object(base))))
+        guard decoded.valid else{throw CocoaError(.coderInvalidValue)}
+        return decoded
+    }
+    static func decode(_ data:Data,onto destination:UnsavedSettings?=nil)throws->UnsavedSettings {
+        var changes=try changes(data)
+        // Reject invalid calibration even when only the photo snapshot is read.
+        _=try calibration(data)
+        changes.removeValue(forKey:"auto_exposure")
+        let base=try destination.map{try object($0)} ?? defaults()
+        let expanded=merge(changes,into:base)
         var snapshot=try JSONDecoder().decode(UnsavedSettings.self,from:JSONSerialization.data(withJSONObject:expanded))
         snapshot.advanced.syncFavorites(hdrStrength:snapshot.controls.hdr)
-        if changes["editTouched"]==nil {snapshot.editTouched=snapshot.advanced.hasEditAdjustments(snapshot.controls)}
+        if changes["editTouched"]==nil {
+            snapshot.editTouched=snapshot.advanced.hasEditAdjustments(snapshot.controls)
+        }
         if changes["curvesTouched"]==nil {snapshot.curvesTouched = !snapshot.advanced.curvesMatch(.defaults)}
         return snapshot
     }
