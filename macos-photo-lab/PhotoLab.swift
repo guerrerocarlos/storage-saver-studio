@@ -3496,13 +3496,13 @@ struct ContentView: View {
             if let adjustment {
                 HStack(spacing:6) {
                     Label(title,systemImage:icon).font(.caption2.weight(.semibold)).foregroundStyle(.primary)
+                    Spacer(minLength:0)
                     FlatSwitch(title:"Enable \(adjustment.name)",isOn:Binding(
                         get:{m.advanced.sectionEnabled(adjustment)},
                         set:{m.advanced.setSectionEnabled(adjustment,$0)}),compact:true)
                         .disabled(!m.advanced.areAdjustmentsEnabled)
                         .pointingCursor(allowed:m.advanced.areAdjustmentsEnabled)
                         .help("Enable or bypass \(adjustment.name) without losing its values.")
-                    Spacer(minLength:0)
                 }.frame(minHeight:16)
                 content().opacity(m.advanced.sectionApplied(adjustment) ? 1:0.65)
             } else {
