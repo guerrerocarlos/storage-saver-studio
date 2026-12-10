@@ -34,6 +34,47 @@ import Foundation
         let portable=try JSONSerialization.data(withJSONObject:["photo_settings_version":1,"editor_settings":editor,"pipeline_preset":["output_selection":"jpeg_sdr"]])
         let shared=try JSONDecoder().decode(SharedPhotoSettings.self,from:portable)
         precondition(shared.editor_settings==unsaved)
+        let compact=try CompactPhotoSettings.encode(unsaved)
+        let compactDecoded=try CompactPhotoSettings.decode(compact)
+        precondition(compactDecoded==unsaved)
+        let compactJSON=try JSONSerialization.jsonObject(with:compact) as! [String:Any]
+        precondition(compactJSON["pipeline_preset"]==nil && compactJSON["editTouched"]==nil)
+        precondition((compactJSON["advanced"] as? [String:Any])?.keys.sorted()==["jpegQuality"])
+        var changed=unsaved
+        changed.advanced.outputFormat="jpeg_sdr"
+        changed.advanced.rawEV=0.44280133928571441
+        changed.controls.exposure=0.3845159774436091
+        changed.controls.vibrance=0.52080151550751885
+        changed.advanced.syncFavorites(hdrStrength:changed.controls.hdr)
+        let compactChanged=try CompactPhotoSettings.encode(changed)
+        let changedDecoded=try CompactPhotoSettings.decode(compactChanged)
+        precondition(changedDecoded==changed)
+        let changedJSON=try JSONSerialization.jsonObject(with:compactChanged) as! [String:Any]
+        let advancedDiff=changedJSON["advanced"] as! [String:Any]
+        precondition(Set(advancedDiff.keys)==Set(["jpegQuality","outputFormat","rawEV"]))
+        var complex=changed
+        complex.advanced.defaultToneIn=[0,0.3,1];complex.advanced.defaultToneOut=[0,0.4,1]
+        complex.advanced.hueSaturation[3]=0.2
+        complex.advanced.formatFavorites?["HEIC"]?.heicQuality=90
+        complex.advanced.formatFavorites?["HEIC"]?.hdrStrength=0.7
+        complex.curvesTouched=true
+        let complexEncoded=try CompactPhotoSettings.encode(complex)
+        let complexDecoded=try CompactPhotoSettings.decode(complexEncoded)
+        precondition(complexDecoded==complex)
+        var heic=complex
+        _=heic.advanced.switchFamily("HEIC",hdrStrength:heic.controls.hdr)
+        heic.advanced.heicBitDepth=8
+        heic.advanced.outputFormat="heic_sdr"
+        heic.advanced.syncFavorites(hdrStrength:heic.controls.hdr)
+        let heicDecoded=try CompactPhotoSettings.decode(CompactPhotoSettings.encode(heic))
+        precondition(heicDecoded==heic,"Active HEIC and changed inactive JPEG must round trip")
+        let neutral=UnsavedSettings(controls:Controls(),advanced:.defaults,editTouched:false,curvesTouched:false)
+        let neutralEncoded=try CompactPhotoSettings.encode(neutral)
+        let neutralDecoded=try CompactPhotoSettings.decode(neutralEncoded)
+        precondition(neutralDecoded==neutral)
+        let neutralJSON=try JSONSerialization.jsonObject(with:neutralEncoded) as! [String:Any]
+        precondition(neutralJSON.count==1)
+        print("Compact clipboard defaults, inactive codec, curves and exact round trips verified")
         let sidecar=try JSONSerialization.data(withJSONObject:["photo_lab_sidecar_version":1,"editor_settings":editor])
         let decoded=try JSONDecoder().decode(PhotoLabSidecar.self,from:sidecar)
         precondition(decoded.photoLabSidecarVersion==1 && decoded.editorSettings==unsaved)

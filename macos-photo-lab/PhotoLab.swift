@@ -203,7 +203,8 @@ final class Model: ObservableObject {
         let decoder=JSONDecoder()
         if let data=board.data(forType:Self.settingsPasteboardType),let snapshot=try? decoder.decode(UnsavedSettings.self,from:data){return snapshot}
         guard let text=board.string(forType:.string),let data=text.data(using:.utf8) else{return nil}
-        return (try? decoder.decode(SharedPhotoSettings.self,from:data))?.editor_settings
+        return (try? CompactPhotoSettings.decode(data))
+            ?? (try? decoder.decode(SharedPhotoSettings.self,from:data))?.editor_settings
             ?? (try? decoder.decode(UnsavedSettings.self,from:data))
     }
     var canPastePhotoSettings:Bool {clipboardSettings() != nil}
@@ -212,15 +213,10 @@ final class Model: ObservableObject {
         guard let data=try? JSONEncoder().encode(snapshot) else{return}
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setData(data,forType:Self.settingsPasteboardType)
-        // Publish portable, source-free JSON as well as the native type.
-        if let baseline=try? NativePipeline.loadBaseline(),
-           let editor=try? JSONSerialization.jsonObject(with:data),
-           let portable=try? JSONSerialization.data(withJSONObject:[
-            "photo_settings_version":1,"editor_settings":editor,
-            "pipeline_preset":NativePipeline.preset(settings:controls.dictionary,advanced:advanced.dictionary,baseline:baseline,renderedSource:sourceURL.map{NativePipeline.isJPEGSource($0)} ?? false)
-           ],options:[.prettyPrinted,.sortedKeys]),let text=String(data:portable,encoding:.utf8) {
-            NSPasteboard.general.setString(text,forType:.string)
-        } else if let text=String(data:data,encoding:.utf8) {NSPasteboard.general.setString(text,forType:.string)}
+        // The native type is lossless; plain text contains only changes from
+        // versioned neutral defaults, no duplicated preset or provenance.
+        let portable=(try? CompactPhotoSettings.encode(snapshot)) ?? data
+        if let text=String(data:portable,encoding:.utf8) {NSPasteboard.general.setString(text,forType:.string)}
     }
     func pastePhotoSettings() {
         guard var snapshot=clipboardSettings() else{return}

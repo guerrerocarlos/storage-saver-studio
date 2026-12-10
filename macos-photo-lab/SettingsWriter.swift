@@ -160,7 +160,85 @@ final class SettingsWriter {
     func flush() {queue.sync {}}
 }
 
-// Text clipboard envelope; the effective pipeline preset is for external tools.
+// Legacy v1 clipboard envelope; retained for pasting older shared JSON.
 struct SharedPhotoSettings:Decodable {
     let editor_settings:UnsavedSettings
+}
+
+
+// v2 plain-text clipboard: a sparse, reversible diff from neutral Studio
+// defaults. Native clipboard data remains the complete original snapshot.
+// Keep these v2 defaults stable if new application defaults are introduced.
+enum CompactPhotoSettings {
+    private static func object<T:Encodable>(_ value:T)throws->[String:Any] {
+        guard let result=try JSONSerialization.jsonObject(with:JSONEncoder().encode(value)) as? [String:Any] else {
+            throw CocoaError(.coderInvalidValue)
+        }
+        return result
+    }
+    private static func defaults()throws->[String:Any] {
+        try object(UnsavedSettings(controls:Controls(),advanced:.defaults,editTouched:false,curvesTouched:false))
+    }
+    private static func diff(_ value:[String:Any],from base:[String:Any])->[String:Any] {
+        var result:[String:Any]=[:]
+        for key in Set(value.keys).union(base.keys) {
+            guard let v=value[key] else {result[key]=NSNull();continue}
+            guard let d=base[key] else {result[key]=v;continue}
+            if let v=v as? [String:Any],let d=d as? [String:Any] {
+                let nested=diff(v,from:d)
+                if !nested.isEmpty {result[key]=nested}
+            }else if !(v as? NSObject ?? NSNull()).isEqual(d) {result[key]=v}
+        }
+        return result
+    }
+    private static func merge(_ changes:[String:Any],into base:[String:Any])->[String:Any] {
+        var result=base
+        for (key,value) in changes {
+            if let value=value as? [String:Any],let prior=base[key] as? [String:Any] {
+                result[key]=merge(value,into:prior)
+            }else {result[key]=value}
+        }
+        return result
+    }
+    static func encode(_ snapshot:UnsavedSettings)throws->Data {
+        let normalized=UnsavedSettings(controls:snapshot.controls,advanced:snapshot.advanced,editTouched:snapshot.editTouched,curvesTouched:snapshot.curvesTouched)
+        var current=try object(normalized),base=try defaults()
+        // The selected codec's favorite duplicates the top-level values;
+        // only the inactive codec's independent changes need to be shared.
+        let family=normalized.advanced.outputFamily
+        for isCurrent in [true,false] {
+            var entry=isCurrent ? current:base
+            if var advanced=entry["advanced"] as? [String:Any],
+               var favorites=advanced["formatFavorites"] as? [String:Any] {
+                favorites.removeValue(forKey:family)
+                advanced["formatFavorites"]=favorites
+                entry["advanced"]=advanced
+            }
+            if isCurrent {current=entry}else{base=entry}
+        }
+        // The touched indicators are normally derivable from the settings.
+        // Preserve unusual historical flags only when they differ.
+        let inferredEdit=normalized.advanced.hasEditAdjustments(normalized.controls)
+        let inferredCurves = !normalized.advanced.curvesMatch(.defaults)
+        for (key,inferred) in [("editTouched",inferredEdit),("curvesTouched",inferredCurves)] {
+            base[key]=inferred
+        }
+        var compact=diff(current,from:base)
+        compact["photo_settings_version"]=2
+        return try JSONSerialization.data(withJSONObject:compact,options:[.prettyPrinted,.sortedKeys])
+    }
+    static func decode(_ data:Data)throws->UnsavedSettings {
+        guard var changes=try JSONSerialization.jsonObject(with:data) as? [String:Any],
+              changes.removeValue(forKey:"photo_settings_version") as? Int==2,
+              Set(changes.keys).isSubset(of:["controls","advanced","editTouched","curvesTouched"]) else {
+            throw CocoaError(.coderInvalidValue)
+        }
+        let expanded=merge(changes,into:try defaults())
+        // Derive normal indicators only after the full settings are decoded.
+        var snapshot=try JSONDecoder().decode(UnsavedSettings.self,from:JSONSerialization.data(withJSONObject:expanded))
+        snapshot.advanced.syncFavorites(hdrStrength:snapshot.controls.hdr)
+        if changes["editTouched"]==nil {snapshot.editTouched=snapshot.advanced.hasEditAdjustments(snapshot.controls)}
+        if changes["curvesTouched"]==nil {snapshot.curvesTouched = !snapshot.advanced.curvesMatch(.defaults)}
+        return snapshot
+    }
 }
