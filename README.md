@@ -28,6 +28,20 @@ Each release includes a changelog and SHA-256 checksums. Installer builds are
 ad-hoc signed and are not Apple-notarized; a GitHub account with access to this
 private repository is required to download them.
 
+### In-app updates
+
+Standalone, writable app installations check the private GitHub repository at launch
+and hourly, using the authenticated GitHub CLI (`brew install gh`, then
+`gh auth login` with an account that has repository access). When a newer stable
+release for the current CPU architecture exists, **⬇️ vX.Y.Z** appears in the
+toolbar. Click once to download; the button shows progress while the installer
+downloads. After SHA-256, bundle identity, version and code signature verification,
+click **Restart** to apply the update and reopen the app in place. Active exports
+and crop editing must finish first. Photos, editing settings and filmstrip
+preferences are not replaced. Homebrew Cellar installations continue to use
+`brew upgrade`; read-only and translocated installations cannot self-update.
+Without authenticated GitHub CLI access, automatic checks are unavailable.
+
 ## Install with Homebrew (macOS 15+)
 
 With [Homebrew](https://brew.sh) and Xcode Command Line Tools installed, run:

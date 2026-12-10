@@ -2570,6 +2570,7 @@ struct Knob: View {
 }
 struct ContentView: View {
     @ObservedObject var m:Model
+    @StateObject private var updater=AppUpdater()
     @StateObject private var referencePhoto=ReferencePhotoStore(fallback:{url in
         // Use an independent low-priority RAW decoder when ImageIO cannot
         // display the source (for example, an unsupported camera RAW).
@@ -2678,7 +2679,7 @@ struct ContentView: View {
          .environmentObject(navigation)
          .focusedSceneObject(m)
          .onReceive(Timer.publish(every:2,on:.main,in:.common).autoconnect()){_ in m.checkMissingPhotos()}
-         .onReceive(NotificationCenter.default.publisher(for:NSApplication.willTerminateNotification)){_ in m.flushSettings()}
+         .onReceive(NotificationCenter.default.publisher(for:NSApplication.willTerminateNotification)){_ in m.flushSettings();updater.cleanUp()}
          .handlesExternalEvents(preferring:["*"],allowing:["*"])
          .onOpenURL {url in m.start();m.openBrowserReview(url)}
          .onAppear {
@@ -3174,6 +3175,7 @@ struct ContentView: View {
                     Divider().frame(height:28)
                     photoTools
                     toolbarDragSpace(minLength:8)
+                    updateButton
                     exportControls
                 }
                 VStack(spacing:6) {
@@ -3187,16 +3189,22 @@ struct ContentView: View {
                     }
                     HStack {
                         toolbarDragSpace(minLength:0)
+                        updateButton
                         exportControls
                     }
                 }
             }
             if m.advanced.outputSelection=="heic_sdr" && showAdvancedHEIC {codecSettingsRow}
         }.padding(.leading,92).padding(.trailing,15).padding(.vertical,5).background(Color(white:0.065))
+         .onAppear{updater.start()}
          .onChange(of:m.advanced.outputSelection){_,selection in
              if selection != "heic_sdr" {showAdvancedHEIC=false}
              updateOutputNavigation()
          }
+    }
+    private var updateButton:some View {
+        UpdateToolbarButton(updater:updater,canRestart: !m.exporting && !m.cropEditing,flush:m.flushSettings)
+            .controlSize(.regular).focusEffectDisabled()
     }
     // Use a dedicated blank region for window dragging, never the editor controls.
     private func toolbarDragSpace(minLength:CGFloat)->some View {

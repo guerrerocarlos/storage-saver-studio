@@ -18,7 +18,7 @@ libheif and build pinned libultrahdr. The app runs entirely in Swift and C/C++,
 using Core Image for the Apple HDR HEIC variants; it has no interpreter or
 external rendering subprocess.
 See the [photo benchmark record](../docs/PHOTO_BENCHMARK_2023.md) for
-the underlying pipeline. No network requests are made by the app.
+the underlying pipeline. The updater checks GitHub at launch and hourly; see [In-app updates](../README.md#in-app-updates). Photo processing remains local.
 
 ## Browser integration
 
