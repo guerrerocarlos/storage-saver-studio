@@ -1,4 +1,5 @@
 import Foundation
+import AppKit
 
 /// Persistent per-photo editor state. Undo/redo history is intentionally
 /// separate and session-local.
@@ -275,5 +276,29 @@ enum CompactPhotoSettings {
         }
         if changes["curvesTouched"]==nil {snapshot.curvesTouched = !snapshot.advanced.curvesMatch(.defaults)}
         return snapshot
+    }
+}
+
+
+// One AppKit item advertises both representations atomically. Sequential
+// writes to the general pasteboard can lose the other representation.
+enum PhotoSettingsClipboard {
+    static let nativeType=NSPasteboard.PasteboardType("com.ssphoto.lab.settings-json")
+    @discardableResult static func write(_ snapshot:UnsavedSettings,calibration:AutoExposureCalibration,to board:NSPasteboard)->Bool {
+        guard let native=try? JSONEncoder().encode(snapshot),
+              let compact=try? CompactPhotoSettings.encode(snapshot,calibration:calibration),
+              let text=String(data:compact,encoding:.utf8) else{return false}
+        let item=NSPasteboardItem()
+        guard item.setData(native,forType:nativeType),item.setString(text,forType:.string) else{return false}
+        board.clearContents()
+        return board.writeObjects([item])
+    }
+    static func read(from board:NSPasteboard)->UnsavedSettings? {
+        let decoder=JSONDecoder()
+        if let data=board.data(forType:nativeType),let snapshot=try? decoder.decode(UnsavedSettings.self,from:data){return snapshot}
+        guard let text=board.string(forType:.string),let data=text.data(using:.utf8) else{return nil}
+        return (try? CompactPhotoSettings.decode(data))
+            ?? (try? decoder.decode(SharedPhotoSettings.self,from:data))?.editor_settings
+            ?? (try? decoder.decode(UnsavedSettings.self,from:data))
     }
 }

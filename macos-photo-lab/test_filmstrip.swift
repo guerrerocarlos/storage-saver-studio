@@ -149,6 +149,22 @@ import Foundation
         variants.selectAll()
         let batchCopies=variants.duplicateSelected(activeState:100,at:instant)
         precondition(batchCopies.count==4 && Set(batchCopies.compactMap{ $0.copy.virtualCopy?.id }).count==4)
+        // Reproduce a deferred carousel click: old source is still active
+        // while only the new destination is highlighted in selectedIDs.
+        var pending=FilmstripSession<Int>()
+        let ids=pending.append([a,b],initialState:0).ids
+        pending.selectOnly(ids[0]);_=pending.select(ids[0],storing:11,history:EditHistory<Int>())
+        pending.selectOnly(ids[1]);_=pending.select(ids[1],storing:11,history:EditHistory<Int>())
+        pending.selectOnly(ids[0]);_=pending.select(ids[0],storing:22,history:EditHistory<Int>())
+        pending.selectOnly(ids[1])
+        precondition(pending.selectedID==ids[0] && pending.selectedIDs==[ids[1]])
+        precondition(pending.clipboardSource(activeState:33,preferredID:ids[1])?.state==22)
+        let pasted=pending.updateSelectedOthers(inheriting:33,at:100,tracking:false){$0+100}
+        precondition(pasted.count==1 && pasted[0].id==ids[1] && pasted[0].state==122 && pasted[0].history.canUndo)
+        precondition(pending.clipboardSource(activeState:33,preferredID:ids[1])?.state==122)
+        let activated=pending.select(ids[1],storing:33,history:EditHistory<Int>())
+        precondition(activated?.state==122 && pending.entries.first?.state==33,"Paste must reach highlighted destination, not old active source")
+        print("Deferred carousel selection copy/paste routing and independent undo verified")
         print("Virtual-copy creation, independent edits, re-drop, removal restoration and multi-photo duplication verified")
         print("Filmstrip resize, range selection, synchronized edits, render phases, missing-source removal and individual state verified")
     }

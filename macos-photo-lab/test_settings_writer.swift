@@ -1,4 +1,5 @@
 import Foundation
+import AppKit
 
 @main struct WriterTests {
     static func main() throws {
@@ -115,7 +116,21 @@ import Foundation
             precondition(reset.advanced.outputSelection==format && reset.advanced.formatFavorites==edits.formatFavorites)
             precondition(OutputFavorite(reset.advanced,hdrStrength:reset.controls.hdr)==OutputFavorite(edits,hdrStrength:controls.hdr))
         }
-        print("Compact clipboard defaults, sparse merges, calibration, HDR-independent reset and exact round trips verified")
+        // Real AppKit pasteboard (named, not the owner's general clipboard).
+        let board=NSPasteboard.withUniqueName()
+        defer{board.releaseGlobally()}
+        precondition(PhotoSettingsClipboard.write(complex,calibration:calibration,to:board))
+        precondition(board.types?.contains(PhotoSettingsClipboard.nativeType)==true && board.types?.contains(.string)==true)
+        precondition(PhotoSettingsClipboard.read(from:board)==complex)
+        let publicText=board.string(forType:.string)!
+        let publicData=Data(publicText.utf8)
+        let publicSettings=try CompactPhotoSettings.decode(publicData)
+        precondition(publicSettings==complex)
+        let publicCalibration=try CompactPhotoSettings.calibration(publicData)
+        precondition(publicCalibration==calibration)
+        board.clearContents();board.setString(publicText,forType:.string)
+        precondition(PhotoSettingsClipboard.read(from:board)==complex,"Text-only paste must work")
+        print("Native and text clipboard types, compact defaults, sparse merges, calibration, HDR-independent reset and exact round trips verified")
         let sidecar=try JSONSerialization.data(withJSONObject:["photo_lab_sidecar_version":1,"editor_settings":editor])
         let decoded=try JSONDecoder().decode(PhotoLabSidecar.self,from:sidecar)
         precondition(decoded.photoLabSidecarVersion==1 && decoded.editorSettings==unsaved)

@@ -198,30 +198,34 @@ final class Model: ObservableObject {
         }
         for entry in changed {queueBackgroundPreview(entry,state:entry.state)}
     }
-    private static let settingsPasteboardType=NSPasteboard.PasteboardType("com.ssphoto.lab.settings-json")
+    @Published private(set) var clipboardMessage:String?
+    private var clipboardMessageID=UUID()
+    private func showClipboardMessage(_ message:String) {
+        clipboardMessage=message
+        let id=UUID();clipboardMessageID=id
+        DispatchQueue.main.asyncAfter(deadline:.now()+3) {[weak self] in
+            guard self?.clipboardMessageID==id else{return}
+            self?.clipboardMessage=nil
+        }
+    }
     private func clipboardSettings()->UnsavedSettings? {
-        let board=NSPasteboard.general
-        let decoder=JSONDecoder()
-        if let data=board.data(forType:Self.settingsPasteboardType),let snapshot=try? decoder.decode(UnsavedSettings.self,from:data){return snapshot}
-        guard let text=board.string(forType:.string),let data=text.data(using:.utf8) else{return nil}
-        return (try? CompactPhotoSettings.decode(data))
-            ?? (try? decoder.decode(SharedPhotoSettings.self,from:data))?.editor_settings
-            ?? (try? decoder.decode(UnsavedSettings.self,from:data))
+        PhotoSettingsClipboard.read(from:.general)
     }
     var canPastePhotoSettings:Bool {clipboardSettings() != nil}
     func copyPhotoSettings() {
-        let snapshot=UnsavedSettings(controls:controls,advanced:advanced,editTouched:editTouched,curvesTouched:curvesTouched)
-        guard let data=try? JSONEncoder().encode(snapshot) else{return}
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.setData(data,forType:Self.settingsPasteboardType)
-        // The native type is lossless; plain text contains only changes from
-        // versioned neutral defaults, no duplicated preset or provenance.
+        guard let source=filmstrip.clipboardSource(activeState:editState,preferredID:pendingFilmstripSelection) else {
+            showClipboardMessage("Select a photo to copy adjustments");return
+        }
+        let state=source.state
+        let snapshot=UnsavedSettings(controls:state.controls,advanced:state.advanced,editTouched:state.editTouched,curvesTouched:state.curvesTouched)
         let calibration=AutoExposureCalibration(target:autoExposureTarget,highlightCeiling:autoExposureHighlightCeiling)
-        let portable=(try? CompactPhotoSettings.encode(snapshot,calibration:calibration)) ?? data
-        if let text=String(data:portable,encoding:.utf8) {NSPasteboard.general.setString(text,forType:.string)}
+        if PhotoSettingsClipboard.write(snapshot,calibration:calibration,to:.general) {
+            showClipboardMessage("Copied adjustments from "+source.entry.displayName)
+        }else{showClipboardMessage("Could not copy adjustments")}
     }
     func pastePhotoSettings(mergeOnly:Bool=false) {
-        guard let full=clipboardSettings() else{return}
+        guard !filmstrip.selectedIDs.isEmpty else{showClipboardMessage("Select a photo to paste adjustments");return}
+        guard let full=clipboardSettings() else{showClipboardMessage("Clipboard has no photo settings");return}
         let text=NSPasteboard.general.string(forType:.string)?.data(using:.utf8)
         let compact=text.flatMap{(try? CompactPhotoSettings.decode($0)) != nil ? $0:nil}
         let calibration=AutoExposureCalibration(target:autoExposureTarget,highlightCeiling:autoExposureHighlightCeiling)
@@ -239,17 +243,28 @@ final class Model: ObservableObject {
             snapshot.advanced.syncFavorites(hdrStrength:snapshot.controls.hdr)
             return EditState(controls:snapshot.controls,advanced:snapshot.advanced,profile:UnsavedSettings.selectionID,editTouched:snapshot.editTouched,curvesTouched:snapshot.curvesTouched)
         }
-        let next=transform(editState)
-        atomicEdit(replaceSelected:true,transformSelected:transform) {
-            controls=next.controls;advanced=next.advanced
-            activeSavedProfile=next.profile
-            editTouched=next.editTouched;curvesTouched=next.curvesTouched
-            UserDefaults.standard.set(UnsavedSettings.selectionID.uuidString,forKey:"savedProfileID")
+        let before=editState
+        let destinationCount=filmstrip.selectedIDs.count
+        if let id=filmstrip.selectedID,filmstrip.selectedIDs.contains(id) {
+            let next=transform(before)
+            atomicEdit(replaceSelected:true,transformSelected:transform) {
+                controls=next.controls;advanced=next.advanced
+                activeSavedProfile=next.profile
+                editTouched=next.editTouched;curvesTouched=next.curvesTouched
+                UserDefaults.standard.set(UnsavedSettings.selectionID.uuidString,forKey:"savedProfileID")
+            }
+        }else {
+            // A clicked thumbnail can be highlighted while an older source is
+            // still loading. Do not modify that older source's live editor.
+            let changed=filmstrip.updateSelectedOthers(inheriting:before,at:ProcessInfo.processInfo.systemUptime,tracking:false,transform:transform)
+            for entry in changed {queueBackgroundPreview(entry,state:entry.state)}
+            persistSettings()
         }
         if let compact=compact,let newCalibration=try? CompactPhotoSettings.calibration(compact,onto:mergeOnly ? calibration:AutoExposureCalibration()) {
             autoExposureTarget=newCalibration.target;autoExposureHighlightCeiling=newCalibration.highlightCeiling
         }
         historyRevision+=1
+        showClipboardMessage((mergeOnly ? "Merged":"Pasted")+" adjustments to "+(destinationCount==1 ? "selected photo":"\(destinationCount) photos"))
     }
     private func queueOriginalThumbnail(_ entry:FilmstripSession<EditState>.Entry) {
         let defaults=AdvancedSettings.defaults.dictionary["raw_options"] as! [String:Any]
@@ -587,6 +602,14 @@ final class Model: ObservableObject {
             selectFilmstrip(next)
         }
     }
+    func selectFilmstripFromUser(_ id:UUID,range:Bool=false) {
+        // Clicking a thumbnail must leave editable slider text fields so
+        // Cmd+C / Cmd+V are routed to photo settings, not stale text.
+        if let field=NSApp.keyWindow?.firstResponder as? NSTextView,field.isEditable {
+            NSApp.keyWindow?.makeFirstResponder(nil)
+        }
+        selectFilmstrip(id,range:range)
+    }
     func selectFilmstrip(_ id:UUID,preserveSelection:Bool=false,range:Bool=false) {
         guard let entry=filmstrip.entries.first(where:{$0.id==id}) else{return}
         if !FileManager.default.fileExists(atPath:entry.source.path) {removeCarouselPhotos([id]);return}
@@ -746,7 +769,7 @@ final class Model: ObservableObject {
                    ["c","v"].contains(key),!self.filmstrip.entries.isEmpty {
                     if let responder=NSApp.keyWindow?.firstResponder as? NSTextView,responder.isEditable{return event}
                     if key=="c" && modifiers == .command {self.copyPhotoSettings();return nil}
-                    if key=="v",self.canPastePhotoSettings {self.pastePhotoSettings(mergeOnly:modifiers.contains(.shift));return nil}
+                    if key=="v" {self.pastePhotoSettings(mergeOnly:modifiers.contains(.shift));return nil}
                 }
                 if event.charactersIgnoringModifiers?.lowercased()=="a",modifiers == .command,
                    !self.filmstrip.entries.isEmpty {
@@ -2218,7 +2241,7 @@ struct ContentView: View {
                 LazyHStack(spacing:8) {
                     ForEach(m.filmstrip.entries) {entry in
                         FilmstripCell(entry:entry,thumbnails:m.filmstripThumbnails[entry.id] ?? Model.FilmstripThumbnail(),
-                            selected:m.filmstrip.selectedIDs.contains(entry.id),active:m.filmstrip.selectedID==entry.id,thumbnailHeight:filmstripHeight,onSelect:{m.selectFilmstrip(entry.id,range:NSEvent.modifierFlags.contains(.shift))})
+                            selected:m.filmstrip.selectedIDs.contains(entry.id),active:m.filmstrip.selectedID==entry.id,thumbnailHeight:filmstripHeight,onSelect:{m.selectFilmstripFromUser(entry.id,range:NSEvent.modifierFlags.contains(.shift))})
                             .equatable().id(entry.id)
                     }
                     if m.filmstrip.entries.isEmpty {
@@ -2840,7 +2863,9 @@ struct ContentView: View {
     }
     var outputStatusSummary:some View {
         Group {
-            if !m.sizesPending && !m.exporting && m.status != "Encoded preview" {
+            if let message=m.clipboardMessage {
+                Text(message).lineLimit(1)
+            }else if !m.sizesPending && !m.exporting && m.status != "Encoded preview" {
                 Text(m.status).lineLimit(1)
             }
         }
@@ -3387,6 +3412,7 @@ struct BaselineEditor: View {
 
 struct StorageSaverStudioCommands:Commands {
     @FocusedObject private var model:Model?
+    @ObservedObject var clipboardModel:Model
     var body:some Commands {
         CommandGroup(replacing:.saveItem) {
             Button("Save") {model?.export()}
@@ -3435,12 +3461,12 @@ struct StorageSaverStudioCommands:Commands {
                 .disabled(model?.filmstrip.selectedIDs.isEmpty != false)
             Button("Clear Pick / Reject") {model?.toggleDisposition(.unmarked)}
                 .disabled(model?.filmstrip.selectedIDs.isEmpty != false)
-            Button("Copy Photo Settings") {model?.copyPhotoSettings()}
-                .disabled(model?.filmstrip.entries.isEmpty != false)
-            Button("Paste Photo Settings") {model?.pastePhotoSettings()}
-                .disabled(model?.filmstrip.entries.isEmpty != false)
-            Button("Paste Changed Photo Settings (⇧⌘V)") {model?.pastePhotoSettings(mergeOnly:true)}
-                .disabled(model?.filmstrip.entries.isEmpty != false)
+            Button("Copy Photo Settings") {clipboardModel.copyPhotoSettings()}
+                .disabled(clipboardModel.filmstrip.selectedIDs.isEmpty)
+            Button("Paste Photo Settings") {clipboardModel.pastePhotoSettings()}
+                .disabled(clipboardModel.filmstrip.selectedIDs.isEmpty)
+            Button("Paste Changed Photo Settings (⇧⌘V)") {clipboardModel.pastePhotoSettings(mergeOnly:true)}
+                .disabled(clipboardModel.filmstrip.selectedIDs.isEmpty)
         }
         CommandGroup(after:.importExport) {
             Button("Load Settings…") {model?.openSettings()}
@@ -3488,6 +3514,6 @@ private final class BrowserReviewDelegate:NSObject,NSApplicationDelegate {
         }.defaultSize(width:1280,height:780).restorationBehavior(.disabled)
             .handlesExternalEvents(matching:["*"])
             .windowStyle(.hiddenTitleBar)
-            .commands {StorageSaverStudioCommands()}
+            .commands {StorageSaverStudioCommands(clipboardModel:model)}
     }
 }

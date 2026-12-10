@@ -243,6 +243,16 @@ struct FilmstripSession<State:Equatable> {
         selectionAnchor=anchor
         selectedIDs=Set(entries[min(start,end)...max(start,end)].map(\.id))
     }
+    /// Highlighted selection may precede activated/decoded source while busy.
+    /// Copy must follow the clicked selection, not the old preview.
+    func clipboardSource(activeState:State,preferredID:UUID?=nil)->(entry:Entry,state:State)? {
+        let id=preferredID.flatMap{selectedIDs.contains($0) ? $0:nil}
+            ?? selectedID.flatMap{selectedIDs.contains($0) ? $0:nil}
+            ?? entries.first(where:{selectedIDs.contains($0.id)})?.id
+        guard let entry=entries.first(where:{$0.id==id}) else{return nil}
+        return (entry,entry.id==selectedID || !entry.opened ? activeState:entry.state)
+    }
+
     /// Apply a synchronized edit to every selected photo except the active one.
     /// A previously unopened target inherits the active state before the edit.
     mutating func updateSelectedOthers(inheriting state:State,at time:TimeInterval,tracking:Bool,
