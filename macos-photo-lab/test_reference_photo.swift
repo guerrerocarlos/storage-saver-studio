@@ -44,8 +44,37 @@ import UniformTypeIdentifiers
             }
             preconditionFailure("Reference link timed out")
         }
+        // The toolbar can open an empty pane, even before any photo is
+        // loaded. Once a photo is selected it receives the empty drop target.
+        let empty=ReferencePhotoStore()
+        precondition(!empty.isVisible && !empty.canShow)
+        empty.setVisible(true,for:nil)
+        precondition(empty.isVisible && empty.photo==nil)
+        empty.activate(owner:ownerA,reference:nil)
+        precondition(empty.isVisible && empty.activeOwner==ownerA && !empty.canShow)
+        empty.setVisible(false,for:ownerA)
+        precondition(!empty.isVisible)
+        empty.setVisible(true,for:ownerA)
+        empty.activate(owner:ownerB,reference:nil)
+        precondition(!empty.isVisible && empty.photo==nil)
+        empty.activate(owner:ownerA,reference:nil)
+        precondition(empty.isVisible && empty.photo==nil)
+        empty.setVisible(false,for:ownerB)
+        precondition(empty.isVisible,"An inactive owner's toggle cannot hide the active pane")
+        let invalidEmpty=dir.appendingPathComponent("invalid-empty.txt")
+        try Data("not an image".utf8).write(to:invalidEmpty)
+        var emptyFailure=false
+        precondition(empty.load(invalidEmpty,for:ownerA,onSuccess:{_,_ in preconditionFailure("Invalid image")},onFailure:{_ in emptyFailure=true}))
+        for _ in 0..<200 {
+            if !empty.isLoading {break}
+            try? await Task.sleep(nanoseconds:20_000_000)
+        }
+        precondition(emptyFailure && empty.isVisible && empty.photo==nil,"A failed empty reference drop leaves the pane open")
         store.activate(owner:ownerA,reference:nil)
         precondition(!store.canShow && !store.isVisible)
+        precondition(store.setVisible(true,for:ownerA)==nil && store.isVisible && store.photo==nil)
+        precondition(store.setVisible(false,for:ownerA)==nil && !store.isVisible)
+        store.setVisible(true,for:ownerA)
         precondition(store.load(source,for:ownerA,onSuccess:associate,onFailure:{failure=$0}))
         precondition(store.canShow && store.isVisible && store.isLoading)
         store.setVisible(false,for:ownerA)
@@ -84,6 +113,6 @@ import UniformTypeIdentifiers
             try? await Task.sleep(nanoseconds:20_000_000)
         }
         precondition(reopened.photo?.source==second.standardizedFileURL && reopened.isVisible)
-        print("Per-edition reference routing, switch-during-load ownership, visibility, recovery and original preservation verified")
+        print("Empty reference pane, per-edition routing, switch-during-load ownership, visibility, recovery and original preservation verified")
     }
 }

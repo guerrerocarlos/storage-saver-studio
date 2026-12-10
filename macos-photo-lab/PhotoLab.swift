@@ -2859,14 +2859,14 @@ struct ContentView: View {
                  .accessibilityAddTraits(m.cropEditing ? .isSelected:[])
                 EyeHoldButton(enabled:m.originalPhoto != nil,onHold:m.setEyeHeld)
                 AuxiliaryMapButton(source:m.auxiliarySourceURL,hdrStrength:$m.controls.hdr)
-                Toggle(isOn:Binding(get:{referenceIsCurrent && referencePhoto.isVisible},set:{visible in
-                    guard let id=m.filmstrip.selectedID,referenceIsCurrent else{return}
-                    if let link=referencePhoto.setVisible(visible,for:id) {m.setReference(link,for:id)}
+                Toggle(isOn:Binding(get:{referenceOwnerMatches && referencePhoto.isVisible},set:{visible in
+                    let id=m.filmstrip.selectedID
+                    referencePhoto.activate(owner:id,reference:m.reference(for:id))
+                    if let link=referencePhoto.setVisible(visible,for:id),let id=id {m.setReference(link,for:id)}
                 })) {
                     Label("Reference",systemImage:"rectangle.split.2x1")
                 }.toggleStyle(.button).controlSize(.small).focusEffectDisabled().pointingCursor()
-                 .disabled(!referenceIsCurrent || !referencePhoto.canShow || m.cropEditing)
-                 .help(referenceIsCurrent && referencePhoto.canShow ? "Show or hide the reference image on the left · hold ⌃Space when hidden to compare":"Drop an image onto the left half of the viewer to set a reference")
+                 .help("Show or hide the left reference pane. Drop an image there to attach it to the current photo; hold ⌃Space when a reference is hidden.")
         }.fixedSize(horizontal:true,vertical:false)
     }
     var exportControls:some View {
@@ -3131,8 +3131,11 @@ struct ContentView: View {
     }
     @State private var rawDropTargeted=false
     private var referenceDropEnabled:Bool {m.filmstrip.selectedID != nil && !m.cropEditing && !m.imageFullscreen}
-    private var referenceIsCurrent:Bool {referencePhoto.activeOwner != nil && referencePhoto.activeOwner==m.filmstrip.selectedID}
-    private var showsReference:Bool {referenceDropEnabled && referenceIsCurrent && referencePhoto.isVisible && referencePhoto.canShow}
+    private var referenceOwnerMatches:Bool {referencePhoto.activeOwner==m.filmstrip.selectedID}
+    private var referenceIsCurrent:Bool {referencePhoto.activeOwner != nil && referenceOwnerMatches}
+    private var showsReference:Bool {
+        referenceOwnerMatches && referencePhoto.isVisible && !m.cropEditing && !m.imageFullscreen
+    }
 
     private func handleLiveViewerDrop(_ urls:[URL],location:CGPoint,width:CGFloat)->Bool {
         // Settings drops keep their original behavior on either side.
@@ -3162,6 +3165,14 @@ struct ContentView: View {
             if referencePhoto.isLoading {
                 ProgressView().controlSize(.small).padding(8).background(Color(white:0.065),in:Capsule())
                     .accessibilityLabel("Loading reference image")
+            } else if referencePhoto.photo==nil {
+                VStack(spacing:8) {
+                    Image(systemName:"rectangle.lefthalf.inset.filled").font(.system(size:32))
+                    Text(m.filmstrip.selectedID==nil ? "Select a photo to compare":"Drop reference image here").font(.callout.weight(.semibold))
+                    Text(m.filmstrip.selectedID==nil ? "Import a photo first, then drop a reference on the left.":"Display only · not added to the carousel or export")
+                        .font(.caption2).multilineTextAlignment(.center)
+                }.foregroundStyle(.secondary).padding(16)
+                 .accessibilityElement(children:.combine)
             }
         }
         .overlay(alignment:.topLeading) {
@@ -3248,7 +3259,7 @@ struct ContentView: View {
                     return handleLiveViewerDrop(urls,location:location,width:width)
                 } isTargeted:{rawDropTargeted=$0}
             }
-            .background(SliderRowRegion(title:"Preview",registry:navigation.previewRegions).allowsHitTesting(false))
+            .background(SliderRowRegion(title:"Preview",registry:navigation.previewRegions,pointing:false).allowsHitTesting(false))
             .clipShape(RoundedRectangle(cornerRadius:m.imageFullscreen ? 0:8))
             if !m.imageFullscreen {
                 PreviewFooterBar(m:m,draftIndicator:m.draftIndicator).padding(.horizontal,6).padding(.vertical,3)
