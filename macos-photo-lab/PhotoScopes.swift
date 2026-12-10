@@ -28,9 +28,13 @@ enum ScopePanelLayout {
     static let sectionSpacing=18.0
     // The centered heading already has about 10 points beneath its text.
     static let headerToSectionSpacing=sectionSpacing-10
-    static func plotHeight(available:Double,visible:Bool)->Double {
+    static let minimumPlotHeight=84.0
+    static let resizeHandleHeight=8.0
+    static func plotHeight(available:Double,visible:Bool,preferred:Double=0)->Double {
         guard visible else{return 0}
-        return min(260,max(84,available*0.27))
+        let maximum=max(minimumPlotHeight,available-headerHeight-resizeHandleHeight-1-120)
+        let desired=preferred>0 ? preferred:min(260,available*0.27)
+        return min(maximum,max(minimumPlotHeight,desired))
     }
 }
 

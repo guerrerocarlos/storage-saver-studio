@@ -30,6 +30,10 @@ import UniformTypeIdentifiers
         precondition(ScopePanelLayout.plotHeight(available:800,visible:false)==0)
         precondition(ScopePanelLayout.plotHeight(available:800,visible:true)==216)
         precondition(ScopePanelLayout.plotHeight(available:340,visible:true)<100)
+        precondition(ScopePanelLayout.plotHeight(available:800,visible:true,preferred:400)==400)
+        precondition(ScopePanelLayout.plotHeight(available:800,visible:true,preferred:999)==639)
+        precondition(ScopePanelLayout.plotHeight(available:340,visible:true,preferred:1)==84)
+        precondition(ScopePanelLayout.plotHeight(available:340,visible:false,preferred:400)==0)
 
         // Actual encoded image: red left, blue right. All scopes share one decode.
         let colorSpace=CGColorSpace(name:CGColorSpace.sRGB)!

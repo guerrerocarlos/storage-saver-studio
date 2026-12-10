@@ -1240,6 +1240,21 @@ final class Model: ObservableObject {
             else {self.settingsSnapshotDeferredForMotion=false;self.submitSettingsSnapshot()}
         }
     }
+    func restartApplication() {
+        guard !exporting,!cropEditing else{return}
+        flushSettings()
+        let helper=Process()
+        helper.executableURL=URL(fileURLWithPath:"/bin/sh")
+        // Wait for this instance to exit before reopening, so the new model
+        // cannot read the manifest while the old instance is still flushing.
+        helper.arguments=["-c","while kill -0 \"$1\" 2>/dev/null; do sleep 0.1; done; exec /usr/bin/open -n \"$2\"","restart",String(ProcessInfo.processInfo.processIdentifier),Bundle.main.bundlePath]
+        do {try helper.run();NSApp.terminate(nil)}
+        catch {
+            let alert=NSAlert(error:error)
+            alert.messageText="Unable to restart Storage Saver Studio"
+            alert.runModal()
+        }
+    }
     func flushSettings(){flushScrollAdjustment?();finishSliderDraft();persistSettings();settingsWriter.flush()}
     private func filmstripSnapshot()->PersistedFilmstrip {
         let records=filmstrip.entries.map {entry in
@@ -2542,6 +2557,9 @@ struct ContentView: View {
     @StateObject private var navigation=SliderNavigation()
     @State private var scopeStore=ScopeStore()
     @AppStorage("photoScopeMode") private var scopeMode:PhotoScopeMode = .vectorscope
+    @AppStorage("photoScopeHeight") private var storedScopeHeight=0.0
+    @State private var scopeResizeStart:Double?
+    @State private var scopeDragHeight:Double?
     @State private var hueSector=0
     @State private var cropSession=CropDraftSession()
     @State private var baseline: LearnedBaseline?
@@ -2813,16 +2831,45 @@ struct ContentView: View {
             }
         }.padding(.horizontal,ScopePanelLayout.horizontalInset).frame(height:ScopePanelLayout.headerHeight)
     }
+    private func scopeResizeHandle(height:Double,available:Double)->some View {
+        ZStack {
+            Color(white:0.065)
+            Capsule().fill(Color.white.opacity(0.25)).frame(width:36,height:2)
+        }.frame(height:ScopePanelLayout.resizeHandleHeight)
+         .contentShape(Rectangle())
+         .gesture(DragGesture(minimumDistance:0,coordinateSpace:.global)
+            .onChanged {value in
+                if scopeResizeStart==nil {scopeResizeStart=height}
+                scopeDragHeight=ScopePanelLayout.plotHeight(available:available,visible:true,preferred:max(ScopePanelLayout.minimumPlotHeight,(scopeResizeStart ?? height)+value.translation.height))
+            }
+            .onEnded {_ in
+                if let scopeDragHeight {storedScopeHeight=scopeDragHeight}
+                scopeResizeStart=nil;scopeDragHeight=nil
+            })
+         .onHover {inside in if inside {NSCursor.resizeUpDown.set()} else {NSCursor.arrow.set()}}
+         .accessibilityElement(children:.ignore)
+         .accessibilityLabel("Scope height")
+         .accessibilityValue("\(Int(height)) points")
+         .accessibilityAdjustableAction {direction in
+             switch direction {
+             case .increment:storedScopeHeight=ScopePanelLayout.plotHeight(available:available,visible:true,preferred:height+8)
+             case .decrement:storedScopeHeight=ScopePanelLayout.plotHeight(available:available,visible:true,preferred:max(ScopePanelLayout.minimumPlotHeight,height-8))
+             @unknown default:break
+             }
+         }
+         .help("Drag vertically to resize the scope")
+    }
     private func rightPanel(learned:LearnedBaseline?)->some View {
         GeometryReader {geo in
-            let plotHeight=ScopePanelLayout.plotHeight(available:geo.size.height,visible:scopeMode != .none)
-            let remaining=max(1,geo.size.height-ScopePanelLayout.headerHeight-plotHeight-(scopeMode == .none ? 0:8)-1)
+            let plotHeight=ScopePanelLayout.plotHeight(available:geo.size.height,visible:scopeMode != .none,preferred:scopeDragHeight ?? storedScopeHeight)
+            let remaining=max(1,geo.size.height-ScopePanelLayout.headerHeight-plotHeight-(scopeMode == .none ? 0:ScopePanelLayout.resizeHandleHeight)-1)
             VStack(spacing:0) {
                 scopeHeader
                 if scopeMode != .none {
                     PhotoScopePlot(mode:scopeMode,input:m.scopeInput,hasPhoto:m.filmstrip.selectedID != nil,store:scopeStore,isComparing:m.showsOriginal)
                         .frame(height:plotHeight)
-                        .padding(.horizontal,ScopePanelLayout.horizontalInset).padding(.bottom,8)
+                        .padding(.horizontal,ScopePanelLayout.horizontalInset)
+                    scopeResizeHandle(height:plotHeight,available:geo.size.height)
                 }
                 Divider()
                 if sidebarMode == .curves,let learned=learned {
@@ -3865,6 +3912,11 @@ struct StorageSaverStudioCommands:Commands {
     @FocusedObject private var model:Model?
     @ObservedObject var clipboardModel:Model
     var body:some Commands {
+        CommandGroup(after:.appInfo) {
+            Button("Restart Storage Saver Studio") {clipboardModel.restartApplication()}
+                .keyboardShortcut("r",modifiers:[.command,.shift])
+                .disabled(clipboardModel.exporting || clipboardModel.cropEditing)
+        }
         CommandGroup(replacing:.saveItem) {
             Button("Save") {model?.export()}
                 .keyboardShortcut("s",modifiers:.command)
