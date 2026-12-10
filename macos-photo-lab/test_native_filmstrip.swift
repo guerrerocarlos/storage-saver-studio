@@ -32,10 +32,11 @@ import AppKit
         view.endScrolling()
         activity.removeAll()
         let origin=NSPoint(x:9000,y:0)
+        let priorDemand=prefetched
         view.beginScrolling()
         view.contentView.scroll(to:origin);view.reflectScrolledClipView(view.contentView)
         precondition(abs(view.contentView.bounds.minX-origin.x)<1 && view.mountedCount<15)
-        precondition(!prefetched.contains(items[0].id) && prefetched.count<20)
+        precondition(prefetched==priorDemand,"No model demand during scrolling")
         let before=view.displayedItems[2]
         items[2]=item(2,id:before.id,preview:NSImage(size:image.size))
         view.apply(items,height:128,active:nil)
@@ -43,6 +44,7 @@ import AppKit
         precondition(activity==[true] && selection.isEmpty && revealed.isEmpty)
         view.endScrolling()
         precondition(activity==[true,false] && view.displayedItems[2]==items[2])
+        precondition(!prefetched.contains(items[0].id) && prefetched.count<20)
         precondition(abs(view.contentView.bounds.minX-origin.x)<1,"Thumbnail completion cannot snap scroll position")
         let id=items[200].id
         let edited=NSImage(size:image.size)
@@ -96,6 +98,41 @@ import AppKit
         precondition(cell.photoID==nil && cell.displayedImage==nil)
         var evicted=item(501);evicted.aspect=0.75
         precondition(evicted.imageWidth(height:128)==96)
+        // The normal small carousel now retains all native cells just like
+        // the static diagnostic, and an independent store hands it snapshots.
+        let retainedWindow=NSWindow(contentRect:NSRect(x:0,y:0,width:640,height:172),
+            styleMask:[.titled],backing:.buffered,defer:false)
+        let retained=NativeFilmstripView(frame:NSRect(x:0,y:0,width:640,height:172))
+        retainedWindow.contentView=retained
+        let store=FilmstripPresentationStore()
+        let initial=Array(items.prefix(20))
+        var retainedDemandCount=0,retainedMotion:[Bool]=[]
+        retained.onPrefetch={_ in retainedDemandCount+=1}
+        retained.onScrollActivity={retainedMotion.append($0)}
+        store.publish(initial,active:nil)
+        store.attach(retained,height:128)
+        retainedWindow.layoutIfNeeded()
+        precondition(retained.mountedCount==20)
+        precondition(!retained.contentView.postsBoundsChangedNotifications)
+        let stableCells=retained.documentView!.subviews.compactMap{$0 as? FilmstripNativeCell}.map{ObjectIdentifier($0)}
+        let beforePasses=retained.cellReconciliationCount,beforeDemand=retainedDemandCount
+        retained.beginScrolling()
+        for x in stride(from:0,through:2500,by:10) {
+            retained.contentView.scroll(to:NSPoint(x:x,y:0))
+            retained.reflectScrolledClipView(retained.contentView)
+            retained.beginScrolling()
+        }
+        precondition(retained.cellReconciliationCount==beforePasses && retainedDemandCount==beforeDemand,
+                     "No presentation work for any scroll delta in a retained carousel")
+        var changed=initial
+        changed[2]=item(2,id:initial[2].id,preview:NSImage(size:image.size))
+        store.publish(changed,active:nil)
+        precondition(retained.displayedItems==initial && retained.cellReconciliationCount==beforePasses)
+        retained.endScrolling()
+        precondition(retained.displayedItems==changed && retainedDemandCount==beforeDemand+1)
+        precondition(retainedMotion==[true,false])
+        precondition(retained.documentView!.subviews.compactMap{$0 as? FilmstripNativeCell}.map{ObjectIdentifier($0)}==stableCells)
+        print("Retained live carousel: 251 scroll offsets, zero cell reconciliations or viewport publications during motion")
         // The static diagnostic mounts its frozen cells once. It never
         // creates/recycles cells while scrolling or switches to an original.
         let frozen=items.prefix(40).map{$0.frozen(image:$0.normal)}

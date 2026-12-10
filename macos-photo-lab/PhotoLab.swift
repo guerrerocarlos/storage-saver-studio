@@ -71,8 +71,18 @@ final class Model: ObservableObject {
         mutating func evictImages() {rememberAspect();original=nil;preview=nil;exported=nil}
         var rendered:Bool {renderState.everRendered}
     }
-    @Published private(set) var filmstrip=FilmstripSession<EditState>()
-    @Published private(set) var filmstripThumbnails:[UUID:FilmstripThumbnail]=[:]
+    let filmstripPresentation=FilmstripPresentationStore()
+    @Published private(set) var filmstrip=FilmstripSession<EditState>() {
+        didSet {markFilmstripPresentation(urgent:true)}
+    }
+    // Thumbnail completions are not Model.objectWillChange events.
+    // Coalesce their native presentation separately from the editor.
+    private(set) var filmstripThumbnails:[UUID:FilmstripThumbnail]=[:] {
+        didSet {markFilmstripPresentation()}
+    }
+    private var filmstripPresentationDirty=false
+    private var filmstripPresentationUrgent=false
+    private var filmstripPresentationWork:DispatchWorkItem?
     private var previewCache=PreviewCache<RenderKey>()
     var previewHasCrop:Bool {filmstrip.selectedID.flatMap{previewCache.latest($0)}?.key.advanced.cropSelection.isIdentity==false}
     var scopeInput:ScopeInput? {
@@ -91,7 +101,7 @@ final class Model: ObservableObject {
         }
         return nil
     }
-    private var pendingFilmstripSelection:UUID?
+    private var pendingFilmstripSelection:UUID? {didSet {if oldValue != pendingFilmstripSelection {markFilmstripPresentation(urgent:true)}}}
     var filmstripCenterID:UUID? {pendingFilmstripSelection ?? filmstrip.selectedID}
     private let availabilityQueue=DispatchQueue(label:"PhotoLab.source-availability",qos:.utility)
     private var checkingAvailability=false
@@ -147,7 +157,28 @@ final class Model: ObservableObject {
             phase:thumbnail.renderState.visiblePhase,rendered:thumbnail.rendered,disposition:entry.disposition,
             selected:filmstrip.selectedIDs.contains(entry.id),active:filmstrip.selectedID==entry.id,aspect:thumbnail.aspectRatio)
     }
-    var filmstripItems:[FilmstripPresentationItem] {filmstrip.entries.map(filmstripPresentationItem)}
+    private func markFilmstripPresentation(urgent:Bool=false) {
+        filmstripPresentationDirty=true
+        let expedite=urgent && !filmstripPresentationUrgent
+        filmstripPresentationUrgent=filmstripPresentationUrgent || urgent
+        guard !thumbnailMotion || filmstripPresentationUrgent else{return}
+        if let current=filmstripPresentationWork {
+            if !expedite {return}
+            current.cancel()
+        }
+        let work=DispatchWorkItem {[weak self] in self?.flushFilmstripPresentation()}
+        filmstripPresentationWork=work
+        if filmstripPresentationUrgent {DispatchQueue.main.async(execute:work)}
+        else {DispatchQueue.main.asyncAfter(deadline:.now()+0.055,execute:work)}
+    }
+    private func flushFilmstripPresentation() {
+        filmstripPresentationWork=nil
+        guard filmstripPresentationDirty,(!thumbnailMotion || filmstripPresentationUrgent) else{return}
+        filmstripPresentationDirty=false;filmstripPresentationUrgent=false
+        // Snapshot only upon mutation, never as part of ContentView.body or
+        // scrolling. The view owns immutable NSImages until the next publish.
+        filmstripPresentation.publish(filmstrip.entries.map(filmstripPresentationItem),active:filmstripCenterID)
+    }
     private struct StaticCarouselJob {
         let item:FilmstripPresentationItem
         let state:EditState?
@@ -233,6 +264,8 @@ final class Model: ObservableObject {
         if !active {scheduleViewport()}
     }
     private func scheduleViewport() {
+        if filmstripPresentationDirty {markFilmstripPresentation()}
+        if settingsSnapshotDeferredForMotion && !thumbnailMotion {scheduleDeferredSettingsSnapshot()}
         viewportDebounce.schedule(delay:0.035){[weak self] in self?.serviceViewport()}
     }
     private func serviceViewport() {
@@ -317,7 +350,7 @@ final class Model: ObservableObject {
         // A new live-load revision invalidates any background response.
     }
     private func startBackgroundPreview() {
-        guard backgroundReady && !backgroundRendering && !exporting && !cropEditing && !thumbnailMotion else{return}
+        guard backgroundReady && !backgroundRendering && originalRunning==nil && !exporting && !cropEditing && !thumbnailMotion else{return}
         while !backgroundOrder.isEmpty {
             let id=backgroundOrder.removeFirst()
             guard let job=backgroundJobs.removeValue(forKey:id),id != filmstrip.selectedID,wantedThumbnail(id) else{continue}
@@ -327,7 +360,7 @@ final class Model: ObservableObject {
             let needsOriginal=filmstripThumbnails[id]?.original==nil
             backgroundPreviewQueue.async {
                 do {
-                    if self.backgroundPreviewWorker==nil {self.backgroundPreviewWorker=try Worker(quality:.utility)}
+                    if self.backgroundPreviewWorker==nil {self.backgroundPreviewWorker=try Worker(quality:.utility,cpuBudget:2)}
                     let r=try self.backgroundPreviewWorker!.request(["op":"filmstrip_thumbnail","path":job.source.path,
                         "settings":job.state.controls.dictionary,"advanced":job.state.advanced.dictionary,
                         "include_original":needsOriginal,"original_options":AdvancedSettings.defaults.dictionary["raw_options"]!])
@@ -349,7 +382,7 @@ final class Model: ObservableObject {
                                 } else {value.renderState.failed(job.revision);self.filmstripThumbnails[id]=value}
                             }
                             self.backgroundRendering=false;self.backgroundActiveID=nil
-                            self.startBackgroundPreview()
+                            self.startBackgroundPreview();self.startOriginalThumbnail()
                         }
                     }
                 } catch {
@@ -360,7 +393,7 @@ final class Model: ObservableObject {
                                 self.filmstripThumbnails[id,default:FilmstripThumbnail()].renderState.failed(job.revision)
                             }
                             self.backgroundRendering=false;self.backgroundActiveID=nil
-                            self.startBackgroundPreview()
+                            self.startBackgroundPreview();self.startOriginalThumbnail()
                         }
                     }
                 }
@@ -460,7 +493,7 @@ final class Model: ObservableObject {
         startOriginalThumbnail()
     }
     private func startOriginalThumbnail() {
-        guard originalRunning==nil,!thumbnailMotion,!cropEditing,!exporting else{return}
+        guard originalRunning==nil,!backgroundRendering,!thumbnailMotion,!cropEditing,!exporting else{return}
         while !originalOrder.isEmpty {
             let id=originalOrder.removeFirst()
             guard let url=originalJobs.removeValue(forKey:id),wantedThumbnail(id),filmstripThumbnails[id]?.original==nil else{continue}
@@ -469,7 +502,7 @@ final class Model: ObservableObject {
             thumbnailQueue.async {
                 var picture:NSImage?
                 do {
-                    if self.thumbnailWorker==nil {self.thumbnailWorker=try Worker(quality:.utility)}
+                    if self.thumbnailWorker==nil {self.thumbnailWorker=try Worker(quality:.utility,cpuBudget:2)}
                     let r=try self.thumbnailWorker!.request(["op":"thumbnail_bitmap","path":url.path,"raw_options":defaults])
                     picture=(r["raster"] as? CarouselRaster).flatMap{FilmstripThumbnailImage.make($0.image)}
                 } catch {self.thumbnailWorker=nil}
@@ -481,7 +514,7 @@ final class Model: ObservableObject {
                             value.original=picture;value.rememberAspect();self.filmstripThumbnails[id]=value
                             self.noteThumbnail(id)
                         }
-                        self.originalRunning=nil;self.startOriginalThumbnail()
+                        self.originalRunning=nil;self.startBackgroundPreview();self.startOriginalThumbnail()
                     }
                 }
             }
@@ -659,7 +692,7 @@ final class Model: ObservableObject {
     }
     /// Check source references off the main queue; no files are deleted.
     func checkMissingPhotos() {
-        guard !staticCarouselPaused else{return}
+        guard !thumbnailMotion else{return}
         if !busy,!exporting,!pendingCarouselRemovals.isEmpty {
             let pending=pendingCarouselRemovals
             pendingCarouselRemovals.removeAll()
@@ -673,7 +706,7 @@ final class Model: ObservableObject {
             let missing=Set(sources.filter{!FileManager.default.fileExists(atPath:$0.1.path)}.map{$0.0})
             DispatchQueue.main.async {
                 self.checkingAvailability=false
-                self.removeCarouselPhotos(missing)
+                if !self.thumbnailMotion {self.removeCarouselPhotos(missing)}
             }
         }
     }
@@ -1199,6 +1232,14 @@ final class Model: ObservableObject {
         DispatchQueue.main.async {self?.error="Cannot remember carousel: "+error.localizedDescription}
     })
     private let settingsSnapshotDebouncer=PreviewDebouncer()
+    private var settingsSnapshotDeferredForMotion=false
+    private func scheduleDeferredSettingsSnapshot() {
+        settingsSnapshotDebouncer.schedule(delay:0.2){[weak self] in
+            guard let self=self else{return}
+            if self.thumbnailMotion {self.settingsSnapshotDeferredForMotion=true}
+            else {self.settingsSnapshotDeferredForMotion=false;self.submitSettingsSnapshot()}
+        }
+    }
     func flushSettings(){flushScrollAdjustment?();finishSliderDraft();persistSettings();settingsWriter.flush()}
     private func filmstripSnapshot()->PersistedFilmstrip {
         let records=filmstrip.entries.map {entry in
@@ -1216,9 +1257,11 @@ final class Model: ObservableObject {
         // recreating every carousel record for every pointer event.
         rememberUnsaved()
         if deferred {
-            settingsSnapshotDebouncer.schedule(delay:0.2){[weak self] in self?.submitSettingsSnapshot()}
+            if thumbnailMotion {settingsSnapshotDeferredForMotion=true}
+            else {scheduleDeferredSettingsSnapshot()}
         } else {
             settingsSnapshotDebouncer.cancel()
+            settingsSnapshotDeferredForMotion=false
             submitSettingsSnapshot()
         }
     }
@@ -2189,8 +2232,8 @@ final class SliderNavigation:ObservableObject {
         entries[name]=Entry(get:{value.wrappedValue},set:{value.wrappedValue=$0},range:range,step:step,field:field,readout:readout ?? entries[name]?.readout)
     }
     func finishScroll() {
-        scrollIdle.cancel()
         guard let session=scrollSession else{return}
+        scrollIdle.cancel()
         // Flush while the original owner and field are still valid.
         if session.owner==dragOwner?() {scrollUpdates.flush()}
         else {scrollUpdates.cancel()}
@@ -2672,7 +2715,7 @@ struct ContentView: View {
          .help("Drag vertically to resize thumbnails (50–256 pixels)")
     }
     var filmstripPanel:some View {
-        NativeFilmstrip(items:m.filmstripItems,height:filmstripHeight,activeID:m.filmstripCenterID,
+        NativeFilmstrip(store:m.filmstripPresentation,height:filmstripHeight,
         onSelect:{id,range in m.selectFilmstripFromUser(id,range:range)},
         onScrollActivity:{active in m.setFilmstripScrolling(active)},
         onPrefetch:{ids in m.setFilmstripViewport(ids)},
