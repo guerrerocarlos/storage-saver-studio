@@ -21,7 +21,7 @@ On Linux/WSL install C++17/OpenMP, LibRaw, libjpeg-turbo, LittleCMS, nlohmann/js
 /path/to/sss-light-cli --preset ADAPTIVE_SDR_PRESET.json --source PHOTO.CR3 --out NEW_DIRECTORY --jobs 1 --threads 2
 ```
 
-CR2/CR3 and SDR JPEG only, identity crop; no HDR, HEIC, JPEG input, arbitrary crop or rotation. Same output tree and sidecar format as CPU SSS. New directory required. Stage timings are recorded in stdout and sidecar: RAW open, unpack, processing, RGB16 bitmap + float conversion, resize, baseline, creative, JPEG, metadata; creative auto-exposure receipt separately records meter time. Times exclude independent coordinator verification, transport and publication. `SSS_LIGHT_REFERENCE_BASELINE=1` is a benchmark-only control restoring the original baseline loop.
+CR2/CR3/DNG and SDR JPEG only, identity crop; no HDR, HEIC, JPEG input, arbitrary crop or rotation. Same output tree and sidecar format as CPU SSS. New directory required. Stage timings are recorded in stdout and sidecar: RAW open, unpack, processing, RGB16 bitmap + float conversion, resize, baseline, creative, JPEG, metadata; creative auto-exposure receipt separately records meter time. Times exclude independent coordinator verification, transport and publication. `SSS_LIGHT_REFERENCE_BASELINE=1` is a benchmark-only control restoring the original baseline loop.
 
 ## First Pro13 benchmark, 2026-12-10
 
@@ -94,3 +94,7 @@ Same 12 RAWs, same pinned production reference and bilinear preset, 6 jobs × 2 
 | Final SSS Light | 8.07 s | 8.68 s | 8.375 s | 1.433 photos/s |
 
 **2.41× render throughput, 58.6% lower batch time.** Peak process RSS 2.30–2.32 GiB reference versus 3.35–3.60 GiB Light, within 24 GiB WSL budget; faster decoding allows more simultaneous development, so do not claim lower peak RAM for the final buffered run. Mean Light stage times: RAW open including preload 153 ms, RAW unpack 305 ms, LibRaw process 703 ms, bitmap/float conversion 495 ms, resize 513 ms, creative 606 ms, JPEG 142 ms, metadata 787 ms (overlapping concurrent per-image durations, not wall-clock sum across workers). All 48 outputs again independently verified: exact creative exposure measurement, matching dimensions and ICC presence, SDR/no gain map, zero capture repairs, input/transport SHA-256, same 68.96–84.83 dB RGB PSNR and deterministic repeats. Buffered and direct fused images decoded exactly equal on the independent four-photo pilot. CLI guard tests and full CPU guard build passed. The final binaries are installed as `~/.local/bin/sss-light-cli` on both Pro13 and Beelink WSL; the existing production engines remain pinned/unmodified. These are renderer-only timings; network upload/download, independent publication validation and SSD write-back remain additional end-to-end costs.
+
+### DNG extension support
+
+Light now accepts DNG as well as CR2/CR3 through the same LibRaw buffered development and adaptive SDR pipeline. The full CPU CLI retains its original CR2/CR3-only guard. Two real DNG samples from distinct 2024 source groups on macOS rendered to 1728×3072 Q80 SDR JPEG, independently decoded, ICC profile present, creative meter matched the approved recipe, and capture metadata checked (300,451 and 639,204 bytes). No DNG-specific color adjustments, synthetic HDR or upscaling. Linux source supports the same extension path; this pilot was macOS only.

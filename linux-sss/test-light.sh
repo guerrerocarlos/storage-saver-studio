@@ -17,4 +17,13 @@ for option in "--kernel" "--metadata-process"; do
   fi
   test ! -e "$tmp/options"
 done
-echo "Light SDR format and option guards passed"
+# A malformed DNG must reach LibRaw, not be rejected by the extension allowlist.
+printf '{"output_selection":"jpeg_sdr"}\n' > "$tmp/sdr.json"
+touch "$tmp/input.DNG"
+if "$cli" --preset "$tmp/sdr.json" --source "$tmp/input.DNG" --out "$tmp/dng" --threads 1 >"$tmp/stdout" 2>"$tmp/stderr"; then
+  echo "Invalid DNG unexpectedly rendered" >&2; exit 1
+fi
+if grep -q 'accepts CR2/CR3' "$tmp/stderr"; then
+  echo "DNG extension unexpectedly rejected" >&2; exit 1
+fi
+echo "Light SDR format, DNG input and option guards passed"

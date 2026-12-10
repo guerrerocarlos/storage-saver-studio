@@ -326,7 +326,11 @@ static void metadata(const fs::path& source,const fs::path& base){
 static json exportOne(const fs::path& source,const fs::path& out,const json& preset){
     const auto start=Clock::now();
     auto ext=source.extension().string();std::transform(ext.begin(),ext.end(),ext.begin(),[](unsigned char c){return std::tolower(c);});
+#ifdef SSS_LIGHT
+    if(ext!=".cr3"&&ext!=".cr2"&&ext!=".dng")throw std::runtime_error("SSS Light accepts CR2/CR3/DNG only");
+#else
     if(ext!=".cr3"&&ext!=".cr2")throw std::runtime_error("Linux pilot accepts CR2/CR3 only");
+#endif
     if(preset.contains("crop")&&!preset["crop"].is_null()){
         const auto& c=preset["crop"];
         if(!c.is_object()||num(c,"x")!=0||num(c,"y")!=0||num(c,"width",1)!=1||num(c,"height",1)!=1||num(c,"angle")!=0||num(c,"quarter_turns")!=0)
@@ -420,7 +424,7 @@ int main(int argc,char** argv){
             std::string a=argv[i];
             if(a=="--help"){
 #ifdef SSS_LIGHT
-                std::cout<<"Usage: sss-light-cli --preset JSON --source RAW [RAW ...] --out NEW_DIRECTORY [--threads 1-16] [--jobs 1-12] [--continue-on-error]\nLinux pilot / macOS CPU: CR2/CR3, SDR JPEG only, identity crop. [--kernel exact|fused (default)] [--metadata-process persistent (default)|per-file] [--input-buffer (default)|--input-file]\n";
+                std::cout<<"Usage: sss-light-cli --preset JSON --source RAW [RAW ...] --out NEW_DIRECTORY [--threads 1-16] [--jobs 1-12] [--continue-on-error]\nLinux pilot / macOS CPU: CR2/CR3/DNG, SDR JPEG only, identity crop. [--kernel exact|fused (default)] [--metadata-process persistent (default)|per-file] [--input-buffer (default)|--input-file]\n";
 #else
                 std::cout<<"Usage: sss-cli --preset JSON --source RAW [RAW ...] --out NEW_DIRECTORY [--threads 1-16] [--jobs 1-12] [--continue-on-error]\nLinux pilot: CR2/CR3, JPEG SDR/Ultra HDR, identity crop only.\n";
 #endif
