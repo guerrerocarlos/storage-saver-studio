@@ -1837,6 +1837,13 @@ final class SliderNavigation:ObservableObject {
     func remove(){if let m=monitor{NSEvent.removeMonitor(m);monitor=nil}}
 }
 
+/// Deliberately leave the value entirely in AppKit: no SwiftUI state,
+/// navigation selection, settings, preview, or encoding side effects.
+private struct UnboundTestSlider:NSViewRepresentable {
+    func makeNSView(context:Context)->SelectableNSSlider {.unboundTestSlider()}
+    func updateNSView(_ slider:SelectableNSSlider,context:Context) {}
+}
+
 struct ContinuousSlider: NSViewRepresentable {
     @Binding var value:Double
     let range:ClosedRange<Double>
@@ -2395,6 +2402,10 @@ struct ContentView: View {
                             }.controlSize(.small).focusEffectDisabled()
                         }.frame(height:ScopePanelLayout.headerHeight)
                         VStack(alignment:.leading,spacing:ScopePanelLayout.sectionSpacing) {
+                            section("TEST SLIDER · NO PROCESSING", "speedometer") {
+                                UnboundTestSlider().frame(height:18)
+                                    .help("Native slider only. No adjustments, rendering, encoding or settings updates.")
+                            }
                             section("LIGHT · RELATIVE OFFSETS", "sun.max") {
                                 Knob(title:"Exposure",value:$m.controls.exposure,range:-2...2,multiplier:1,suffix:" EV")
                                 Knob(title:"Auto Exposure target",value:$m.autoExposureTarget,range:0.005...0.25,defaultValue:0.0325)

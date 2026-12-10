@@ -9,6 +9,23 @@ import AppKit
     static func main() {
         _=NSApplication.shared
         let window=NSWindow(contentRect:NSRect(x:0,y:0,width:260,height:60),styleMask:[.titled],backing:.buffered,defer:false)
+        let test=SelectableNSSlider.unboundTestSlider()
+        window.contentView?.addSubview(test)
+        test.frame=NSRect(x:10,y:15,width:240,height:26)
+        precondition(test.target==nil && test.action==nil && test.didSelect==nil && test.didFinishTracking==nil)
+        func testEvent(_ type:NSEvent.EventType,_ x:CGFloat)->NSEvent {
+            NSEvent.mouseEvent(with:type,location:test.convert(NSPoint(x:x,y:13),to:nil),
+                modifierFlags:[],timestamp:0,windowNumber:window.windowNumber,context:nil,eventNumber:1,clickCount:1,pressure:1)!
+        }
+        test.mouseDown(with:testEvent(.leftMouseDown,120))
+        test.mouseDragged(with:testEvent(.leftMouseDragged,220))
+        precondition(test.isTrackingEdit && test.doubleValue>0.8)
+        test.mouseDragged(with:testEvent(.leftMouseDragged,20))
+        precondition(test.doubleValue<0.2)
+        test.mouseUp(with:testEvent(.leftMouseUp,210))
+        precondition(!test.isTrackingEdit && test.doubleValue>0.8)
+        test.removeFromSuperview()
+        print("Unbound diagnostic slider tracks immediately without action or model callbacks")
         let slider=SelectableNSSlider(value:0.5,minValue:0,maxValue:1,target:nil,action:nil)
         precondition(slider.cell is PhotoAdjustmentSliderCell,"Native slider must use the custom-drawn cell")
         slider.setPalette(for:"Warmth offset")

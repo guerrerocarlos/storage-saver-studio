@@ -142,6 +142,15 @@ final class SelectableNSSlider:NSSlider {
         let palette=PhotoAdjustmentSliderCell.Palette.forTitle(title,hueSector:hueSector)
         if styled.palette != palette {styled.palette=palette;needsDisplay=true}
     }
+    /// Diagnostic control: identical drawing and tracking, but no target,
+    /// action, bindings, navigation callbacks or model-update coalescer.
+    static func unboundTestSlider()->SelectableNSSlider {
+        let slider=SelectableNSSlider(value:0.5,minValue:0,maxValue:1,target:nil,action:nil)
+        slider.isContinuous=true;slider.controlSize = .small;slider.focusRingType = .none
+        slider.setPalette(for:"Test slider")
+        slider.setAccessibilityLabel("Test slider (no processing)")
+        return slider
+    }
     var didSelect:(()->Bool)?
     var didFinishTracking:(()->Void)?
     private(set) var isTrackingEdit=false
