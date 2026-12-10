@@ -222,8 +222,7 @@ No saved preset is automatically assigned to SS-PHOTO production.
 
 ## Advanced pipeline controls
 
-The unified **Edit** panel exposes the actual learned V1 baseline and distinct
-processing stages; values are not Luminar's proprietary internal settings.
+The **Edit** panel exposes distinct processing stages; values are not Luminar's proprietary internal settings. The baseline curve and RGB coefficients remain available in **Curves**.
 
 - **Baseline:** Learned Manual Look starts with 56 input/output luminance
   knots and 39 RGB coefficients. Default (Reset All) is the identity curve
@@ -233,7 +232,7 @@ processing stages; values are not Luminar's proprietary internal settings.
   Restore original resets the active curve/matrix independently.
   Linear (default)/Shadow Detail scales and RGB channel/range filters remain.
   Input knots must increase and stay 0–1, output values 0–1, coefficients
-  within ±10. Tone/RGB strengths and residual clamp remain separate.
+  within ±10. The old tone/RGB strength and residual-limit sliders are no longer in Edit; existing presets retain these values for compatible rendering. Restore the original curve/matrix in Curves.
 - **RAW development:** camera/auto/daylight WB, demosaic method, highlight
   recovery, FBDD noise reduction, wavelet threshold, median passes,
   exposure/preserve highlights, maximum adjustment threshold, automatic

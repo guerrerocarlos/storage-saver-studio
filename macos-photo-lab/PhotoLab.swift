@@ -2145,7 +2145,7 @@ final class SliderNavigation:ObservableObject {
     let previewRegions=SliderHitRegions()
     private var monitor:Any?
     private let basic=["Exposure","Contrast","Highlights","Shadows","Saturation","Vibrance","Warmth offset","Tint offset"]
-    private let expert=["Tone curve strength","RGB transform strength","RGB residual limit","RAW exposure","Preserve highlights","Maximum adjustment","Wavelet noise threshold","Median filter passes","Red CA scale","Blue CA scale","Hue saturation","Hue luminance","Hue rotation","Sharpen","Smoothing"]
+    private let expert=["RAW exposure","Preserve highlights","Maximum adjustment","Wavelet noise threshold","Median filter passes","Red CA scale","Blue CA scale","Hue saturation","Hue luminance","Hue rotation","Sharpen","Smoothing"]
     var order:[String] {(adjustmentsVisible ? basic+expert:[])+outputNames+(graphInfluenceVisible ? ["Neighbor influence"]:[])}
     var selectedValue:Double? {selected.flatMap{entries[$0]?.get()}}
     func register(_ name:String,value:Binding<Double>,range:ClosedRange<Double>,step:Double,field:SliderDraftField?=nil,readout:((Double)->Void)?=nil) {
@@ -3169,20 +3169,6 @@ struct ContentView: View {
 
     var advancedControls: some View {
         Group {
-            section("LEARNED BASELINE", "chart.xyaxis.line") {
-                Text(m.advanced.isDefault ? "Default: identity tone curve and zero RGB regression." : "Exact V1 curve + RGB regression. These are applied before your Basic adjustments.").font(.caption).foregroundStyle(.secondary)
-                Knob(title:"Tone curve strength",value:$m.advanced.toneStrength,liveEdit:.advanced(\.toneStrength),range:0...1.5,defaultValue:1)
-                Knob(title:"RGB transform strength",value:$m.advanced.colorStrength,liveEdit:.advanced(\.colorStrength),range:0...2,defaultValue:1)
-                Knob(title:"RGB residual limit",value:$m.advanced.residualLimit,liveEdit:.advanced(\.residualLimit),range:0...0.5,defaultValue:0.18)
-                Button("Restore active curve & matrix") {
-                    if m.advanced.isDefault {
-                        m.advanced.defaultToneIn=nil;m.advanced.defaultToneOut=nil;m.advanced.defaultCoefficients=nil;m.advanced.defaultToneBezier=nil
-                    } else {
-                        m.advanced.toneIn=nil;m.advanced.toneOut=nil;m.advanced.coefficients=nil;m.advanced.toneBezier=nil
-                    }
-                    graphRevision+=1
-                }.controlSize(.small).focusEffectDisabled().pointingCursor()
-            }
             if !m.sourceIsJPEG {section("RAW DEVELOPMENT", "camera.aperture") {
                 Text("RAW changes re-develop the original (several seconds).").font(.caption).foregroundStyle(.secondary)
                 Picker("White balance",selection:$m.advanced.wb) {
