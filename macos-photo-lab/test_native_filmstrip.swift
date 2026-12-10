@@ -41,9 +41,39 @@ import AppKit
         precondition(activity==[true,false] && view.displayedItems[2]==items[2])
         precondition(abs(view.contentView.bounds.minX-origin.x)<1,"Thumbnail completion cannot snap scroll position")
         let id=items[200].id
-        items[200]=item(200,id:id,selected:true)
+        let edited=NSImage(size:image.size)
+        items[200]=item(200,id:id,preview:edited,selected:true)
         view.apply(items,height:128,active:id)
-        precondition(view.contentView.bounds.minX>30000,"Programmatic selection remains centered")
+        if !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+            precondition(view.centering,"Selection should animate rather than jump")
+            let midDeadline=Date().addingTimeInterval(0.07)
+            while Date()<midDeadline {_=RunLoop.main.run(mode:.default,before:midDeadline)}
+            precondition(view.contentView.bounds.minX>origin.x && view.contentView.bounds.minX<39000)
+        }
+        let centerDeadline=Date().addingTimeInterval(0.3)
+        while Date()<centerDeadline && view.centering {_=RunLoop.main.run(mode:.default,before:centerDeadline)}
+        precondition(!view.centering && view.contentView.bounds.minX>30000,"Programmatic selection remains centered")
+        let mounted=view.documentView!.subviews.compactMap{$0 as? FilmstripNativeCell}.first{$0.photoID==id}!
+        precondition(mounted.displayedImage===edited && view.hoveredPhotoID==nil)
+        // A genuine pointer movement compares only the hovered photo.
+        let point=mounted.convert(NSPoint(x:mounted.bounds.midX,y:mounted.bounds.midY),to:nil)
+        view.updateHover(at:point)
+        precondition(view.hoveredPhotoID==id && mounted.displayedImage===image)
+        view.beginScrolling()
+        precondition(view.hoveredPhotoID==nil && mounted.displayedImage===edited)
+        view.endScrolling()
+        precondition(view.hoveredPhotoID==nil && mounted.displayedImage===edited,
+                     "Stationary cursor must not restore original after horizontal scroll")
+        view.updateHover(at:point)
+        precondition(view.hoveredPhotoID==id && mounted.displayedImage===image)
+        view.updateHover(at:NSPoint(x:-100,y:-100))
+        precondition(view.hoveredPhotoID==nil && mounted.displayedImage===edited)
+        let large=CGContext(data:nil,width:1440,height:960,bitsPerComponent:8,bytesPerRow:1440*4,
+            space:CGColorSpace(name:CGColorSpace.sRGB)!,bitmapInfo:CGImageAlphaInfo.premultipliedLast.rawValue)!.makeImage()!
+        let compact=FilmstripThumbnailImage.make(large)!
+        let raster=compact.cgImage(forProposedRect:nil,context:nil,hints:nil)!
+        precondition(raster.width==384 && raster.height==256 && compact.size==NSSize(width:384,height:256))
+
         precondition(selection.isEmpty && revealed.isEmpty && view.mountedCount<15)
         // Test actual native cell click and keyboard-accessible activation.
         let cell=FilmstripNativeCell(frame:NSRect(x:0,y:0,width:200,height:156))
@@ -55,6 +85,6 @@ import AppKit
             timestamp:0,windowNumber:window.windowNumber,context:nil,eventNumber:1,clickCount:2,pressure:1)!
         cell.mouseDown(with:click)
         precondition(revealed==[items[200].source] && selection==[id])
-        print("Native filmstrip virtualization, scroll isolation, coalesced thumbnails, selection and Finder reveal verified")
+        print("Native filmstrip virtualization, animated centering, edited thumbnail restoration, physical hover, bounded thumbnail raster and Finder reveal verified")
     }
 }

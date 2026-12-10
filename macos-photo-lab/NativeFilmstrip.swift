@@ -21,7 +21,7 @@ struct FilmstripPresentationItem:Equatable {
         a.preview===b.preview && a.exported==b.exported && a.phase==b.phase &&
         a.rendered==b.rendered && a.disposition==b.disposition && a.selected==b.selected && a.active==b.active
     }
-    var normal:NSImage? {preview ?? original}
+    var normal:NSImage? {preview ?? (rendered ? nil:original)}
     func imageWidth(height:CGFloat)->CGFloat {
         let size=(original ?? normal)?.size ?? NSSize(width:3,height:2)
         return max(32,min(height*3,height*size.width/max(1,size.height)))
@@ -40,6 +40,23 @@ struct FilmstripPresentationItem:Equatable {
     }
 }
 
+/// Store a genuinely small SDR raster, never a resized view of a full
+/// preview bitmap. The returned NSImage owns only the bounded thumbnail.
+enum FilmstripThumbnailImage {
+    static let maxEdge=384
+    static func make(_ image:CGImage)->NSImage? {
+        let scale=min(1,Double(maxEdge)/Double(max(image.width,image.height)))
+        let w=max(1,min(maxEdge,Int((Double(image.width)*scale).rounded()))),h=max(1,min(maxEdge,Int((Double(image.height)*scale).rounded())))
+        guard let space=CGColorSpace(name:CGColorSpace.sRGB),
+              let context=CGContext(data:nil,width:w,height:h,bitsPerComponent:8,bytesPerRow:w*4,space:space,
+                bitmapInfo:CGImageAlphaInfo.premultipliedLast.rawValue) else{return nil}
+        context.interpolationQuality = .high
+        context.draw(image,in:CGRect(x:0,y:0,width:w,height:h))
+        guard let thumb=context.makeImage() else{return nil}
+        return NSImage(cgImage:thumb,size:NSSize(width:w,height:h))
+    }
+}
+
 /// Native cell: hover only swaps an already-cached NSImage. It does not
 /// create SwiftUI state or ask the editor to recompute its body.
 final class FilmstripNativeCell:NSView {
@@ -47,11 +64,11 @@ final class FilmstripNativeCell:NSView {
     private let caption=NSTextField(labelWithString:"")
     private let mark=NSImageView()
     private let dot=NSView()
-    private var tracking:NSTrackingArea?
     private var item:FilmstripPresentationItem?
     private var height:CGFloat=128
     private var hovering=false
-    var canHover:(()->Bool)?
+    var displayedImage:NSImage? {picture.image}
+    var photoID:UUID? {item?.id}
     var choose:((UUID,Bool)->Void)?
     var reveal:((URL)->Void)?
     override var isFlipped:Bool {true}
@@ -70,12 +87,6 @@ final class FilmstripNativeCell:NSView {
     }
     required init?(coder:NSCoder) {fatalError("init(coder:) has not been implemented")}
     override func hitTest(_ point:NSPoint)->NSView? {bounds.contains(convert(point,from:superview)) ? self:nil}
-    override func updateTrackingAreas() {
-        if let tracking=tracking {removeTrackingArea(tracking)}
-        let area=NSTrackingArea(rect:.zero,options:[.mouseEnteredAndExited,.activeInKeyWindow,.inVisibleRect],owner:self,userInfo:nil)
-        tracking=area;addTrackingArea(area)
-        super.updateTrackingAreas()
-    }
     func update(_ next:FilmstripPresentationItem,height:CGFloat) {
         guard item != next || self.height != height else{return}
         if item?.id != next.id {hovering=false}
@@ -94,7 +105,7 @@ final class FilmstripNativeCell:NSView {
     private static let placeholder=NSImage(systemSymbolName:"photo.on.rectangle.angled",accessibilityDescription:nil)?.withSymbolConfiguration(.init(pointSize:28,weight:.regular))
     private func updatePicture() {
         guard let item=item else{return}
-        let image=hovering && canHover?()==true ? item.original ?? item.normal:item.normal
+        let image=hovering ? item.original ?? item.normal:item.normal
         let next=image ?? Self.placeholder
         picture.imageScaling=image==nil ? .scaleProportionallyDown:.scaleProportionallyUpOrDown
         if picture.image !== next {picture.image=next}
@@ -109,19 +120,13 @@ final class FilmstripNativeCell:NSView {
         let size=max(9,min(16,height*0.10))
         mark.frame=NSRect(x:bounds.width-size-10,y:height-size,width:size,height:size)
     }
-    override func mouseEntered(with event:NSEvent) {
-        guard canHover?()==true else{return}
-        hovering=true;updatePicture()
+    /// Only the carousel's stationary-pointer tracker can enable comparison.
+    /// Scroll-driven tracking-area enter/exit events never change a cell.
+    func setHovered(_ active:Bool) {
+        guard hovering != active else{return}
+        hovering=active;updatePicture()
     }
-    override func mouseExited(with event:NSEvent) {clearHover()}
-    func clearHover() {
-        guard hovering else{return}
-        hovering=false;updatePicture()
-    }
-    func restoreHover(at windowPoint:NSPoint) {
-        guard canHover?()==true,visibleRect.contains(convert(windowPoint,from:nil)) else{clearHover();return}
-        hovering=true;updatePicture()
-    }
+    func clearHover() {setHovered(false)}
     override func mouseDown(with event:NSEvent) {
         guard let item=item else{return}
         if event.modifierFlags.contains(.command) {
@@ -149,6 +154,12 @@ final class NativeFilmstripView:NSScrollView {
     private var height:CGFloat=128
     private var activeID:UUID?
     private var pendingCenter=false
+    private var centerAnimation:Timer?
+    private var hoverTracking:NSTrackingArea?
+    private weak var hoveredCell:FilmstripNativeCell?
+    var hoveredPhotoID:UUID? {hoveredCell?.photoID}
+    var centering:Bool {centerAnimation != nil}
+
     private var pending:(items:[FilmstripPresentationItem],height:CGFloat,active:UUID?)?
     private let idle=PreviewDebouncer()
     private var observer:NSObjectProtocol?
@@ -179,7 +190,12 @@ final class NativeFilmstripView:NSScrollView {
         registerForDraggedTypes([.fileURL])
     }
     required init?(coder:NSCoder) {fatalError("init(coder:) has not been implemented")}
-    deinit {if let observer=observer {NotificationCenter.default.removeObserver(observer)}}
+    deinit {centerAnimation?.invalidate();if let observer=observer {NotificationCenter.default.removeObserver(observer)}}
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        window?.acceptsMouseMovedEvents=true
+        if window==nil {cancelCentering();clearAllHover()}
+    }
     override func layout() {
         super.layout()
         updateDocumentSize()
@@ -202,6 +218,7 @@ final class NativeFilmstripView:NSScrollView {
         }
         pending=nil
         let selectionChanged=activeID != nextActive
+        let wasCentering=centering
         let geometryChanged=height != newHeight || next.count != items.count || zip(next,items).contains{
             $0.id != $1.id || $0.imageWidth(height:newHeight) != $1.imageWidth(height:newHeight)
         }
@@ -212,6 +229,7 @@ final class NativeFilmstripView:NSScrollView {
         let leading=frames.firstIndex(where:{$0.maxX>=oldOrigin}).map{(items[$0].id,oldOrigin-frames[$0].minX)}
         items=next;height=newHeight;activeID=nextActive
         if geometryChanged {
+            cancelCentering();clearAllHover()
             var x:CGFloat=10
             frames=items.map {item in
                 let width=item.imageWidth(height:height)+8
@@ -226,14 +244,64 @@ final class NativeFilmstripView:NSScrollView {
         }
         emptyLabel.isHidden = !items.isEmpty
         mountVisible()
-        if selectionChanged {centerActive()}
+        if selectionChanged || (geometryChanged && wasCentering) {centerActive()}
+    }
+    private func scrollOrigin(_ x:CGFloat) {
+        contentView.scroll(to:NSPoint(x:x,y:0));reflectScrolledClipView(contentView)
+        mountVisible()
+    }
+    private func cancelCentering() {
+        centerAnimation?.invalidate();centerAnimation=nil
     }
     private func centerActive() {
         pendingCenter=contentSize.width<=0
         guard !pendingCenter,let id=activeID,let index=items.firstIndex(where:{$0.id==id}) else{return}
-        let x=max(0,min(strip.bounds.width-contentSize.width,frames[index].midX-contentSize.width/2))
-        contentView.scroll(to:NSPoint(x:x,y:0));reflectScrolledClipView(contentView)
-        mountVisible()
+        cancelCentering()
+        clearAllHover()
+        let target=max(0,min(strip.bounds.width-contentSize.width,frames[index].midX-contentSize.width/2))
+        let start=contentView.bounds.minX
+        guard abs(target-start)>1,!NSWorkspace.shared.accessibilityDisplayShouldReduceMotion,window != nil else {
+            scrollOrigin(target);return
+        }
+        // Drive the *actual* clip bounds each frame, rather than just
+        // animating its presentation layer. Virtualized cells remain mounted
+        // at every intermediate position, even for a long jump.
+        let started=ProcessInfo.processInfo.systemUptime,duration=0.20
+        let timer=Timer(timeInterval:1.0/60.0,repeats:true){[weak self] timer in
+            guard let self=self else{timer.invalidate();return}
+            let t=min(1,(ProcessInfo.processInfo.systemUptime-started)/duration)
+            let ease=CGFloat(t*t*(3-2*t))
+            self.scrollOrigin(start+(target-start)*ease)
+            if t>=1 {self.cancelCentering()}
+        }
+        centerAnimation=timer
+        RunLoop.main.add(timer,forMode:.common)
+        RunLoop.main.add(timer,forMode:.eventTracking)
+    }
+    override func updateTrackingAreas() {
+        if let tracking=hoverTracking {removeTrackingArea(tracking)}
+        let tracking=NSTrackingArea(rect:.zero,options:[.mouseMoved,.mouseEnteredAndExited,.activeInKeyWindow,.inVisibleRect],owner:self,userInfo:nil)
+        hoverTracking=tracking;addTrackingArea(tracking)
+        super.updateTrackingAreas()
+    }
+    override func mouseMoved(with event:NSEvent) {updateHover(at:event.locationInWindow)}
+    override func mouseExited(with event:NSEvent) {clearAllHover()}
+    /// An unmoving pointer must never compare a newly scrolled-under photo.
+    /// A fresh physical mouseMoved event explicitly selects the one cell.
+    func updateHover(at point:NSPoint) {
+        guard !scrolling,!centering,contentView.visibleRect.intersection(contentView.bounds).contains(contentView.convert(point,from:nil)) else {clearAllHover();return}
+        let next=cells.values.first {cell in
+            cell.visibleRect.intersection(cell.bounds).contains(cell.convert(point,from:nil))
+        }
+        if hoveredCell !== next {
+            hoveredCell?.clearHover()
+            hoveredCell=next
+        }
+        next?.setHovered(true)
+    }
+    private func clearAllHover() {
+        hoveredCell=nil
+        for cell in cells.values {cell.clearHover()}
     }
     private func mountVisible() {
         let visible=contentView.bounds.insetBy(dx:-320,dy:0)
@@ -246,14 +314,13 @@ final class NativeFilmstripView:NSScrollView {
         var indices=Set<Int>(),i=low
         while i<frames.count && frames[i].minX<=visible.maxX {indices.insert(i);i+=1}
         for index in Array(cells.keys) where !indices.contains(index) {
-            if let cell=cells.removeValue(forKey:index) {cell.clearHover();cell.removeFromSuperview();recycled.append(cell)}
+            if let cell=cells.removeValue(forKey:index) {if hoveredCell===cell {hoveredCell=nil};cell.clearHover();cell.removeFromSuperview();recycled.append(cell)}
         }
         for index in indices {
             let cell:FilmstripNativeCell
             if let current=cells[index] {cell=current}
             else {
                 cell=recycled.popLast() ?? FilmstripNativeCell(frame:.zero)
-                cell.canHover={[weak self] in self?.scrolling==false}
                 cell.choose={[weak self] id,range in self?.onSelect?(id,range)}
                 cell.reveal={[weak self] url in self?.onReveal?(url)}
                 cells[index]=cell;strip.addSubview(cell)
@@ -264,9 +331,10 @@ final class NativeFilmstripView:NSScrollView {
         if recycled.count>24 {recycled.removeFirst(recycled.count-24)}
     }
     func beginScrolling() {
+        cancelCentering()
         if !scrolling {
             scrolling=true
-            for cell in cells.values {cell.clearHover()}
+            clearAllHover()
             onScrollActivity?(true)
         }
         idle.schedule(delay:0.16){[weak self] in self?.endScrolling()}
@@ -276,9 +344,9 @@ final class NativeFilmstripView:NSScrollView {
         guard scrolling else{return}
         scrolling=false
         if let next=pending {pending=nil;apply(next.items,height:next.height,active:next.active)}
-        if let point=window?.mouseLocationOutsideOfEventStream {
-            for cell in cells.values {cell.restoreHover(at:point)}
-        }
+        // Do not restore hover from the stationary mouse location. Require
+        // a new physical mouse movement after scroll or momentum.
+        clearAllHover()
         onScrollActivity?(false)
     }
     private func dropURLs(_ sender:NSDraggingInfo)->[URL] {

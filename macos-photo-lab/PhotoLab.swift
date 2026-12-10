@@ -112,11 +112,12 @@ final class Model: ObservableObject {
 
     private func queueBackgroundPreview(_ entry:FilmstripSession<EditState>.Entry,state:EditState) {
         let id=entry.id
-        if previewCache.matching(id,key:renderKey(source:entry.source,state:state)) != nil,
+        if let cached=previewCache.matching(id,key:renderKey(source:entry.source,state:state)),
            previewCache.original(id) != nil {
             cancelBackgroundPreview(id)
             let revision=filmstripThumbnails[id,default:FilmstripThumbnail()].renderState.queue()
             _=filmstripThumbnails[id,default:FilmstripThumbnail()].renderState.complete(revision)
+            queueCachedThumbnail(cached,for:id)
             return
         }
         let revision:Int
@@ -583,10 +584,11 @@ final class Model: ObservableObject {
             if let original=previewCache.original(originalID) {previewCache.storeOriginal(original,for:id)}
             if let render=previewCache.matching(originalID,key:renderKey(source:pair.copy.source,state:pair.copy.state)) {
                 previewCache.store(render,for:id)
-                thumbnail.preview=filmstripThumbnails[originalID]?.preview ?? Self.previewImage(render)
+                thumbnail.preview=filmstripThumbnails[originalID]?.preview
                 thumbnail.renderState.restorePreviouslyRendered()
             }
             filmstripThumbnails[id]=thumbnail
+            if let render=previewCache.matching(id,key:renderKey(source:pair.copy.source,state:pair.copy.state)) {queueCachedThumbnail(render,for:id)}
         }
         // Select only one copy, so edits cannot accidentally affect the originals.
         selectFilmstrip(preferred)
@@ -746,9 +748,9 @@ final class Model: ObservableObject {
                     if !event.isARepeat {self.duplicateSelectedPhotos()}
                     return nil
                 }
-                if modifiers == .command,(event.keyCode==123 || event.keyCode==124),!self.filmstrip.entries.isEmpty {
+                if let direction=PhotoNavigationKeys.direction(keyCode:event.keyCode,modifiers:modifiers),!self.filmstrip.entries.isEmpty {
                     if let responder=NSApp.keyWindow?.firstResponder as? NSTextView,responder.isEditable{return event}
-                    self.switchPhoto(event.keyCode==123 ? -1:1)
+                    self.switchPhoto(direction)
                     return nil
                 }
                 if (event.keyCode==51 || event.keyCode==117),
@@ -1271,6 +1273,17 @@ final class Model: ObservableObject {
         if let image=render.display {return NSImage(cgImage:image,size:NSSize(width:image.width,height:image.height))}
         return NSImage(data:render.data)
     }
+    private func queueCachedThumbnail(_ render:PreviewCache<RenderKey>.Render,for id:UUID) {
+        guard filmstripThumbnails[id]?.preview==nil else{return}
+        thumbnailQueue.async {
+            let thumb=render.sdrDisplay.flatMap{FilmstripThumbnailImage.make($0)} ?? thumbnailImage(data:render.data)
+            DispatchQueue.main.async {
+                guard let thumb=thumb,self.filmstrip.entries.contains(where:{$0.id==id}),
+                      self.previewCache.latest(id)?.key==render.key,self.filmstripThumbnails[id]?.preview==nil else{return}
+                self.filmstripThumbnails[id,default:FilmstripThumbnail()].preview=thumb
+            }
+        }
+    }
     private static func cachedRender(key:RenderKey,data:Data,response:[String:Any])->PreviewCache<RenderKey>.Render {
         .init(key:key,data:data,sizes:(response["sizes"] as? [String:NSNumber] ?? [:]).mapValues{$0.int64Value},
             format:response["preview_format"] as? String ?? "",
@@ -1290,6 +1303,7 @@ final class Model: ObservableObject {
         view.update(image:image,hdr:effectiveHDRDisplay && !showsOriginal,reference:reference,source:filmstrip.selectedID)
     }
     private func showCachedRender(_ render:PreviewCache<RenderKey>.Render,image:NSImage) {
+        if let id=filmstrip.selectedID {queueCachedThumbnail(render,for:id)}
         sliderDraftImage=nil;sliderDraftSDR=nil;onDragScope?(nil)
         comparisonPhoto=render.comparison.flatMap{NSImage(data:$0.data)}
         liveSDRPhoto=render.sdrDisplay.map{NSImage(cgImage:$0,size:NSSize(width:$0.width,height:$0.height))}
@@ -1673,11 +1687,7 @@ final class Model: ObservableObject {
                 }
                 let display=frame.image,sdr=frame.sdr
                 let image=NSImage(cgImage:display,size:NSSize(width:display.width,height:display.height))
-                let scale=min(1,384.0/Double(max(sdr.width,sdr.height)))
-                let tw=max(1,Int(Double(sdr.width)*scale)),th=max(1,Int(Double(sdr.height)*scale))
-                let ctx=CGContext(data:nil,width:tw,height:th,bitsPerComponent:8,bytesPerRow:tw*4,space:NativePipeline.srgb,bitmapInfo:CGImageAlphaInfo.premultipliedLast.rawValue)
-                ctx?.draw(sdr,in:CGRect(x:0,y:0,width:tw,height:th))
-                let thumb=ctx?.makeImage().map{NSImage(cgImage:$0,size:NSSize(width:tw,height:th))}
+                let thumb=FilmstripThumbnailImage.make(sdr)
                 let comparison=(r["comparison_image"] as? Data).flatMap{NSImage(data:$0)}
                 RunLoop.main.perform(inModes:[.common,.eventTracking]) {
                     let completion=self.previewGate.finish(ticket)
@@ -1978,9 +1988,22 @@ final class SliderNavigation:ObservableObject {
     }
     func install() {
         guard monitor==nil else{return}
-        monitor=NSEvent.addLocalMonitorForEvents(matching:[.scrollWheel,.keyDown]){[weak self] event in
+        monitor=NSEvent.addLocalMonitorForEvents(matching:[.scrollWheel,.keyDown,.mouseMoved]){[weak self] event in
             guard let self=self,NSApp.modalWindow==nil,NSApp.keyWindow?.attachedSheet==nil,NSApp.keyWindow?.sheetParent==nil else{return event}
             if self.presentationActive {self.finishScroll();return event}
+            if event.type == .mouseMoved {
+                // Only a real pointer movement selects a slider. The
+                // highlight changes without mutating the photo or starting
+                // a render, and an active gesture retains its original target.
+                guard self.scrollSession==nil,NSEvent.pressedMouseButtons==0 else{return event}
+                if let window=event.window ?? NSApp.keyWindow,
+                   self.filmstripRegions.hit(window:window,point:event.locationInWindow,orderedNames:["Filmstrip"])==nil,
+                   self.previewRegions.hit(window:window,point:event.locationInWindow,orderedNames:["Preview"])==nil,
+                   let hovered=self.hoveredSlider(event) {
+                    self.select(hovered)
+                }
+                return event
+            }
             if event.type == .keyDown {
                 self.finishScroll()
                 guard event.modifierFlags.intersection([.command,.control,.option]).isEmpty else{return event}
@@ -2130,6 +2153,10 @@ struct SliderRowRegion:NSViewRepresentable {
     final class Anchor:NSView {
         var name=""
         weak var registry:SliderHitRegions?
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            window?.acceptsMouseMovedEvents=true
+        }
         override func hitTest(_ point:NSPoint)->NSView? {nil}
     }
     func makeNSView(context:Context)->Anchor {
@@ -3600,8 +3627,10 @@ struct StorageSaverStudioCommands:Commands {
         }
         CommandGroup(after:.textEditing) {
             Button("Previous Photo") {model?.switchPhoto(-1)}
+                .keyboardShortcut(.leftArrow,modifiers:[.command,.option])
                 .disabled(model?.filmstrip.entries.isEmpty != false)
             Button("Next Photo") {model?.switchPhoto(1)}
+                .keyboardShortcut(.rightArrow,modifiers:[.command,.option])
                 .disabled(model?.filmstrip.entries.isEmpty != false)
             Button("Duplicate Selected Photos") {model?.duplicateSelectedPhotos()}
                 .keyboardShortcut("d",modifiers:.command)

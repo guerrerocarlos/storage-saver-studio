@@ -1,5 +1,6 @@
 import AppKit
 import SwiftUI
+import QuartzCore
 
 /// View-only transform; never changes the RAW development or export settings.
 struct PreviewZoomGeometry {
@@ -51,6 +52,16 @@ struct PreviewZoomGeometry {
     }
 }
 
+enum PhotoNavigationKeys {
+    static func direction(keyCode:UInt16,modifiers:NSEvent.ModifierFlags)->Int? {
+        let flags=modifiers.intersection([.command,.option,.control,.shift])
+        guard flags == .command || flags == [.command,.option] else{return nil}
+        if keyCode==123 {return -1}
+        if keyCode==124 {return 1}
+        return nil
+    }
+}
+
 final class PreviewZoomController {
     weak var view:ZoomablePreviewView?
     func select(_ preset:PreviewZoomGeometry.Preset) {view?.select(preset)}
@@ -64,6 +75,8 @@ final class PreviewZoomController {
 
 final class ZoomablePreviewView:NSView {
     private let display=NSImageView()
+    private var outgoing:NSImageView?
+    var transitionImage:NSImage? {outgoing?.image}
     private var geometry=PreviewZoomGeometry()
     private var pixels=CGSize.zero
     private var source:UUID?
@@ -89,7 +102,30 @@ final class ZoomablePreviewView:NSView {
     override func hitTest(_ point:NSPoint)->NSView? {super.hitTest(point)==nil ? nil:self}
     func update(image:NSImage,hdr:Bool,reference:NSImage,source:UUID?) {
         let sourceChanged=self.source != source
-        if sourceChanged {self.source=source;geometry.select(.fit)}
+        if sourceChanged {
+            // A source transition alone gets a short crossfade. Slider
+            // frames, Space/Eye, zoom and HDR toggles remain immediate.
+            outgoing?.removeFromSuperview();outgoing=nil
+            if self.source != nil,source != nil,let previous=display.image,previous !== image,
+               !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion,window != nil {
+                let fading=NSImageView(frame:display.frame)
+                fading.image=previous;fading.imageScaling = .scaleAxesIndependently
+                fading.preferredImageDynamicRange=display.preferredImageDynamicRange
+                fading.setAccessibilityElement(false)
+                addSubview(fading,positioned:.above,relativeTo:display)
+                outgoing=fading
+                NSAnimationContext.runAnimationGroup({context in
+                    context.duration=0.18
+                    context.timingFunction=CAMediaTimingFunction(name:.easeInEaseOut)
+                    fading.animator().alphaValue=0
+                },completionHandler:{[weak self,weak fading] in
+                    guard let fading=fading else{return}
+                    fading.removeFromSuperview()
+                    if self?.outgoing===fading {self?.outgoing=nil}
+                })
+            }
+            self.source=source;geometry.select(.fit)
+        }
         let sizeChanged=sizingReference !== reference
         if sizeChanged {
             sizingReference=reference
