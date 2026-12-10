@@ -38,10 +38,8 @@ import Foundation
         let down=NeighborInfluence.moveCurve(values,index:4,to:0,amount:1)
         precondition(down.allSatisfy{(0...1).contains($0)} && down[3]<0.2)
         print("Neighbor influence verified")
-        precondition(CurvePanelLayout.stackedHeader(width:340))
-        precondition(!CurvePanelLayout.stackedHeader(width:400))
         precondition(CurvePanelLayout.stackedLuminanceControls(width:400))
-        precondition(!CurvePanelLayout.stackedHeader(width:600) && !CurvePanelLayout.stackedLuminanceControls(width:600))
+        precondition(!CurvePanelLayout.stackedLuminanceControls(width:600))
         precondition(CurvePanelLayout.horizontalTicks(luminance:false,width:340)==[0,3,6,9,12])
         precondition(CurvePanelLayout.horizontalTicks(luminance:false,width:500).count==13)
         precondition(CurvePanelLayout.horizontalTicks(luminance:true,width:340)==[0,1,2,3,4])
@@ -57,13 +55,11 @@ import Foundation
         precondition(EditorPanelSizing.clamped(900,available:1440)==900)
         precondition(EditorPanelSizing.clamped(.nan,available:1440)==340)
         for editor in [false,true] {
-            for scope in [false,true] {
-                let prior=EditorPanelSizing.isVisible(editor:editor,scope:scope,cropping:false,presentation:false)
-                precondition(prior==(editor || scope))
-                precondition(!EditorPanelSizing.isVisible(editor:editor,scope:scope,cropping:true,presentation:false))
-                precondition(EditorPanelSizing.isVisible(editor:editor,scope:scope,cropping:false,presentation:false)==prior)
-                precondition(!EditorPanelSizing.isVisible(editor:editor,scope:scope,cropping:false,presentation:true))
-            }
+            let prior=EditorPanelSizing.isVisible(editor:editor,cropping:false,presentation:false)
+            precondition(prior==editor,"None must hide the full panel even with a scope selected")
+            precondition(!EditorPanelSizing.isVisible(editor:editor,cropping:true,presentation:false))
+            precondition(EditorPanelSizing.isVisible(editor:editor,cropping:false,presentation:false)==prior)
+            precondition(!EditorPanelSizing.isVisible(editor:editor,cropping:false,presentation:true))
         }
         print("Shared sidebar default, manual resize, crop visibility restoration and window constraints verified")
         print("Bézier insertion error \(maxSplit), direct bake error \(maxBake), \(xs.count) direct knots")

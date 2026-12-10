@@ -27,10 +27,9 @@ import UniformTypeIdentifiers
         precondition(plane[3]>0 && plane[(384-1)*4+3]>0,"Parade must preserve the bright red left and blue right traces")
         precondition(ScopePanelLayout.horizontalInset==10 && ScopePanelLayout.headerHeight==32)
         precondition(ScopePanelLayout.headerToSectionSpacing+10==ScopePanelLayout.sectionSpacing)
-        precondition(ScopePanelLayout.plotHeight(available:800,scopeOnly:false,visible:false)==0)
-        precondition(ScopePanelLayout.plotHeight(available:800,scopeOnly:false,visible:true)==216)
-        precondition(ScopePanelLayout.plotHeight(available:340,scopeOnly:false,visible:true)<100)
-        precondition(ScopePanelLayout.plotHeight(available:800,scopeOnly:true,visible:true)==758)
+        precondition(ScopePanelLayout.plotHeight(available:800,visible:false)==0)
+        precondition(ScopePanelLayout.plotHeight(available:800,visible:true)==216)
+        precondition(ScopePanelLayout.plotHeight(available:340,visible:true)<100)
 
         // Actual encoded image: red left, blue right. All scopes share one decode.
         let colorSpace=CGColorSpace(name:CGColorSpace.sRGB)!

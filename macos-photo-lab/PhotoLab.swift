@@ -2434,7 +2434,7 @@ struct ContentView: View {
     @State private var sidebarMode:SidebarMode = .edit
     @State private var sidebarBeforeCrop:(SidebarMode,PhotoScopeMode)?
     private var rightPanelVisible:Bool {
-        EditorPanelSizing.isVisible(editor:sidebarMode != .hidden,scope:scopeMode != .none,cropping:m.cropEditing,presentation:m.imageFullscreen)
+        EditorPanelSizing.isVisible(editor:sidebarMode != .hidden,cropping:m.cropEditing,presentation:m.imageFullscreen)
     }
     var body: some View {
         VStack(spacing:0) {
@@ -2607,9 +2607,8 @@ struct ContentView: View {
             .padding(.trailing,EditorPanelSizing.viewerTrailingPadding(sidebarVisible:rightPanelVisible,presentation:m.imageFullscreen))
             .frame(minHeight:140)
     }
-    private func panelSegment(_ title:String,mode:SidebarMode)->some View {
-        let selected=sidebarMode == mode
-        return Button {selectSidebar(mode)} label:{
+    private func pillSegment(_ title:String,selected:Bool,action:@escaping()->Void)->some View {
+        Button(action:action) {
             Text(title).font(.system(size:12,weight:selected ? .semibold:.regular))
                 .lineLimit(1).frame(maxWidth:.infinity)
                 .padding(.vertical,5)
@@ -2619,6 +2618,20 @@ struct ContentView: View {
                 .contentShape(Capsule())
         }.buttonStyle(.plain).focusEffectDisabled().pointingCursor()
          .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+    private func panelSegment(_ title:String,mode:SidebarMode)->some View {
+        pillSegment(title,selected:sidebarMode == mode){selectSidebar(mode)}
+    }
+    private var formatSelector:some View {
+        HStack(spacing:2) {
+            pillSegment("JPEG",selected:m.advanced.outputFamily=="JPEG"){m.setOutputFamily("JPEG")}
+            pillSegment("HEIC",selected:m.advanced.outputFamily=="HEIC"){m.setOutputFamily("HEIC")}
+        }.padding(2)
+         .background(Color.white.opacity(0.075),in:Capsule())
+         .frame(width:112)
+         .accessibilityElement(children:.contain)
+         .accessibilityLabel("Format")
+         .help("Choose JPEG or HEIC. Each format retains its own output settings.")
     }
     var panelSelector:some View {
         HStack(spacing:2) {
@@ -2631,7 +2644,7 @@ struct ContentView: View {
          .frame(width:255)
          .accessibilityElement(children:.contain)
          .accessibilityLabel("Panel")
-         .help("Choose right-hand panel. Dots indicate enabled HDR output, non-default Edit adjustments, or Curves modified since loading/resetting the preset.")
+         .help("Choose right-hand panel; None hides it, including the scope. Dots indicate enabled HDR output, non-default Edit adjustments, or Curves modified since loading/resetting the preset.")
     }
     private func editorPanelResizeHandle(width:Double,available:Double)->some View {
         ZStack {
@@ -2669,7 +2682,7 @@ struct ContentView: View {
                 ForEach(PhotoScopeMode.allCases){mode in Text(mode.rawValue).tag(mode)}
             }.labelsHidden().controlSize(.small).focusEffectDisabled().pointingCursor()
              .frame(maxWidth:165)
-             .help("Choose a pinned live image scope independently of the editing panel. Scopes measure the display-referred SDR rendition.")
+             .help("Choose a pinned live image scope for the editing panel. Scopes measure the display-referred SDR rendition.")
             Spacer(minLength:0)
             if scopeMode != .none {
                 PreviewScopeModeBadge(m:m,draftIndicator:m.draftIndicator)
@@ -2679,7 +2692,7 @@ struct ContentView: View {
     }
     private func rightPanel(learned:LearnedBaseline?)->some View {
         GeometryReader {geo in
-            let plotHeight=ScopePanelLayout.plotHeight(available:geo.size.height,scopeOnly:sidebarMode == .hidden,visible:scopeMode != .none)
+            let plotHeight=ScopePanelLayout.plotHeight(available:geo.size.height,visible:scopeMode != .none)
             let remaining=max(1,geo.size.height-ScopePanelLayout.headerHeight-plotHeight-(scopeMode == .none ? 0:8)-1)
             VStack(spacing:0) {
                 scopeHeader
@@ -2697,10 +2710,8 @@ struct ContentView: View {
                     } else {
                         curvesPanel(learned)
                     }
-                } else if sidebarMode != .hidden {
-                    adjustmentsSidebar
                 } else {
-                    Spacer(minLength:0)
+                    adjustmentsSidebar
                 }
             }.frame(maxWidth:.infinity,maxHeight:.infinity,alignment:.top)
         }.background(Color(white:0.065))
@@ -2718,7 +2729,7 @@ struct ContentView: View {
                 next.coefficients=updated.coefficients;next.toneBezier=updated.toneBezier
             }
             m.advanced=next
-        },onClose:{selectSidebar(.hidden)})
+        })
         .id(m.advanced.activeProfile+"-\(graphRevision)")
         .frame(minHeight:340,maxHeight:.infinity)
     }
@@ -2811,9 +2822,7 @@ struct ContentView: View {
     }
     var outputSelectors:some View {
                 HStack(spacing:6) {
-                        Picker("Format",selection:Binding(get:{m.advanced.outputFamily},set:{m.setOutputFamily($0)})) {
-                            Text("JPEG").tag("JPEG");Text("HEIC").tag("HEIC")
-                        }.pickerStyle(.segmented).labelsHidden().frame(width:112).pointingCursor()
+                        formatSelector
                         if m.advanced.outputSelection != "heic_sdr" || !(m.advanced.heicLossless ?? false) {
                             qualityPicker(m.advanced.outputFamily=="HEIC" ? "HEIC quality":"JPEG quality",value:m.advanced.outputFamily=="HEIC" ? $m.advanced.heicQuality:$m.advanced.jpegQuality)
                         }
@@ -3421,7 +3430,6 @@ struct GraphInteraction:NSViewRepresentable {
 struct BaselineEditor: View {
     let original: LearnedBaseline
     let onApply:(AdvancedSettings)->Void
-    let onClose:()->Void
     @EnvironmentObject var navigation:SliderNavigation
     @Binding var influence:Double
     @Binding var tab:Int
@@ -3433,9 +3441,9 @@ struct BaselineEditor: View {
     @State private var hovering=false
     @State private var dragging=false
     struct PointID: Equatable,Hashable { let row:Int;let channel:Int }
-    init(original:LearnedBaseline,advanced:AdvancedSettings,tab:Binding<Int>,logarithmic:Binding<Bool>,rgbChannel:Binding<Int>,influence:Binding<Double>,onApply:@escaping(AdvancedSettings)->Void,onClose:@escaping()->Void) {
+    init(original:LearnedBaseline,advanced:AdvancedSettings,tab:Binding<Int>,logarithmic:Binding<Bool>,rgbChannel:Binding<Int>,influence:Binding<Double>,onApply:@escaping(AdvancedSettings)->Void) {
         self.original=original
-        self.onApply=onApply; self.onClose=onClose;_influence=influence;_tab=tab;_logarithmic=logarithmic;_rgbChannel=rgbChannel
+        self.onApply=onApply;_influence=influence;_tab=tab;_logarithmic=logarithmic;_rgbChannel=rgbChannel
         var a=advanced
         a.toneIn=a.activeToneIn ?? original.toneIn
         a.toneOut=a.activeToneOut ?? original.toneOut
@@ -3522,10 +3530,6 @@ struct BaselineEditor: View {
             } else {draft.toneOut![i]=originalValue(draft.toneIn![i])}
         } else {draft.coefficients![id.row][id.channel]=original.coefficients[id.row][id.channel]}
     }
-    private var baselineTitle:some View {
-        Text(draft.isDefault ? "Default baseline":"Learned baseline")
-            .font(.system(size:13,weight:.semibold)).lineLimit(1).fixedSize(horizontal:true,vertical:false)
-    }
     private var graphCount:some View {
         Text(tab==0 ? "\(draft.toneIn!.count) points":"39 coeffs")
             .font(.caption.monospacedDigit()).foregroundStyle(.secondary).lineLimit(1).fixedSize()
@@ -3535,26 +3539,11 @@ struct BaselineEditor: View {
             Text("Luminance").tag(0);Text("RGB").tag(1)
         }.pickerStyle(.segmented).labelsHidden().pointingCursor().focusEffectDisabled()
     }
-    private var closeButton:some View {
-        Button {onClose()} label:{Image(systemName:"xmark.circle.fill")}
-            .buttonStyle(.plain).focusEffectDisabled().pointingCursor().help("Close live graph editor")
-    }
-    private func header(width:CGFloat)->some View {
-        Group {
-            if CurvePanelLayout.stackedHeader(width:width) {
-                VStack(spacing:6) {
-                    HStack {baselineTitle;Spacer(minLength:4);graphCount;closeButton}
-                    modelPicker.frame(maxWidth:.infinity)
-                }
-            } else {
-                HStack(spacing:8) {
-                    baselineTitle
-                    Spacer(minLength:4)
-                    modelPicker.frame(width:160)
-                    graphCount
-                    closeButton
-                }
-            }
+    private var header:some View {
+        HStack(spacing:8) {
+            modelPicker.frame(maxWidth:180)
+            Spacer(minLength:4)
+            graphCount
         }
     }
     private var influenceSlider:some View {
@@ -3677,7 +3666,7 @@ struct BaselineEditor: View {
         GeometryReader {geo in
             let width=max(0,geo.size.width-20)
             VStack(alignment:.leading,spacing:6) {
-                header(width:width)
+                header
                 if tab==0 {luminanceControls(width:width)}
                 else {rgbControls}
                 graphWithAxes

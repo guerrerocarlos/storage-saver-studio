@@ -124,7 +124,6 @@ struct LearnedBaseline: Decodable, Identifiable {
 // Layout policy is independent of the editable graph state. Narrow panels
 // stack controls and label fewer RGB features without changing graph geometry.
 enum CurvePanelLayout {
-    static func stackedHeader(width:Double)->Bool {width<380}
     static func stackedLuminanceControls(width:Double)->Bool {width<570}
     static func horizontalTicks(luminance:Bool,width:Double)->[Int] {
         if luminance {return Array(0...4)}
@@ -144,8 +143,8 @@ enum EditorPanelSizing {
     static let minimumPreviewWidth=320.0
     // Crop and presentation only suppress visibility; they do not change
     // the user's panel or scope selection.
-    static func isVisible(editor:Bool,scope:Bool,cropping:Bool,presentation:Bool)->Bool {
-        !cropping && !presentation && (editor || scope)
+    static func isVisible(editor:Bool,cropping:Bool,presentation:Bool)->Bool {
+        editor && !cropping && !presentation
     }
     static func clamped(_ width:Double,available:Double)->Double {
         let maximum=max(initial,available-minimumPreviewWidth-dividerWidth)
