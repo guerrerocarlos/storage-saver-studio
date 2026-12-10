@@ -24,6 +24,7 @@ run filmstrip VirtualPhotoCopy.swift FilmstripSession.swift EditHistory.swift
 run export_session VirtualPhotoCopy.swift ExportSession.swift
 run exported_photo_import VirtualPhotoCopy.swift ExportedPhotoImport.swift SettingsWriter.swift PhotoSettings.swift CropGeometry.swift CurveMath.swift FilmstripSession.swift EditHistory.swift
 run comparison_shortcut ComparisonShortcut.swift
+run browser_review_link BrowserReviewLink.swift
 run preview_zoom PreviewZoom.swift
 run reference_photo ReferencePhoto.swift FilmstripSession.swift EditHistory.swift VirtualPhotoCopy.swift
 run preview_cache PreviewCache.swift

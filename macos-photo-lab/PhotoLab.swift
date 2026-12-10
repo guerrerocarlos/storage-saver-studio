@@ -243,6 +243,25 @@ final class Model: ObservableObject {
             }
         }
     }
+    private var lastBrowserReview:(URL,Date)?
+    private let browserReviewQueue=DispatchQueue(label:"SSS.browser-review",qos:.userInitiated)
+    func openBrowserReview(_ url:URL) {
+        if let last=lastBrowserReview,last.0==url,Date().timeIntervalSince(last.1)<2 {return}
+        lastBrowserReview=(url,Date())
+        // Files may be on a slow/removable drive. Never validate or decode
+        // browser-supplied paths on the main/UI or settings queues.
+        browserReviewQueue.async {
+            guard let pair=BrowserReviewLink(url) else {
+                DispatchQueue.main.async {self.error="Review link is invalid or the two local photo files are unavailable."}
+                return
+            }
+            DispatchQueue.main.async {
+                guard self.queueRawFiles([pair.raw]),
+                      let owner=self.filmstrip.entries.first(where:{$0.source==pair.raw.standardizedFileURL})?.id else{return}
+                self.setReference(PhotoReference(source:pair.processed,visible:true),for:owner)
+            }
+        }
+    }
     func queueRawFiles(_ urls:[URL])->Bool {
         guard !urls.isEmpty else{return false}
         if urls.contains(where:ExportedPhotoImport.isExport) {return reopenExports(urls)}
@@ -1923,7 +1942,7 @@ private struct FilmstripCell:View,Equatable {
     }
 }
 struct ContentView: View {
-    @StateObject var m=Model()
+    @ObservedObject var m:Model
     @StateObject private var referencePhoto=ReferencePhotoStore(fallback:{url in
         // Use an independent low-priority RAW decoder when ImageIO cannot
         // display the source (for example, an unsupported camera RAW).
@@ -2015,6 +2034,9 @@ struct ContentView: View {
              if m.cropEditing {m.cancelCropEditor();cropSession.clear()}
              referencePhoto.activate(owner:id,reference:m.reference(for:id))
          }
+         .onChange(of:m.reference(for:m.filmstrip.selectedID)) {_,reference in
+             referencePhoto.activate(owner:m.filmstrip.selectedID,reference:reference)
+         }
          .onChange(of:m.imageFullscreen){_,active in
              navigation.presentationActive=active || m.cropEditing
              if !active {updateOutputNavigation()}
@@ -2026,6 +2048,8 @@ struct ContentView: View {
          .focusedSceneObject(m)
          .onReceive(Timer.publish(every:2,on:.main,in:.common).autoconnect()){_ in m.checkMissingPhotos()}
          .onReceive(NotificationCenter.default.publisher(for:NSApplication.willTerminateNotification)){_ in m.flushSettings()}
+         .handlesExternalEvents(preferring:["*"],allowing:["*"])
+         .onOpenURL {url in m.start();m.openBrowserReview(url)}
          .onAppear {
              m.cropApplyAction={ [weak m, cropSession] in
                  if let crop=cropSession.currentCrop {m?.applyCrop(crop)}
@@ -3311,9 +3335,45 @@ struct StorageSaverStudioCommands:Commands {
         }
     }
 }
+private final class BrowserReviewDelegate:NSObject,NSApplicationDelegate {
+    private var pending:[URL]=[]
+    private var handler:((URL)->Void)?
+    func attach(_ action:@escaping (URL)->Void) {
+        handler=action
+        let queued=pending;pending.removeAll()
+        queued.forEach(action)
+    }
+    private func register() {
+        NSAppleEventManager.shared().setEventHandler(self,andSelector:#selector(receiveURL(_:reply:)),forEventClass:0x4755524c,andEventID:0x4755524c)
+    }
+    func applicationWillFinishLaunching(_ notification:Notification) {register()}
+    func applicationDidFinishLaunching(_ notification:Notification) {register()}
+    func application(_ application:NSApplication,open urls:[URL]) {
+        for url in urls where url.scheme=="sss" {deliver(url)}
+    }
+    private func deliver(_ url:URL) {
+        DispatchQueue.main.async {
+            if let handler=self.handler {handler(url)}
+            else if self.pending.count<8 {self.pending.append(url)}
+        }
+    }
+    @objc private func receiveURL(_ event:NSAppleEventDescriptor,reply:NSAppleEventDescriptor) {
+        guard let text=event.paramDescriptor(forKeyword:0x2d2d2d2d)?.stringValue,let url=URL(string:text) else{return}
+        deliver(url)
+    }
+}
 @main struct StorageSaverStudioApp: App {
+    @NSApplicationDelegateAdaptor(BrowserReviewDelegate.self) private var browserDelegate
+    @StateObject private var model=Model()
     var body: some Scene {
-        WindowGroup("Storage Saver Studio") { ContentView() }.defaultSize(width:1280,height:780).restorationBehavior(.disabled)
+        WindowGroup("Storage Saver Studio") {
+            ContentView(m:model).onAppear {
+                browserDelegate.attach { [weak model] url in
+                    model?.start();model?.openBrowserReview(url)
+                }
+            }
+        }.defaultSize(width:1280,height:780).restorationBehavior(.disabled)
+            .handlesExternalEvents(matching:["*"])
             .windowStyle(.hiddenTitleBar)
             .commands {StorageSaverStudioCommands()}
     }

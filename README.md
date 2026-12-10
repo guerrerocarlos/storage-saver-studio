@@ -2,6 +2,10 @@
 
 Native macOS RAW and JPEG editor, photo compressor and JPEG / HEIC HDR experimentation lab. Ordinary JPEGs can be dropped directly and recompressed without an original RAW. No Luminar required. Opens maximized in the normal desktop Space with native window buttons integrated into the top toolbar; pinned live scopes include Histogram, Luma Waveform, RGB Parade and Rec.709 Vectorscope. Use P to pick photos and X to reject them in the carousel. Crop and straighten non-destructively with the Tools controls beside Resolution; hold the Eye button or Space for the original RAW.
 
+## Open a RAW/JPEG review pair from a browser
+
+Storage Saver Studio registers the local `sss://review?raw=…&processed=…` URL scheme. The two query values are percent-encoded absolute paths to an existing local RAW and a processed JPEG. Clicking a link from a private gallery opens the RAW and attaches the processed JPEG as its visible, unmodified comparison reference. Use the reference toggle or hold Control-Space when hidden to compare. Existing filmstrip adjustments are retained. The link cannot export, change settings, request remote files or run commands; invalid or missing local paths are refused. The browser may ask permission to open the app.
+
 ## Install from a release (macOS 15+)
 
 Once the release workflow has successfully published installers, download the latest installer from [GitHub Releases](https://github.com/guerrerocarlos/storage-saver-studio/releases).

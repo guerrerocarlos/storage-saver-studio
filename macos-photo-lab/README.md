@@ -20,6 +20,10 @@ external rendering subprocess.
 See the [photo benchmark record](../docs/PHOTO_BENCHMARK_2023.md) for
 the underlying pipeline. No network requests are made by the app.
 
+## Browser integration
+
+Use the registered `sss://review?raw=…&processed=…` scheme with percent-encoded absolute local RAW and processed image paths. It selects the RAW in the filmstrip and attaches the processed JPEG as its visible comparison reference. No media write, export or network request is triggered.
+
 ## Embedded auxiliary maps
 
 The layered-map button beside Eye appears only when ImageIO can identify auxiliary data. Choose HDR gain map, depth/disparity, portrait effects or semantic mattes (skin, hair, teeth, glasses, sky, when present). Brightness, contrast, inversion and reset alter only the map preview and separately saved PNG. For calibrated HDR, the HDR strength slider changes the actual exported gain; non-HDR maps are not reattached to the compressed image. Save Original Container copies every original auxiliary image byte-for-byte. Uncalibrated maps remain viewable; native HDR export refuses to fabricate their calibration. `sss-cli --preserve-jpeg` uses an unchanged original-container fallback in that case and never adds a synthetic HDR map to ordinary SDR JPEGs. See the root README for the command.
