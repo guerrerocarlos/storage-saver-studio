@@ -90,10 +90,16 @@ import AppKit
         cell.choose={id,_ in selection.append(id)}
         cell.reveal={url in revealed.append(url)}
         precondition(cell.accessibilityPerformPress() && selection==[id])
-        let click=NSEvent.mouseEvent(with:.leftMouseDown,location:.zero,modifierFlags:.command,
-            timestamp:0,windowNumber:window.windowNumber,context:nil,eventNumber:1,clickCount:2,pressure:1)!
-        cell.mouseDown(with:click)
-        precondition(revealed==[items[200].source] && selection==[id])
+        for modifiers:NSEvent.ModifierFlags in [[],.command] {
+            let click=NSEvent.mouseEvent(with:.leftMouseDown,location:.zero,modifierFlags:modifiers,
+                timestamp:0,windowNumber:window.windowNumber,context:nil,eventNumber:1,clickCount:2,pressure:1)!
+            cell.mouseDown(with:click)
+        }
+        precondition(revealed==[items[200].source,items[200].source] && selection==[id])
+        let singleClick=NSEvent.mouseEvent(with:.leftMouseDown,location:.zero,modifierFlags:[],
+            timestamp:0,windowNumber:window.windowNumber,context:nil,eventNumber:1,clickCount:1,pressure:1)!
+        cell.mouseDown(with:singleClick)
+        precondition(selection==[id,id] && revealed.count==2)
         cell.prepareForReuse()
         precondition(cell.photoID==nil && cell.displayedImage==nil)
         var evicted=item(501);evicted.aspect=0.75

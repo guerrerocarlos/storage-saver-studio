@@ -110,7 +110,7 @@ final class FilmstripNativeCell:NSView {
         picture.alphaValue=next.disposition == .rejected ? 0.5:1
         setAccessibilityLabel(next.accessibleTitle)
         if !interactive {setAccessibilityRole(.image)}
-        toolTip=interactive ? next.name+(next.exported ? " — Exported":" — Queued")+"; hover for original · P: Pick · X: Reject · ⌘ double-click: Show original in Finder":nil
+        toolTip=interactive ? next.name+(next.exported ? " — Exported":" — Queued")+"; hover for original · P: Pick · X: Reject · Double-click: Show original in Finder":nil
         updatePicture();needsLayout=true
     }
     private static let placeholder=NSImage(systemSymbolName:"photo.on.rectangle.angled",accessibilityDescription:nil)?.withSymbolConfiguration(.init(pointSize:28,weight:.regular))
@@ -147,10 +147,11 @@ final class FilmstripNativeCell:NSView {
 
     override func mouseDown(with event:NSEvent) {
         guard interactive,let item=item else{return}
-        if event.modifierFlags.contains(.command) {
-            if event.clickCount>=2 {reveal?(item.source)}
+        if event.clickCount>=2 {
+            reveal?(item.source)
             return
         }
+        if event.modifierFlags.contains(.command) {return}
         // Native click selection has the same range semantics as the old cell.
         choose?(item.id,event.modifierFlags.contains(.shift))
     }
