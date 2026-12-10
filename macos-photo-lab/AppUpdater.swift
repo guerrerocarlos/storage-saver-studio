@@ -216,29 +216,50 @@ final class AppUpdater: ObservableObject {
     }
 }
 
+private struct UpdatePillStyle: ButtonStyle {
+    @Environment(\.isEnabled) private var isEnabled
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .font(.system(size: 13, weight: .medium))
+            .foregroundStyle(Color.white)
+            .padding(.horizontal, 14)
+            .frame(height: 28)
+            .background(
+                Color.blue.opacity(isEnabled ? (configuration.isPressed ? 0.75 : 1) : 0.55),
+                in: Capsule()
+            )
+            .contentShape(Capsule())
+    }
+}
+
 struct UpdateToolbarButton: View {
     @ObservedObject var updater: AppUpdater
     let canRestart: Bool
     let flush: () -> Void
 
     var body: some View {
-        switch updater.phase {
-        case .idle: EmptyView()
-        case .available(let version):
-            Button("⬇️ \(version)") { updater.download() }
-                .help("Download Storage Saver Studio \(version)")
-        case .downloading(let percent):
-            Button("Downloading \(percent)%") {}.disabled(true)
-        case .verifying:
-            Button("Verifying…") {}.disabled(true)
-        case .ready:
-            Button("Restart") { updater.install(flush: flush) }
-                .disabled(!canRestart)
-                .help(canRestart ? "Apply update and restart" : "Finish exporting or exit crop mode before restarting")
-        case .installing:
-            Button("Restarting…") {}.disabled(true)
-        case .failed(let message):
-            Button("Retry update") { updater.download() }.help(message)
+        Group {
+            switch updater.phase {
+            case .idle: EmptyView()
+            case .available(let version):
+                Button("⬇️ \(version)") { updater.download() }
+                    .help("Download Storage Saver Studio \(version)")
+            case .downloading(let percent):
+                Button("Downloading \(percent)%") {}.disabled(true)
+            case .verifying:
+                Button("Verifying…") {}.disabled(true)
+            case .ready:
+                Button("Restart") { updater.install(flush: flush) }
+                    .disabled(!canRestart)
+                    .help(canRestart ? "Apply update and restart" : "Finish exporting or exit crop mode before restarting")
+            case .installing:
+                Button("Restarting…") {}.disabled(true)
+            case .failed(let message):
+                Button("Retry update") { updater.download() }.help(message)
+            }
         }
+        .buttonStyle(UpdatePillStyle())
+        .fixedSize()
     }
 }

@@ -33,7 +33,7 @@ private repository is required to download them.
 Standalone, writable app installations check the private GitHub repository at launch
 and hourly, using the authenticated GitHub CLI (`brew install gh`, then
 `gh auth login` with an account that has repository access). When a newer stable
-release for the current CPU architecture exists, **⬇️ vX.Y.Z** appears in the
+release for the current CPU architecture exists, **⬇️ vX.Y.Z** appears as a blue pill in the
 toolbar. Click once to download; the button shows progress while the installer
 downloads. After SHA-256, bundle identity, version and code signature verification,
 click **Restart** to apply the update and reopen the app in place. Active exports
