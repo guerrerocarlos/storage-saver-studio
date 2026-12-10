@@ -53,6 +53,28 @@ import CoreGraphics
         precondition(CropHandle.hit(CGPoint(x:0.15+18/800.0,y:0.2+18/600.0),rect:nonSquare,tolerance:tol) == .topLeft)
         let tight=CGRect(x:0.3,y:0.3,width:0.02,height:0.02)
         precondition(CropHandle.hit(CGPoint(x:0.32,y:0.32),rect:tight,tolerance:tol) == .bottomRight)
+        let landscape=CropCanvasLayout.imageFrame(in:CGRect(x:0,y:0,width:800,height:600),orientedSize:CGSize(width:6000,height:4000))
+        precondition(landscape.minX>=CropCanvasLayout.rotationMargin && landscape.minY>=CropCanvasLayout.rotationMargin)
+        close(landscape.width/landscape.height,1.5)
+        precondition(CropCanvasLayout.normalized(CGPoint(x:landscape.midX,y:landscape.midY),in:landscape)==CGPoint(x:0.5,y:0.5))
+        let full=CropSettings.identity.rect
+        precondition(CropDragTarget.hit(CGPoint(x:-30/landscape.width,y:0.5),rect:full,imageSize:landscape.size) == .rotate)
+        precondition(CropDragTarget.hit(CGPoint(x:-10/landscape.width,y:0.5),rect:full,imageSize:landscape.size) == .crop(.left))
+        precondition(CropDragTarget.hit(CGPoint(x:0.1,y:0.1),rect:rect,imageSize:landscape.size) == .crop(.new))
+        precondition(CropDragTarget.hit(CGPoint(x:0.5,y:0.5),rect:rect,imageSize:landscape.size) == .crop(.move))
+        func pointer(_ degrees:Double,radius:Double=400)->CGPoint {
+            let radians=degrees*Double.pi/180
+            return CGPoint(x:0.5+cos(radians)*radius/landscape.width,y:0.5+sin(radians)*radius/landscape.height)
+        }
+        var turn=CropRotationDrag(start:pointer(170),imageSize:landscape.size,angle:0)
+        close(turn.update(pointer(-170),imageSize:landscape.size),20)
+        close(turn.update(pointer(-120),imageSize:landscape.size),45)
+        close(turn.update(pointer(-130),imageSize:landscape.size),35)
+        close(turn.update(pointer(140),imageSize:landscape.size),-45)
+        close(turn.update(pointer(150),imageSize:landscape.size),-35)
+        close(turn.update(CGPoint(x:0.5,y:0.5),imageSize:landscape.size),-35)
+        close(turn.update(pointer(-70),imageSize:landscape.size),-35)
+        print("Canvas margin hit routing, aspect-correct angular rotation, wraparound and limits verified")
         print("Crop bounds, aspect locking, quarter turns, straighten coverage, dimensions and portable settings verified")
     }
 }

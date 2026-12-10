@@ -147,3 +147,63 @@ enum CropHandle:Equatable {
         return CGRect(x:x,y:y,width:w,height:h)
     }
 }
+
+/// The crop remains normalized to the fitted image, not the surrounding
+/// black canvas. Reserve a small margin even on matching aspect ratios.
+enum CropCanvasLayout {
+    static let rotationMargin=32.0
+
+    static func imageFrame(in bounds:CGRect,orientedSize:CGSize)->CGRect {
+        guard bounds.width>0,bounds.height>0,orientedSize.width>0,orientedSize.height>0 else{return .zero}
+        let margin=min(rotationMargin,bounds.width/6,bounds.height/6)
+        let available=bounds.insetBy(dx:margin,dy:margin)
+        let scale=min(available.width/orientedSize.width,available.height/orientedSize.height)
+        let w=orientedSize.width*scale,h=orientedSize.height*scale
+        return CGRect(x:bounds.midX-w/2,y:bounds.midY-h/2,width:w,height:h)
+    }
+
+    static func normalized(_ point:CGPoint,in image:CGRect)->CGPoint {
+        CGPoint(x:(point.x-image.minX)/max(1,image.width),y:(point.y-image.minY)/max(1,image.height))
+    }
+}
+
+enum CropDragTarget:Equatable {
+    case crop(CropHandle),rotate
+    static func hit(_ point:CGPoint,rect:CGRect,imageSize:CGSize)->Self {
+        let tolerance=CGSize(width:CropHandleLayout.hitRadius/max(1,imageSize.width),
+                             height:CropHandleLayout.hitRadius/max(1,imageSize.height))
+        let hit=CropHandle.hit(point,rect:rect,tolerance:tolerance)
+        // Keep the generous resize hit regions, including the portion of a
+        // handle just outside the image. The rest of the black margin rotates.
+        if hit == .new && (!(0...1).contains(point.x) || !(0...1).contains(point.y)) {return .rotate}
+        return .crop(hit == .move && rect.width>=0.999 && rect.height>=0.999 ? .new:hit)
+    }
+}
+
+/// Angular tracking is measured in actual screen points, not the normalized
+/// canvas (which would distort angles for non-square images). Positive motion
+/// in the flipped AppKit canvas is clockwise. Incremental unwrapping avoids
+/// jumps at ±180° and permits reversing immediately at either angle limit.
+struct CropRotationDrag {
+    private var previousBearing:Double?
+    private(set) var angle:Double
+    init(start:CGPoint,imageSize:CGSize,angle:Double) {
+        previousBearing=Self.bearing(start,imageSize:imageSize)
+        self.angle=max(-45,min(45,angle))
+    }
+    private static func bearing(_ point:CGPoint,imageSize:CGSize)->Double? {
+        let dx=(point.x-0.5)*imageSize.width,dy=(point.y-0.5)*imageSize.height
+        guard hypot(dx,dy)>=8 else{return nil}
+        return atan2(dy,dx)*180/Double.pi
+    }
+    mutating func update(_ point:CGPoint,imageSize:CGSize)->Double {
+        guard let next=Self.bearing(point,imageSize:imageSize) else {previousBearing=nil;return angle}
+        defer {previousBearing=next}
+        guard let previousBearing else{return angle}
+        var delta=next-previousBearing
+        if delta>180 {delta-=360}
+        if delta < -180 {delta+=360}
+        angle=max(-45,min(45,angle+delta))
+        return angle
+    }
+}
