@@ -96,6 +96,30 @@ import AppKit
         precondition(cell.photoID==nil && cell.displayedImage==nil)
         var evicted=item(501);evicted.aspect=0.75
         precondition(evicted.imageWidth(height:128)==96)
+        // The static diagnostic mounts its frozen cells once. It never
+        // creates/recycles cells while scrolling or switches to an original.
+        let frozen=items.prefix(40).map{$0.frozen(image:$0.normal)}
+        let diagnostic=StaticCarouselWindow(width:640,thumbnailHeight:128)
+        diagnostic.install(items:frozen,total:frozen.count)
+        let staticView=diagnostic.contentView!.subviews.compactMap{$0 as? StaticFilmstripScrollView}.first!
+        diagnostic.layoutIfNeeded()
+        precondition(staticView.mountedCount==40 && staticView.snapshot==frozen)
+        let firstCell=staticView.documentView!.subviews.compactMap{$0 as? FilmstripNativeCell}.first!
+        let firstImage=firstCell.displayedImage
+        precondition(!firstCell.interactive && firstCell.toolTip==nil && !firstCell.accessibilityPerformPress())
+        firstCell.setHovered(true)
+        precondition(firstCell.displayedImage===firstImage)
+        let staticWheel=CGEvent(scrollWheelEvent2Source:nil,units:.pixel,wheelCount:2,wheel1:0,wheel2:-120,wheel3:0)!
+        staticView.scrollWheel(with:NSEvent(cgEvent:staticWheel)!)
+        let staticDeadline=Date().addingTimeInterval(0.08)
+        while Date()<staticDeadline {_=RunLoop.main.run(mode:.default,before:staticDeadline)}
+        precondition(staticView.contentView.bounds.minX>0,"Static native scroll must move")
+        staticView.contentView.scroll(to:NSPoint(x:3000,y:0))
+        staticView.reflectScrolledClipView(staticView.contentView)
+        precondition(staticView.mountedCount==40 && staticView.snapshot==frozen)
+        precondition(staticView.documentView!.subviews.first===firstCell && firstCell.displayedImage===firstImage)
+        diagnostic.close()
+        print("Frozen static carousel scrolls with all cells mounted once and no interaction or raster replacement")
         var clock=FilmstripCenteringClock()
         let first=clock.advance(now:1)
         let delayed=clock.advance(now:10)

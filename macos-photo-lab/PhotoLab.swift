@@ -125,6 +125,9 @@ final class Model: ObservableObject {
     private var backgroundRendering=false
     private var backgroundActiveID:UUID?
     private var filmstripScrolling=false
+    private var staticCarouselPaused=false
+    private var staticCarouselWindow:StaticCarouselWindow?
+    private var staticCarouselLoad:Task<Void,Never>?
     private var viewportIDs:[UUID]=[]
     private var viewportSet=Set<UUID>()
     private let viewportDebounce=PreviewDebouncer()
@@ -136,7 +139,89 @@ final class Model: ObservableObject {
     private var exportThumbnailRequests=Set<UUID>()
     private var cacheThumbnailRequests=Set<UUID>()
     private func wantedThumbnail(_ id:UUID)->Bool {id==filmstrip.selectedID || viewportSet.contains(id)}
-    private var thumbnailMotion:Bool {filmstripScrolling || sliderDraft != nil}
+    private var thumbnailMotion:Bool {filmstripScrolling || sliderDraft != nil || staticCarouselPaused}
+    private func filmstripPresentationItem(_ entry:FilmstripSession<EditState>.Entry)->FilmstripPresentationItem {
+        let thumbnail=filmstripThumbnails[entry.id] ?? FilmstripThumbnail()
+        return .init(id:entry.id,source:entry.source,name:entry.displayName,
+            original:thumbnail.original,preview:thumbnail.preview ?? thumbnail.exported,exported:thumbnail.exportedURL != nil,
+            phase:thumbnail.renderState.visiblePhase,rendered:thumbnail.rendered,disposition:entry.disposition,
+            selected:filmstrip.selectedIDs.contains(entry.id),active:filmstrip.selectedID==entry.id,aspect:thumbnail.aspectRatio)
+    }
+    var filmstripItems:[FilmstripPresentationItem] {filmstrip.entries.map(filmstripPresentationItem)}
+    private struct StaticCarouselJob {
+        let item:FilmstripPresentationItem
+        let state:EditState?
+    }
+    var canOpenStaticCarousel:Bool {
+        staticCarouselWindow != nil || (!filmstrip.entries.isEmpty && !busy && !exporting && !cropEditing && !imageFullscreen)
+    }
+    private func setStaticCarouselPaused(_ paused:Bool) {
+        guard staticCarouselPaused != paused else{return}
+        staticCarouselPaused=paused
+        if !paused {scheduleViewport()}
+    }
+    @MainActor func openStaticCarousel() {
+        if let window=staticCarouselWindow {window.makeKeyAndOrderFront(nil);return}
+        guard canOpenStaticCarousel else{return}
+        historyBoundary()
+        let entries=filmstrip.entries,total=entries.count
+        // A fully mounted static strip is deliberately limited to 128
+        // 384px photos (~72 MiB of thumbnail pixels), centered on the
+        // active photo if the user's carousel is much larger.
+        let limit=128
+        let index=entries.firstIndex(where:{$0.id==filmstrip.selectedID}) ?? 0
+        let start=max(0,min(total-limit,index-limit/2))
+        let active=filmstrip.selectedID
+        let jobs=entries.dropFirst(start).prefix(limit).map {entry in
+            StaticCarouselJob(item:filmstripPresentationItem(entry),
+                              state:entry.opened ? (entry.id==active ? editState:entry.state):nil)
+        }
+        let height=CGFloat(FilmstripSizing.clamped(UserDefaults.standard.object(forKey:"filmstripThumbnailHeight") as? Double ?? FilmstripSizing.initial))
+        let screenWidth=NSApp.keyWindow?.screen?.visibleFrame.width ?? NSScreen.main?.visibleFrame.width ?? 1200
+        let width=max(440,min(NSApp.keyWindow?.contentView?.bounds.width ?? 1000,screenWidth-32))
+        let window=StaticCarouselWindow(width:width,thumbnailHeight:height)
+        staticCarouselWindow=window
+        window.onFocusChange={[weak self] paused in self?.setStaticCarouselPaused(paused)}
+        window.onClose={[weak self] in
+            self?.staticCarouselLoad?.cancel()
+            self?.staticCarouselLoad=nil;self?.staticCarouselWindow=nil
+            self?.setStaticCarouselPaused(false)
+        }
+        setStaticCarouselPaused(true)
+        window.makeKeyAndOrderFront(nil)
+        staticCarouselLoad=Task.detached(priority:.utility) {[weak window] in
+            // Freeze resident miniatures. Only previously evicted/missing
+            // thumbnails are recreated, on an independent worker, before
+            // displaying the static scroll view. No JPEG/HEIC export and
+            // no changes to the editor's thumbnail or preview caches.
+            var worker:Worker?
+            var result:[FilmstripPresentationItem]=[]
+            for job in jobs {
+                if Task.isCancelled {return}
+                let item=job.item
+                var image=item.normal
+                if image==nil {
+                    do {
+                        if worker==nil {worker=try Worker(quality:.utility)}
+                        var request:[String:Any]=["op":"thumbnail_bitmap","path":item.source.path,
+                            "raw_options":AdvancedSettings.defaults.dictionary["raw_options"]!]
+                        if let state=job.state {
+                            request=["op":"filmstrip_thumbnail","path":item.source.path,
+                                "settings":state.controls.dictionary,"advanced":state.advanced.dictionary]
+                        }
+                        let response=try worker!.request(request)
+                        image=(response["raster"] as? CarouselRaster).flatMap{FilmstripThumbnailImage.make($0.image)}
+                    } catch {
+                        image=item.original ?? thumbnailImage(url:item.source)
+                    }
+                }
+                result.append(item.frozen(image:image))
+            }
+            if Task.isCancelled {return}
+            let snapshot=result
+            await MainActor.run {[weak window] in window?.install(items:snapshot,total:total)}
+        }
+    }
     func setFilmstripViewport(_ ids:[UUID]) {
         guard ids != viewportIDs else{return}
         viewportIDs=ids;viewportSet=Set(ids)
@@ -574,6 +659,7 @@ final class Model: ObservableObject {
     }
     /// Check source references off the main queue; no files are deleted.
     func checkMissingPhotos() {
+        guard !staticCarouselPaused else{return}
         if !busy,!exporting,!pendingCarouselRemovals.isEmpty {
             let pending=pendingCarouselRemovals
             pendingCarouselRemovals.removeAll()
@@ -856,7 +942,7 @@ final class Model: ObservableObject {
     func installHistoryMonitor() {
         guard historyMonitor==nil else{return}
         historyMonitor=NSEvent.addLocalMonitorForEvents(matching:[.keyDown,.leftMouseDown]) { [weak self] event in
-            guard let self=self,NSApp.modalWindow==nil,NSApp.keyWindow?.attachedSheet==nil,NSApp.keyWindow?.sheetParent==nil else{return event}
+            guard !StaticCarouselWindow.owns(event),let self=self,NSApp.modalWindow==nil,NSApp.keyWindow?.attachedSheet==nil,NSApp.keyWindow?.sheetParent==nil else{return event}
             if event.type == .leftMouseDown {self.historyBoundary();return event}
             if event.type == .keyDown {
                 self.flushScrollAdjustment?()
@@ -1332,7 +1418,7 @@ final class Model: ObservableObject {
     func installSpaceMonitor(referenceAvailable:@escaping ()->Bool={false}) {
         guard spaceMonitor == nil else { return }
         spaceMonitor = NSEvent.addLocalMonitorForEvents(matching:[.keyDown,.keyUp]) { [weak self] event in
-            guard let self=self else{return event}
+            guard !StaticCarouselWindow.owns(event),let self=self else{return event}
             let space=event.keyCode == 49 || event.charactersIgnoringModifiers == " "
             let hdr=event.charactersIgnoringModifiers?.lowercased() == "h"
             guard space || hdr else{return event}
@@ -2168,7 +2254,7 @@ final class SliderNavigation:ObservableObject {
     func install() {
         guard monitor==nil else{return}
         monitor=NSEvent.addLocalMonitorForEvents(matching:[.scrollWheel,.keyDown,.mouseMoved]){[weak self] event in
-            guard let self=self,NSApp.modalWindow==nil,NSApp.keyWindow?.attachedSheet==nil,NSApp.keyWindow?.sheetParent==nil else{return event}
+            guard !StaticCarouselWindow.owns(event),let self=self,NSApp.modalWindow==nil,NSApp.keyWindow?.attachedSheet==nil,NSApp.keyWindow?.sheetParent==nil else{return event}
             if self.presentationActive {self.finishScroll();return event}
             if event.type == .mouseMoved {
                 // Only a real pointer movement selects a slider. The
@@ -2586,13 +2672,7 @@ struct ContentView: View {
          .help("Drag vertically to resize thumbnails (50–256 pixels)")
     }
     var filmstripPanel:some View {
-        NativeFilmstrip(items:m.filmstrip.entries.map {entry in
-            let thumbnail=m.filmstripThumbnails[entry.id] ?? Model.FilmstripThumbnail()
-            return FilmstripPresentationItem(id:entry.id,source:entry.source,name:entry.displayName,
-                original:thumbnail.original,preview:thumbnail.preview ?? thumbnail.exported,exported:thumbnail.exportedURL != nil,
-                phase:thumbnail.renderState.visiblePhase,rendered:thumbnail.rendered,disposition:entry.disposition,
-                selected:m.filmstrip.selectedIDs.contains(entry.id),active:m.filmstrip.selectedID==entry.id,aspect:thumbnail.aspectRatio)
-        },height:filmstripHeight,activeID:m.filmstripCenterID,
+        NativeFilmstrip(items:m.filmstripItems,height:filmstripHeight,activeID:m.filmstripCenterID,
         onSelect:{id,range in m.selectFilmstripFromUser(id,range:range)},
         onScrollActivity:{active in m.setFilmstripScrolling(active)},
         onPrefetch:{ids in m.setFilmstripViewport(ids)},
@@ -3753,6 +3833,11 @@ struct StorageSaverStudioCommands:Commands {
                 .disabled(model?.ready != true || model?.exporting == true || model?.cropEditing == true || model?.filmstrip.entries.isEmpty != false)
             Button("Set Save Path…") {model?.setSavePath()}
                 .disabled(model == nil || model?.exporting == true)
+        }
+        CommandMenu("Diagnostics") {
+            Button("Static Carousel Test…") {clipboardModel.openStaticCarousel()}
+                .keyboardShortcut("t",modifiers:[.command,.option,.shift])
+                .disabled(!clipboardModel.canOpenStaticCarousel)
         }
         CommandMenu("Zoom") {
             Button(model?.imageFullscreen==true ? "Exit Image Full Screen":"Show Image Full Screen") {model?.toggleImageFullscreen()}

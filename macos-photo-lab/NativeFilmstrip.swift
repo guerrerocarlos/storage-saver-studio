@@ -27,6 +27,14 @@ struct FilmstripPresentationItem:Equatable {
         let size=(original ?? normal)?.size ?? NSSize(width:3,height:2)
         return max(32,min(height*3,height*(aspect ?? size.width/max(1,size.height))))
     }
+    /// Keep the currently visible raster and fixed geometry, discarding
+    /// the alternate hover image and all live model ownership.
+    func frozen(image:NSImage?)->Self {
+        let size=(original ?? preview ?? image)?.size
+        let ratio=aspect ?? size.map{$0.width/max(1,$0.height)}
+        return .init(id:id,source:source,name:name,original:nil,preview:image,exported:exported,
+            phase:phase,rendered:rendered,disposition:disposition,selected:selected,active:active,aspect:ratio)
+    }
     var accessibleTitle:String {
         var title=name+(exported ? ", exported":", queued")
         switch phase {
@@ -72,6 +80,7 @@ final class FilmstripNativeCell:NSView {
     var photoID:UUID? {item?.id}
     var choose:((UUID,Bool)->Void)?
     var reveal:((URL)->Void)?
+    var interactive=true
     override var isFlipped:Bool {true}
     override init(frame:NSRect) {
         super.init(frame:frame)
@@ -87,7 +96,7 @@ final class FilmstripNativeCell:NSView {
         setAccessibilityElement(true);setAccessibilityRole(.button)
     }
     required init?(coder:NSCoder) {fatalError("init(coder:) has not been implemented")}
-    override func hitTest(_ point:NSPoint)->NSView? {bounds.contains(convert(point,from:superview)) ? self:nil}
+    override func hitTest(_ point:NSPoint)->NSView? {interactive && bounds.contains(convert(point,from:superview)) ? self:nil}
     func update(_ next:FilmstripPresentationItem,height:CGFloat) {
         guard item != next || self.height != height else{return}
         if item?.id != next.id {hovering=false}
@@ -100,7 +109,8 @@ final class FilmstripNativeCell:NSView {
         mark.image=NSImage(systemSymbolName:next.disposition == .picked ? "heart.fill":"xmark",accessibilityDescription:nil)
         picture.alphaValue=next.disposition == .rejected ? 0.5:1
         setAccessibilityLabel(next.accessibleTitle)
-        toolTip=next.name+(next.exported ? " — Exported":" — Queued")+"; hover for original · P: Pick · X: Reject · ⌘ double-click: Show original in Finder"
+        setAccessibilityRole(interactive ? .button:.image)
+        toolTip=interactive ? next.name+(next.exported ? " — Exported":" — Queued")+"; hover for original · P: Pick · X: Reject · ⌘ double-click: Show original in Finder":nil
         updatePicture();needsLayout=true
     }
     private static let placeholder=NSImage(systemSymbolName:"photo.on.rectangle.angled",accessibilityDescription:nil)?.withSymbolConfiguration(.init(pointSize:28,weight:.regular))
@@ -124,7 +134,7 @@ final class FilmstripNativeCell:NSView {
     /// Only the carousel's stationary-pointer tracker can enable comparison.
     /// Scroll-driven tracking-area enter/exit events never change a cell.
     func setHovered(_ active:Bool) {
-        guard hovering != active else{return}
+        guard interactive,hovering != active else{return}
         hovering=active;updatePicture()
     }
     func clearHover() {setHovered(false)}
@@ -133,10 +143,10 @@ final class FilmstripNativeCell:NSView {
         hovering=false;item=nil;picture.image=nil;mark.image=nil
         caption.stringValue="";toolTip=nil
     }
-    override func resetCursorRects() {addCursorRect(bounds,cursor:.pointingHand)}
+    override func resetCursorRects() {if interactive {addCursorRect(bounds,cursor:.pointingHand)}}
 
     override func mouseDown(with event:NSEvent) {
-        guard let item=item else{return}
+        guard interactive,let item=item else{return}
         if event.modifierFlags.contains(.command) {
             if event.clickCount>=2 {reveal?(item.source)}
             return
@@ -145,7 +155,7 @@ final class FilmstripNativeCell:NSView {
         choose?(item.id,event.modifierFlags.contains(.shift))
     }
     override func accessibilityPerformPress()->Bool {
-        guard let item=item else{return false}
+        guard interactive,let item=item else{return false}
         choose?(item.id,false);return true
     }
 }
@@ -437,6 +447,85 @@ final class NativeFilmstripView:NSScrollView {
         super.scrollWheel(with:event)
         if event.momentumPhase.contains(.ended) {endScrolling()}
     }
+}
+
+/// Diagnostic only: the same native cells mounted *once*, with immutable
+/// images and geometry. Plain AppKit scrolling, no bounds observers,
+/// view recycling, prefetch, hover tracking, timers or model callbacks.
+final class StaticFilmstripScrollView:NSScrollView {
+    private let strip=NSView()
+    let snapshot:[FilmstripPresentationItem]
+    var mountedCount:Int {strip.subviews.count}
+    init(frame:NSRect,items:[FilmstripPresentationItem],height:CGFloat) {
+        snapshot=items
+        super.init(frame:frame)
+        drawsBackground=true;backgroundColor=NSColor(white:0.065,alpha:1)
+        hasHorizontalScroller=false;hasVerticalScroller=false
+        horizontalScrollElasticity = .allowed;verticalScrollElasticity = .none
+        contentView.postsBoundsChangedNotifications=false
+        strip.wantsLayer=true
+        var x:CGFloat=10
+        for item in items {
+            let width=item.imageWidth(height:height)+8
+            let cell=FilmstripNativeCell(frame:NSRect(x:x,y:8,width:width,height:height+28))
+            cell.interactive=false
+            cell.update(item,height:height)
+            strip.addSubview(cell)
+            x+=width+8
+        }
+        strip.setFrameSize(NSSize(width:max(frame.width,x+2),height:height+44))
+        documentView=strip
+        setAccessibilityIdentifier("StaticPhotoFilmstrip")
+    }
+    required init?(coder:NSCoder) {fatalError("init(coder:) has not been implemented")}
+}
+
+/// A native window, intentionally not a SwiftUI scene. The editor's global
+/// keyboard/gesture monitors recognize it and leave its events untouched.
+final class StaticCarouselWindow:NSWindow,NSWindowDelegate {
+    var onFocusChange:((Bool)->Void)?
+    var onClose:(()->Void)?
+    private(set) var closed=false
+    private let thumbnailHeight:CGFloat
+    init(width:CGFloat,thumbnailHeight:CGFloat) {
+        self.thumbnailHeight=thumbnailHeight
+        super.init(contentRect:NSRect(x:0,y:0,width:width,height:thumbnailHeight+80),
+            styleMask:[.titled,.closable,.miniaturizable,.resizable],backing:.buffered,defer:false)
+        isReleasedWhenClosed=false
+        title="Static Carousel — Scrolling Test"
+        minSize=NSSize(width:440,height:thumbnailHeight+80)
+        delegate=self
+        let label=NSTextField(labelWithString:"Preparing a frozen thumbnail snapshot…")
+        label.alignment = .center;label.font = .systemFont(ofSize:13)
+        let loading=NSView(frame:contentLayoutRect)
+        label.frame=loading.bounds;label.autoresizingMask=[.width,.height]
+        loading.addSubview(label);contentView=loading
+        center()
+    }
+    func install(items:[FilmstripPresentationItem],total:Int) {
+        guard !closed else{return}
+        let root=NSView(frame:contentLayoutRect)
+        let scroll=StaticFilmstripScrollView(frame:NSRect(x:0,y:0,width:root.bounds.width,height:thumbnailHeight+44),
+            items:items,height:thumbnailHeight)
+        scroll.autoresizingMask=[.width]
+        let missing=items.filter{$0.normal==nil}.count
+        let partial=items.count<total ? " of \(total)":""
+        let unavailable=missing>0 ? " · \(missing) thumbnails unavailable":""
+        let message=NSTextField(labelWithString:"\(items.count)\(partial) photos · Frozen AppKit cells · Scroll horizontally\(unavailable)")
+        message.alignment = .center;message.font = .systemFont(ofSize:12)
+        message.textColor = .secondaryLabelColor
+        message.lineBreakMode = .byTruncatingTail
+        message.frame=NSRect(x:8,y:thumbnailHeight+51,width:max(0,root.bounds.width-16),height:18)
+        message.autoresizingMask=[.width,.minYMargin]
+        root.addSubview(scroll);root.addSubview(message)
+        contentView=root
+    }
+    func windowDidBecomeKey(_ notification:Notification) {onFocusChange?(true)}
+    func windowDidResignKey(_ notification:Notification) {onFocusChange?(false)}
+    func windowWillClose(_ notification:Notification) {
+        closed=true;onFocusChange?(false);onClose?()
+    }
+    static func owns(_ event:NSEvent)->Bool {(event.window ?? NSApp.keyWindow) is StaticCarouselWindow}
 }
 
 struct NativeFilmstrip: NSViewRepresentable,Equatable {

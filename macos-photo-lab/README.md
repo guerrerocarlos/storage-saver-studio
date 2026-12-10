@@ -217,6 +217,10 @@ The CLI accepts multiple distinct source filenames; its legacy output
 layout contains per-photo subfolders. The destination must not exist.
 No saved preset is automatically assigned to SS-PHOTO production.
 
+## Static carousel diagnostic
+
+Use **Diagnostics → Static Carousel Test…** (⌘⌥⇧T) for a temporary, independent AppKit scrolling window. It freezes the current carousel's image order, thumbnail height, cells and visible edited rasters (up to 128 photos centered on the active entry); missing cached thumbnails are generated directly at miniature resolution before the test opens. All cells mount once; no SwiftUI view, model callback, hover comparison, selection, virtualization, encoding, timer or prefetch runs as the static window scrolls. Queued editor thumbnail work pauses while the diagnostic window is focused and resumes when it loses focus or closes. The normal carousel, selection, edits and export targets remain unchanged. Compare both windows to distinguish the baseline AppKit/image drawing workload from live carousel bookkeeping; the diagnostic shares the application's main thread and GPU.
+
 ## Advanced pipeline controls
 
 The **Edit** panel exposes distinct processing stages; values are not Luminar's proprietary internal settings. The baseline curve and RGB coefficients remain available in **Curves**. Hover anywhere inside an adjustment slider row (including the label and surrounding padding) for a pointing-hand cursor and concise technical explanation, including the HDR, color ranges, RAW development and curve controls. Crop straightening and auxiliary-map sliders also explain their effects. The obsolete Export test card is removed.
