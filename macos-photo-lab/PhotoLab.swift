@@ -2636,7 +2636,7 @@ struct ContentView: View {
             }
         }.frame(minWidth:m.imageFullscreen ? 320:1100,minHeight:m.imageFullscreen ? 140:max(620,filmstripHeight+404))
          .background(Color(white:0.065))
-         .background(LaunchMaximized().allowsHitTesting(false))
+         .background(RememberWindowPlacement().allowsHitTesting(false))
          .ignoresSafeArea(.container,edges:.top)
          .defaultFocus($exportFocused,true)
          .onChange(of:m.ready,initial:true){_,ready in
