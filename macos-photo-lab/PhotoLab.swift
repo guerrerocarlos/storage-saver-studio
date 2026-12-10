@@ -1649,7 +1649,6 @@ final class Model: ObservableObject {
     private func load(_ url: URL) {
         guard !busy else {return}
         previewCache.pin(filmstrip.selectedID)
-        exposureMeterMessage=nil
         cancelCropEditor()
         clearSliderDraft();invalidateEstimate();previewGate.invalidateSource(); loaded = false; ready = false
         busy = true; status = NativePipeline.isJPEGSource(url) ? "Decoding JPEG…":"Developing RAW…"; name = filmstrip.entries.first(where:{$0.id==filmstrip.selectedID})?.displayName ?? url.lastPathComponent
@@ -1724,62 +1723,15 @@ final class Model: ObservableObject {
             }}
         }
     }
-    @Published var autoExposureTarget:Double = {
+    // Retain legacy clipboard calibration without exposing a GUI control.
+    private var autoExposureTarget:Double = {
         let stored=UserDefaults.standard.double(forKey:"autoExposureTarget")
         return stored.isFinite && stored >= 0.005 && stored <= 0.25 ? stored : 0.0325
     }() {didSet {UserDefaults.standard.set(autoExposureTarget,forKey:"autoExposureTarget")}}
-    @Published var autoExposureHighlightCeiling:Double = {
+    private var autoExposureHighlightCeiling:Double = {
         let stored=UserDefaults.standard.double(forKey:"autoExposureHighlightCeiling")
         return stored.isFinite && stored >= 0.8 && stored <= 1.5 ? stored : 1.2
     }() {didSet {UserDefaults.standard.set(autoExposureHighlightCeiling,forKey:"autoExposureHighlightCeiling")}}
-    @Published private(set) var exposureMeterMessage:String?
-    @Published private(set) var rawExposureMeterMessage:String?
-    @Published private(set) var isMeteringExposure=false
-    var canMeterExposure:Bool {
-        ready && !busy && !exporting && !isMeteringExposure && filmstrip.selectedIDs.count==1 &&
-        sourceURL.map{!NativePipeline.isJPEGSource($0)} == true
-    }
-    func meterExposure(rawStage:Bool=false) {
-        guard canMeterExposure,let url=sourceURL,let id=filmstrip.selectedID else{return}
-        let settings=advanced.dictionary,previous=controls.exposure
-        let previousAdvanced=advanced,target=autoExposureTarget,ceiling=autoExposureHighlightCeiling
-        isMeteringExposure=true
-        if rawStage {rawExposureMeterMessage="Measuring neutral RAW…"}
-        else {exposureMeterMessage="Measuring RAW…"}
-        previewQueue.async {
-            do {
-                if self.previewWorker==nil {self.previewWorker=try Worker()}
-                let result=try self.previewWorker!.request(["op":"auto_exposure","path":url.path,"advanced":settings,"target":target,"highlight_ceiling":ceiling,"raw_stage":rawStage])
-                guard let ev=result["ev"] as? Double,let median=result["median"] as? Double,let peak=result["peak"] as? Double else {
-                    throw NSError(domain:"PhotoLab.Exposure",code:1,userInfo:[NSLocalizedDescriptionKey:"Invalid RAW exposure meter"])
-                }
-                DispatchQueue.main.async {
-                    self.isMeteringExposure=false
-                    // Discard stale estimates if the photo or manual edits changed
-                    // while measuring. Auto Exposure never broadcasts to a group.
-                    guard self.sliderDraft==nil,self.filmstrip.selectedID==id,self.sourceURL==url,
-                          self.filmstrip.selectedIDs.count==1,self.advanced==previousAdvanced,
-                          self.controls.exposure==previous,self.autoExposureTarget==target,self.autoExposureHighlightCeiling==ceiling else {
-                        if rawStage {self.rawExposureMeterMessage=nil}else{self.exposureMeterMessage=nil}
-                        return
-                    }
-                    self.historyBoundary()
-                    if rawStage {self.advanced.rawEV=ev}else{self.controls.exposure=ev}
-                    self.historyBoundary()
-                    let message=String(format:"Auto %+.2f EV · median %.1f%% · bright P99 %.1f%%",ev,median*100,peak*100)
-                    if rawStage {self.rawExposureMeterMessage=message}else{self.exposureMeterMessage=message}
-                }
-            } catch {
-                DispatchQueue.main.async {
-                    self.isMeteringExposure=false
-                    if self.filmstrip.selectedID==id {
-                        let message="Cannot meter RAW: "+error.localizedDescription
-                        if rawStage {self.rawExposureMeterMessage=message}else{self.exposureMeterMessage=message}
-                    }
-                }
-            }
-        }
-    }
     func resetAll() {
         let transform:(EditState)->EditState={$0.resettingAdjustments(profile:SavedSettings.defaultID)}
         let next=transform(editState)
@@ -2139,7 +2091,6 @@ final class SliderNavigation:ObservableObject {
     var selectionColor:Color {Color(white:0.72)}
     private var entries:[String:Entry]=[:]
     let nativeRegions=SliderHitRegions()
-    let testSliderRegions=SliderHitRegions()
     let rowRegions=SliderHitRegions()
     let filmstripRegions=SliderHitRegions()
     let previewRegions=SliderHitRegions()
@@ -2253,18 +2204,6 @@ final class SliderNavigation:ObservableObject {
                 self.previewRegions.hit(window:window,point:window.mouseLocationOutsideOfEventStream,orderedNames:["Preview"]) != nil) {
                 self.finishScroll();return event
             }
-            if let window=event.window ?? NSApp.keyWindow,
-               self.testSliderRegions.hit(window:window,point:window.mouseLocationOutsideOfEventStream,orderedNames:["Test slider"]) != nil,
-               let test=self.testSliderRegions.view("Test slider") as? SelectableNSSlider {
-                self.finishScroll()
-                if event.hasPreciseScrollingDeltas,abs(event.scrollingDeltaX)>abs(event.scrollingDeltaY)*1.2,event.momentumPhase==[] {
-                    var value=HorizontalSliderAccumulator(value:test.doubleValue,range:test.minValue...test.maxValue)
-                    test.showScrollValue(value.advance(Double(event.scrollingDeltaX)));test.endScrollTracking()
-                    return nil
-                }
-                if event.momentumPhase != [] && abs(event.scrollingDeltaX)>abs(event.scrollingDeltaY)*1.2 {return nil}
-                return event
-            }
             // Phase-end packets often carry zero deltas. Finish before
             // filtering by direction; ignore momentum for adjustments only.
             if event.phase.contains(.ended) || event.phase.contains(.cancelled) || event.momentumPhase != [] {
@@ -2292,16 +2231,6 @@ final class SliderNavigation:ObservableObject {
     }
     var graphHovering=false
     func remove(){finishScroll();if let m=monitor{NSEvent.removeMonitor(m);monitor=nil}}
-}
-
-/// Deliberately leave the value entirely in AppKit: no SwiftUI state,
-/// navigation selection, settings, preview, or encoding side effects.
-private struct UnboundTestSlider:NSViewRepresentable {
-    let regions:SliderHitRegions
-    func makeNSView(context:Context)->SelectableNSSlider {
-        let slider=SelectableNSSlider.unboundTestSlider();regions.register("Test slider",view:slider);return slider
-    }
-    func updateNSView(_ slider:SelectableNSSlider,context:Context) {regions.register("Test slider",view:slider)}
 }
 
 struct ContinuousSlider: NSViewRepresentable {
@@ -2416,7 +2345,7 @@ struct Knob: View {
     var hueSector:Int?=nil
     @State private var draft=""
     @FocusState private var editing:Bool
-    var wholeUnits:Bool {title != "Auto Exposure target" && (multiplier != 1 || ["JPEG quality","HEIC quality","Target display peak","Gain map downsample","Gain map quality","Median filter passes","Wavelet noise threshold"].contains(title))}
+    var wholeUnits:Bool {multiplier != 1 || ["JPEG quality","HEIC quality","Target display peak","Gain map downsample","Gain map quality","Median filter passes","Wavelet noise threshold"].contains(title)}
     var step:Double {(wholeUnits ? 1:0.01)/multiplier}
     var formatted:String {String(format:wholeUnits ? "%.0f":"%.2f",value*multiplier)}
     private func registerNavigation() {
@@ -2803,24 +2732,8 @@ struct ContentView: View {
                             }.controlSize(.small).focusEffectDisabled().pointingCursor()
                         }.frame(height:ScopePanelLayout.headerHeight)
                         VStack(alignment:.leading,spacing:ScopePanelLayout.sectionSpacing) {
-                            section("TEST SLIDER · NO PROCESSING", "speedometer") {
-                                UnboundTestSlider(regions:navigation.testSliderRegions).frame(height:18)
-                                    .help("Native slider only. No adjustments, rendering, encoding or settings updates.")
-                            }
                             section("LIGHT · RELATIVE OFFSETS", "sun.max") {
                                 Knob(title:"Exposure",value:$m.controls.exposure,liveEdit:.controls(\.exposure),range:-2...2,multiplier:1,suffix:" EV")
-                                Knob(title:"Auto Exposure target",value:$m.autoExposureTarget,range:0.005...0.25,defaultValue:0.0325)
-                                    .help("Target median RAW luminance. Lower values preserve a darker look; click Auto Exposure to meter using this target.")
-                                Knob(title:"Auto Exposure highlight ceiling",value:$m.autoExposureHighlightCeiling,range:0.8...1.5,defaultValue:1.2)
-                                    .help("Pre-look bright P99 exposure ceiling. Values above 100% permit brighter highlights; use lower values to protect detail.")
-                                HStack {
-                                    Button {m.meterExposure()} label:{Label("Auto Exposure",systemImage:"wand.and.stars")}
-                                        .controlSize(.small).focusEffectDisabled().pointingCursor().disabled(!m.canMeterExposure)
-                                        .help("Meter the selected developed RAW before the learned look; set Exposure once, protecting bright areas. Select one RAW.")
-                                    Spacer()
-                                }
-                                if let metering=m.exposureMeterMessage {Text(metering).font(.caption2).foregroundStyle(.secondary)}
-
                                 Knob(title:"Contrast",value:$m.controls.contrast,liveEdit:.controls(\.contrast),range:-0.5...0.5)
                                 Knob(title:"Highlights",value:$m.controls.highlights,liveEdit:.controls(\.highlights),range:-1.5...1.5,multiplier:1,suffix:" EV")
                                 Knob(title:"Shadows",value:$m.controls.shadows,liveEdit:.controls(\.shadows),range:-1.5...1.5,multiplier:1,suffix:" EV")
@@ -3186,11 +3099,6 @@ struct ContentView: View {
                 }.focusEffectDisabled().pointingCursor()
                 Toggle("Auto brightness",isOn:$m.advanced.autoBright).focusEffectDisabled().pointingCursor()
                 Knob(title:"RAW exposure",value:$m.advanced.rawEV,liveEdit:.advanced(\.rawEV),range:-2...3,multiplier:1,suffix:" EV")
-                Button {m.meterExposure(rawStage:true)} label:{Label("RAW Auto Exposure",systemImage:"wand.and.stars")}
-                    .controlSize(.small).focusEffectDisabled().pointingCursor().disabled(!m.canMeterExposure)
-                    .help("Meter with RAW exposure reset to zero and apply the calibrated absolute correction during RAW development. Creative Exposure is not changed.")
-                if let message=m.rawExposureMeterMessage {Text(message).font(.caption2).foregroundStyle(.secondary)}
-                Text("Uses the Auto Exposure target and highlight ceiling above. For comparison, set creative Exposure to zero to avoid applying both corrections.").font(.caption2).foregroundStyle(.secondary)
                 Knob(title:"Preserve highlights",value:$m.advanced.rawPreserve,liveEdit:.advanced(\.rawPreserve),range:0...1)
                 Knob(title:"Maximum adjustment",value:$m.advanced.rawMaximum,liveEdit:.advanced(\.rawMaximum),range:0...1,defaultValue:0.75)
                 Knob(title:"Wavelet noise threshold",value:$m.advanced.noise,liveEdit:.advanced(\.noise),range:0...1000,multiplier:1,suffix:"")
