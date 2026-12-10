@@ -1791,6 +1791,13 @@ final class Model: ObservableObject {
         }
         profileMessage="Adjustments reset; output and HDR retained"
     }
+    func resetHDR() {
+        let transform:(EditState)->EditState={$0.resettingHDR()}
+        atomicEdit(replaceSelected:true,transformSelected:transform) {
+            let next=transform(editState)
+            controls=next.controls;advanced=next.advanced
+        }
+    }
     private var sliderDraft:SliderDraft?
     private var sliderDraftOwner:UUID?
     private var sliderDraftImage:NSImage?
@@ -3064,6 +3071,9 @@ struct ContentView: View {
                 Toggle("Enable HDR",isOn:Binding(get:{m.advanced.outputIsHDR},set:{enabled in
                     m.setOutputVariant(m.advanced.outputFamily=="JPEG" ? (enabled ? "jpeg_hdr":"jpeg_sdr"):(enabled ? "heic_adaptive":"heic_sdr"))
                 })).toggleStyle(.switch).controlSize(.small).focusEffectDisabled().pointingCursor()
+                Button("Reset All") {m.resetHDR()}
+                    .controlSize(.small).focusEffectDisabled().pointingCursor()
+                    .help("Reset HDR mapping and gain-map settings for the current output family; keep edits, output format and HDR enable state.")
             }.frame(height:ScopePanelLayout.headerHeight)
             if m.advanced.outputIsHDR {
                 section("HDR MAPPING","sun.horizon") {

@@ -116,6 +116,34 @@ import AppKit
             precondition(reset.advanced.outputSelection==format && reset.advanced.formatFavorites==edits.formatFavorites)
             precondition(OutputFavorite(reset.advanced,hdrStrength:reset.controls.hdr)==OutputFavorite(edits,hdrStrength:controls.hdr))
         }
+        // HDR reset is the inverse: preserve creative/RAW/curve/crop state,
+        // active output variant and primary compression settings, and the
+        // inactive family's independent favorite.
+        for format in ["jpeg_sdr","jpeg_hdr","heic_sdr","heic_adaptive","heic_pq"] {
+            var a=destination.advanced
+            a.outputFormat=format;a.headroom=6;a.sceneScale=5;a.threshold=1.1;a.transition=0.8
+            a.mapScale=8;a.mapQuality=60;a.mapGamma=2;a.multiChannel=true;a.encoderPreset=0
+            a.displayNits=1200;a.minContentBoost=1.1;a.maxContentBoost=8
+            a.jpegQuality=72;a.heicQuality=65;a.longEdge=1920
+            var crop=CropSettings();crop.angle=12;a.crop=crop
+            var c=destination.controls;c.hdr=0.5
+            a.syncFavorites(hdrStrength:c.hdr)
+            let inactive=a.outputFamily=="JPEG" ? "HEIC":"JPEG"
+            a.formatFavorites?[inactive]?.mapGamma=1.7
+            let state=PhotoEditState(controls:c,advanced:a,profile:UUID(),editTouched:true,curvesTouched:true)
+            let reset=state.resettingHDR(), d=AdvancedSettings.defaults
+            precondition(reset.controls.editMatches(c) && reset.controls.hdr==1)
+            precondition(reset.advanced.editMatches(a) && reset.advanced.curvesMatch(a))
+            precondition(reset.profile==state.profile && reset.editTouched && reset.curvesTouched)
+            precondition(reset.advanced.outputSelection==format && reset.advanced.longEdge==1920 && reset.advanced.heicQuality==65)
+            precondition(reset.advanced.jpegQuality==(a.outputFamily=="HEIC" ? 40:72))
+            precondition(reset.advanced.headroom==d.headroom && reset.advanced.sceneScale==d.sceneScale && reset.advanced.threshold==d.threshold && reset.advanced.transition==d.transition)
+            precondition(reset.advanced.mapScale==d.mapScale && reset.advanced.mapQuality==d.mapQuality && reset.advanced.mapGamma==d.mapGamma && reset.advanced.multiChannel==d.multiChannel && reset.advanced.encoderPreset==d.encoderPreset && reset.advanced.displayNits==d.displayNits)
+            precondition(reset.advanced.minContentBoost==nil && reset.advanced.maxContentBoost==nil)
+            precondition(reset.advanced.formatFavorites?[inactive]==a.formatFavorites?[inactive])
+            precondition(reset.advanced.formatFavorites?[a.outputFamily]==OutputFavorite(reset.advanced,hdrStrength:1))
+            precondition(reset.resettingHDR()==reset)
+        }
         // Real AppKit pasteboard (named, not the owner's general clipboard).
         let board=NSPasteboard.withUniqueName()
         defer{board.releaseGlobally()}
@@ -130,7 +158,7 @@ import AppKit
         precondition(publicCalibration==calibration)
         board.clearContents();board.setString(publicText,forType:.string)
         precondition(PhotoSettingsClipboard.read(from:board)==complex,"Text-only paste must work")
-        print("Native and text clipboard types, compact defaults, sparse merges, calibration, HDR-independent reset and exact round trips verified")
+        print("Native and text clipboard types, compact defaults, sparse merges, calibration, independent HDR and adjustment resets, and exact round trips verified")
         let sidecar=try JSONSerialization.data(withJSONObject:["photo_lab_sidecar_version":1,"editor_settings":editor])
         let decoded=try JSONDecoder().decode(PhotoLabSidecar.self,from:sidecar)
         precondition(decoded.photoLabSidecarVersion==1 && decoded.editorSettings==unsaved)

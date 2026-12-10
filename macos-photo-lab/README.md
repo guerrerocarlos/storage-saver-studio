@@ -243,7 +243,7 @@ processing stages; values are not Luminar's proprietary internal settings.
 - **Color ranges:** 12 OKLab hue sectors with interpolated saturation,
   luminance and rotation; **Detail:** sharpening and smoothing, defaults off.
 - **HDR:** brightness strength, headroom cap, RAW scene scale, highlight
-  threshold and transition, alongside gain-map controls in the HDR settings group.
+  threshold and transition, alongside gain-map controls in the HDR settings group. **Reset All** in the HDR panel restores the HDR mapping/gain-map defaults (including the intermediate source JPEG quality for HEIC), independently for each selected photo’s current output family; it leaves creative edits, curves, crop, resolution, primary codec quality, HDR enabled state and output variant unchanged. The other format family’s favorite is preserved. Undo restores the previous HDR settings.
 - **Output encoding:** per-format HDR variant, resolution,
   quality, SDR HEIC bit depth, JPEG/SDR HEIC chroma, and for HDR the peak display brightness,
   gain-map scale/quality/gamma/channel count, optional min/max content boost recommendations and encoding preset.

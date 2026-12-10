@@ -19,6 +19,33 @@ struct PhotoEditState:Codable,Equatable {
         a.syncFavorites(hdrStrength:c.hdr)
         return Self(controls:c,advanced:a,profile:profile,editTouched:false,curvesTouched:false)
     }
+    /// Restore HDR mapping and gain-map encoding defaults for the active
+    /// format family only, without switching HDR on/off or changing edits,
+    /// crop, output variant, output size or primary codec quality.
+    func resettingHDR()->Self {
+        var next=self
+        let defaults=AdvancedSettings.defaults
+        next.controls.hdr=Controls().hdr
+        next.advanced.headroom=defaults.headroom
+        next.advanced.sceneScale=defaults.sceneScale
+        next.advanced.threshold=defaults.threshold
+        next.advanced.transition=defaults.transition
+        next.advanced.mapScale=defaults.mapScale
+        next.advanced.mapQuality=defaults.mapQuality
+        next.advanced.mapGamma=defaults.mapGamma
+        next.advanced.multiChannel=defaults.multiChannel
+        next.advanced.encoderPreset=defaults.encoderPreset
+        next.advanced.displayNits=defaults.displayNits
+        next.advanced.minContentBoost=defaults.minContentBoost
+        next.advanced.maxContentBoost=defaults.maxContentBoost
+        // In the HEIC HDR panel JPEG quality controls the intermediate
+        // Ultra HDR container, not the primary HEIC or JPEG-family quality.
+        if next.advanced.outputFamily=="HEIC" {
+            next.advanced.jpegQuality=defaults.jpegQuality
+        }
+        next.advanced.syncFavorites(hdrStrength:next.controls.hdr)
+        return next
+    }
     /// Already-developed sources start neutral, preserving compression and
     /// resolution settings rather than applying the previous RAW look.
     var compressionDefaults:Self {
