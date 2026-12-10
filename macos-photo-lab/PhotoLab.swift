@@ -2430,11 +2430,11 @@ struct ContentView: View {
     @State private var initialExportFocusApplied=false
     @State private var showAdvancedHEIC=false
     private var filmstripHeight:CGFloat {CGFloat(FilmstripSizing.clamped(storedFilmstripHeight))}
-    enum SidebarMode:Hashable {case curves,hdr,edit,hidden}
+    typealias SidebarMode=EditorSidebarMode
     @State private var sidebarMode:SidebarMode = .edit
     @State private var sidebarBeforeCrop:(SidebarMode,PhotoScopeMode)?
     private var rightPanelVisible:Bool {
-        EditorPanelSizing.isVisible(editor:sidebarMode != .hidden,cropping:m.cropEditing,presentation:m.imageFullscreen)
+        EditorPanelSizing.isVisible(editor:sidebarMode.isVisible,cropping:m.cropEditing,presentation:m.imageFullscreen)
     }
     var body: some View {
         VStack(spacing:0) {
@@ -2529,7 +2529,8 @@ struct ContentView: View {
          .onDisappear { navigation.finishScroll();m.flushScrollAdjustment=nil;m.finishSliderDraft();m.onDragScope=nil;m.cropApplyAction=nil;m.removeSpaceMonitor();m.removeHistoryMonitor();navigation.remove() }
          .alert("Storage Saver Studio",isPresented:Binding(get:{m.error != nil},set:{if !$0 {m.error=nil}})) { Button("OK"){m.error=nil} } message:{Text(m.error ?? "")}
     }
-    func selectSidebar(_ mode:SidebarMode) {
+    func selectSidebar(_ requested:SidebarMode) {
+        let mode=sidebarMode.toggling(requested)
         if mode == .curves && baseline==nil {
             do {baseline=try LearnedBaseline.load()}
             catch {m.error=error.localizedDescription;return}
@@ -2638,13 +2639,12 @@ struct ContentView: View {
             panelSegment(m.curvesTouched ? "Curves •":"Curves",mode:.curves)
             panelSegment(m.advanced.outputIsHDR ? "HDR •":"HDR",mode:.hdr)
             panelSegment(m.advanced.hasEditAdjustments(m.controls) ? "Edit •":"Edit",mode:.edit)
-            panelSegment("None",mode:.hidden)
         }.padding(2)
          .background(Color.white.opacity(0.075),in:Capsule())
-         .frame(width:255)
+         .frame(width:192)
          .accessibilityElement(children:.contain)
          .accessibilityLabel("Panel")
-         .help("Choose right-hand panel; None hides it, including the scope. Dots indicate enabled HDR output, non-default Edit adjustments, or Curves modified since loading/resetting the preset.")
+         .help("Choose a right-hand panel; click the active panel again to hide it, including the scope. Dots indicate enabled HDR output, non-default Edit adjustments, or Curves modified since loading/resetting the preset.")
     }
     private func editorPanelResizeHandle(width:Double,available:Double)->some View {
         ZStack {
@@ -3540,11 +3540,17 @@ struct BaselineEditor: View {
         }.pickerStyle(.segmented).labelsHidden().pointingCursor().focusEffectDisabled()
     }
     private var header:some View {
-        HStack(spacing:8) {
-            modelPicker.frame(maxWidth:180)
-            Spacer(minLength:4)
+        HStack(spacing:6) {
+            modelPicker.frame(maxWidth:155)
             graphCount
-        }
+            Spacer(minLength:2)
+            Button("Reset All") {
+                selected=nil;hovering=false;dragging=false;navigation.graphHovering=false
+                draft.toneIn=original.toneIn;draft.toneOut=original.toneOut;draft.coefficients=original.coefficients
+                draft.toneBezier=nil
+            }.controlSize(.small).focusEffectDisabled().pointingCursor().fixedSize()
+             .help("Restore the original luminance curve and all RGB coefficients for the active baseline.")
+        }.frame(height:ScopePanelLayout.headerHeight)
     }
     private var influenceSlider:some View {
         Knob(title:"Neighbor influence",value:$influence,range:0...1)
@@ -3651,16 +3657,10 @@ struct BaselineEditor: View {
             if activeSelection != nil {Button("Reset point"){resetSelected()}.focusEffectDisabled().pointingCursor()}
         }.padding(6).background(Color(white:0.105),in:RoundedRectangle(cornerRadius:6))
     }
-    private var restoreRow:some View {
-        HStack(spacing:6) {
-            Button("Restore original") {
-                draft.toneIn=original.toneIn;draft.toneOut=original.toneOut;draft.coefficients=original.coefficients
-                draft.toneBezier=nil
-            }.controlSize(.small).focusEffectDisabled().pointingCursor().fixedSize()
-            Spacer(minLength:3)
-            Text("Hover + ↑↓ · Shift coarse · live preview")
-                .font(.caption2).foregroundStyle(.secondary).lineLimit(1).minimumScaleFactor(0.65)
-        }
+    private var editingHint:some View {
+        Text("Hover + ↑↓ · Shift coarse · live preview")
+            .font(.caption2).foregroundStyle(.secondary).lineLimit(1).minimumScaleFactor(0.65)
+            .frame(maxWidth:.infinity,alignment:.trailing)
     }
     var body: some View {
         GeometryReader {geo in
@@ -3671,7 +3671,7 @@ struct BaselineEditor: View {
                 else {rgbControls}
                 graphWithAxes
                 pointReadout
-                restoreRow
+                editingHint
             }.padding(10).frame(maxWidth:.infinity,maxHeight:.infinity)
         }
          .onChange(of:tab){_,_ in selected=nil;dragging=false;hovering=false;navigation.graphHovering=false}

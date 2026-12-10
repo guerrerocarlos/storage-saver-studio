@@ -54,14 +54,23 @@ import Foundation
         precondition(EditorPanelSizing.clamped(900,available:1100)==777)
         precondition(EditorPanelSizing.clamped(900,available:1440)==900)
         precondition(EditorPanelSizing.clamped(.nan,available:1440)==340)
+        // Any active pill can be deselected; no separate None pill is needed.
+        for active in [EditorSidebarMode.curves,.hdr,.edit] {
+            precondition(active.toggling(active) == .hidden)
+            precondition(!active.toggling(active).isVisible)
+            precondition(EditorSidebarMode.hidden.toggling(active)==active)
+            for other in [EditorSidebarMode.curves,.hdr,.edit] where other != active {
+                precondition(active.toggling(other)==other && active.toggling(other).isVisible)
+            }
+        }
         for editor in [false,true] {
             let prior=EditorPanelSizing.isVisible(editor:editor,cropping:false,presentation:false)
-            precondition(prior==editor,"None must hide the full panel even with a scope selected")
+            precondition(prior==editor,"Deselecting the active pane must hide the full panel even with a scope selected")
             precondition(!EditorPanelSizing.isVisible(editor:editor,cropping:true,presentation:false))
             precondition(EditorPanelSizing.isVisible(editor:editor,cropping:false,presentation:false)==prior)
             precondition(!EditorPanelSizing.isVisible(editor:editor,cropping:false,presentation:true))
         }
-        print("Shared sidebar default, manual resize, crop visibility restoration and window constraints verified")
+        print("Toggleable sidebar modes, manual resize, crop visibility restoration and window constraints verified")
         print("Bézier insertion error \(maxSplit), direct bake error \(maxBake), \(xs.count) direct knots")
     }
 }

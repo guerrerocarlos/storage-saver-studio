@@ -132,6 +132,13 @@ enum CurvePanelLayout {
 }
 
 
+/// A second click on the active editing mode hides the whole sidebar.
+enum EditorSidebarMode:Hashable {
+    case curves,hdr,edit,hidden
+    func toggling(_ requested:Self)->Self {self==requested ? .hidden:requested}
+    var isVisible:Bool {self != .hidden}
+}
+
 // A single sidebar width applies to all editing modes. Resizing the window
 // temporarily constrains the visible width without discarding the preference.
 enum EditorPanelSizing {
