@@ -2426,7 +2426,6 @@ struct ContinuousSlider: NSViewRepresentable {
     func makeNSView(context:Context)->SelectableNSSlider {
         let slider=SelectableNSSlider(value:value,minValue:range.lowerBound,maxValue:range.upperBound,target:context.coordinator,action:#selector(Coordinator.changed(_:)))
         slider.isContinuous=true;slider.controlSize = .small;slider.focusRingType = .none;slider.setPalette(for:title,hueSector:hueSector);slider.didSelect=onSelect
-        slider.toolTip=AdjustmentHelp.text(title)
         slider.setAccessibilityHelp(AdjustmentHelp.text(title))
         slider.didFinishTracking = {[weak coordinator=context.coordinator] in coordinator?.finish()}
         navigation.nativeRegions.register(title,view:slider)
@@ -2441,7 +2440,7 @@ struct ContinuousSlider: NSViewRepresentable {
         slider.didSelect=onSelect
         slider.setPalette(for:title,hueSector:hueSector)
         let help=AdjustmentHelp.text(title)
-        if slider.toolTip != help {slider.toolTip=help;slider.setAccessibilityHelp(help)}
+        if slider.accessibilityHelp() != help {slider.setAccessibilityHelp(help)}
         if slider.minValue != range.lowerBound {slider.minValue=range.lowerBound}
         if slider.maxValue != range.upperBound {slider.maxValue=range.upperBound}
         // Never let a delayed SwiftUI reconciliation snap a live thumb back.
@@ -2475,6 +2474,28 @@ struct SliderRowRegion:NSViewRepresentable {
         view.registry?.unregister(view.name,view:view)
     }
 }
+private struct AdjustmentHelpButton:View {
+    let title:String
+    @State private var showingHelp=false
+    var body:some View {
+        Button {showingHelp.toggle()} label:{
+            Image(systemName:"questionmark.circle")
+                .font(.system(size:11,weight:.medium))
+                .foregroundStyle(.secondary)
+                .frame(width:18,height:18)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain).focusEffectDisabled().pointingCursor()
+        .accessibilityLabel("Help for "+title)
+        .help(AdjustmentHelp.text(title))
+        .popover(isPresented:$showingHelp,arrowEdge:.leading) {
+            VStack(alignment:.leading,spacing:7) {
+                Text(title).font(.headline)
+                Text(AdjustmentHelp.text(title)).font(.callout).fixedSize(horizontal:false,vertical:true)
+            }.padding(14).frame(width:260,alignment:.leading)
+        }
+    }
+}
 struct Knob: View {
     @EnvironmentObject var navigation:SliderNavigation
     let title: String
@@ -2506,12 +2527,11 @@ struct Knob: View {
                 Text(title)
                     .font(.system(size:13,weight:.regular))
                     .foregroundStyle(navigation.selected==title ? navigation.selectionColor:Color.secondary)
-                    .help(AdjustmentHelp.text(title))
-                Spacer()
+                AdjustmentHelpButton(title:title)
+                Spacer(minLength:0)
                 Button { navigation.select(title);value=defaultValue } label: {
                     Image(systemName:"arrow.counterclockwise").font(.system(size:10,weight:.medium))
                 }.buttonStyle(.plain).focusEffectDisabled().pointingCursor().foregroundStyle(abs(value-defaultValue)<0.000001 ? Color.secondary.opacity(0.45) : Color(white:0.72))
-                 .help("Reset "+title+" to its default")
                  .accessibilityLabel("Reset "+title)
                 TextField(title,text:$draft).labelsHidden().textFieldStyle(.plain)
                     .font(.system(size:13).monospacedDigit()).multilineTextAlignment(.trailing)
@@ -2522,7 +2542,6 @@ struct Knob: View {
                     .onSubmit {commit();editing=false}
                     .onChange(of:editing){_,active in if active {navigation.select(title);draft=formatted} else {commit()}}
                     .accessibilityLabel(title+" value")
-                    .help(AdjustmentHelp.text(title))
                 if !suffix.isEmpty {Text(suffix).font(.caption2).foregroundStyle(.secondary)}
             }
             ContinuousSlider(value:$value,range:range,title:title,hueSector:hueSector,navigation:navigation,onSelect:{navigation.selectForClick(title)},onAdjust:{navigation.adjust(title,to:$0)},liveEdit:liveEdit,onDragReadout:{next in
@@ -2536,7 +2555,6 @@ struct Knob: View {
         // is a slider target for hover selection and trackpad adjustment.
         .contentShape(Rectangle())
         .pointingCursor(allowed:!editing)
-        .help(AdjustmentHelp.text(title))
         .id(title)
         .onAppear {registerNavigation();draft=formatted}
         .onChange(of:value){_,_ in registerNavigation();if !editing {draft=formatted}}
