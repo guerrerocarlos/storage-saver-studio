@@ -52,6 +52,8 @@ import UniformTypeIdentifiers
         let store=ScopeStore()
         let first=ScopeInput(id:UUID(),data:png as Data)
         let next=ScopeInput(id:UUID(),data:Data())
+        store.setDragInput(first);precondition(store.dragInput==first)
+        store.setDragInput(nil);precondition(store.dragInput==nil)
         precondition(store.displayed(input:first,hasPhoto:true)==nil)
         await store.load(first)
         precondition(store.displayed(input:next,hasPhoto:true)?.sampleCount==32)

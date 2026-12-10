@@ -1,6 +1,23 @@
 import Foundation
 @main struct FormatSettingsTests {
     static func main() throws {
+        // Draft movement changes only a private snapshot; final commit can
+        // apply one property without overwriting unrelated edits.
+        var committed=Controls(),advanced=AdvancedSettings.defaults
+        var draft=SliderDraft(controls:committed,advanced:advanced,field:.controls(\.exposure),value:0.1)
+        for i in 0..<100 {draft.update(Double(i)/100)}
+        precondition(committed.exposure==0 && draft.controls.exposure==0.99)
+        committed.contrast=0.2
+        draft.field.apply(draft.value,controls:&committed,advanced:&advanced)
+        precondition(committed.exposure==0.99 && committed.contrast==0.2)
+        let sector=5
+        var hue=SliderDraft(controls:committed,advanced:advanced,field:.advanced(\.hueSaturation[sector]),value:0.3)
+        hue.update(0.7)
+        precondition(advanced.hueSaturation[sector]==0 && hue.advanced.hueSaturation[sector]==0.7)
+        precondition(hue.advanced.hueSaturation.enumerated().allSatisfy{$0.offset==sector || $0.element==0})
+        hue.field.apply(hue.value,controls:&committed,advanced:&advanced)
+        precondition(advanced.hueSaturation[sector]==0.7 && committed.exposure==0.99)
+        print("Isolated slider drafts, exact final property commit and hue sector identity verified")
         var a=AdvancedSettings.defaults
         a.jpegQuality=70;a.longEdge=7680;a.headroom=5;a.jpegProgressive=true
         let heicStrength=a.switchFamily("HEIC",hdrStrength:1.3)

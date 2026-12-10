@@ -117,6 +117,18 @@ final class SliderInputCoalescer {
         RunLoop.main.add(timer,forMode:.common)
         RunLoop.main.add(timer,forMode:.eventTracking)
     }
+    /// Used for live adjustment dragging: the first event also returns
+    /// before any preview/model callback runs. Keep the identical frame cap.
+    func submitDeferred(_ value:Double,deliver:@escaping(Double)->Void) {
+        pending=(value,deliver)
+        guard timer==nil else{return}
+        let now=ProcessInfo.processInfo.systemUptime
+        let remaining=max(0.001,interval-(now-(lastDelivery ?? -.infinity)))
+        let timer=Timer(timeInterval:remaining,repeats:false){[weak self] _ in self?.deliverPending()}
+        self.timer=timer
+        RunLoop.main.add(timer,forMode:.common)
+        RunLoop.main.add(timer,forMode:.eventTracking)
+    }
     private func deliverPending() {
         timer?.invalidate();timer=nil
         guard let pending=pending else{return}

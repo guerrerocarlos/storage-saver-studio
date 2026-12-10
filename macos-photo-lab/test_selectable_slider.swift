@@ -71,6 +71,17 @@ import AppKit
         precondition(selected && slider.doubleValue>0.6 && receiver.changes==1)
         slider.mouseUp(with:event(.leftMouseUp,180))
         precondition(!slider.isTrackingEdit && finished==2)
+        let deferred=SliderInputCoalescer(interval:0.05)
+        var delivered:[Double]=[]
+        for i in 0..<100 {deferred.submitDeferred(Double(i)){delivered.append($0)}}
+        precondition(delivered.isEmpty,"Dragging must return before calling any draft work")
+        deferred.flush()
+        precondition(delivered==[99],"Always flush the precise final pointer value")
+        deferred.submitDeferred(101){delivered.append($0)}
+        let draftDeadline=Date().addingTimeInterval(0.10)
+        while Date()<draftDeadline {_=RunLoop.main.run(mode:.eventTracking,before:draftDeadline)}
+        precondition(delivered==[99,101],"Draft must deliver while mouse tracking continues")
+        deferred.cancel()
         let gate=SliderInputCoalescer(interval:0.05)
         var values:[Double]=[]
         for i in 0..<100 {gate.submit(Double(i)){values.append($0)}}

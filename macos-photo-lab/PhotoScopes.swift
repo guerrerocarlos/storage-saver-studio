@@ -123,6 +123,8 @@ struct ScopeAnalysis:@unchecked Sendable {
     @Published private(set) var cache:[UUID:ScopeAnalysis]=[:]
     @Published private(set) var failedID:UUID?
     @Published private(set) var latest:ScopeAnalysis?
+    @Published private(set) var dragInput:ScopeInput?
+    func setDragInput(_ input:ScopeInput?) {if dragInput != input {dragInput=input}}
     private var recent:[UUID]=[]
     func load(_ input:ScopeInput?) async {
         guard let input=input,!Task.isCancelled else{return}
@@ -154,7 +156,9 @@ struct PhotoScopePlot:View {
     let input:ScopeInput?
     let hasPhoto:Bool
     @ObservedObject var store:ScopeStore
-    private var analysis:ScopeAnalysis? {store.displayed(input:input,hasPhoto:hasPhoto)}
+    var isComparing=false
+    private var effectiveInput:ScopeInput? {isComparing ? input:(store.dragInput ?? input)}
+    private var analysis:ScopeAnalysis? {store.displayed(input:effectiveInput,hasPhoto:hasPhoto)}
     private let targets:[(label:String,r:Double,g:Double,b:Double)]=[
         ("R",1,0,0),("Y",1,1,0),("G",0,1,0),("C",0,1,1),("B",0,0,1),("M",1,0,1)
     ]
@@ -172,7 +176,7 @@ struct PhotoScopePlot:View {
                     case .vectorscope:drawVectorscope(ctx,size)
                     }
                 }.accessibilityLabel(mode.rawValue+" scope")
-                if !hasPhoto || (analysis==nil && input != nil && input?.id==store.failedID) {
+                if !hasPhoto || (analysis==nil && effectiveInput != nil && effectiveInput?.id==store.failedID) {
                     Text(!hasPhoto ? "Drop a photo to view scopes":"Scope unavailable")
                         .font(.caption).foregroundStyle(.secondary)
                         .padding(6).background(Color(white:0.105),in:Capsule())
@@ -181,7 +185,7 @@ struct PhotoScopePlot:View {
             Text(mode.detail).font(.caption2).foregroundStyle(.secondary)
                 .lineLimit(1).minimumScaleFactor(0.7)
         }
-        .task(id:input?.id) {await store.load(input)}
+        .task(id:effectiveInput?.id) {await store.load(effectiveInput)}
     }
 
     private func drawHistogram(_ ctx:GraphicsContext,_ size:CGSize) {

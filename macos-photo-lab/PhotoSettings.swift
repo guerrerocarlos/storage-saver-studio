@@ -27,6 +27,33 @@ struct Controls: Equatable, Codable {
     }
 }
 
+/// A slider's transient value is applied to a private render snapshot, not
+/// to the observable editor model. Typed key paths also capture hue sectors.
+enum SliderDraftField:Equatable {
+    case controls(WritableKeyPath<Controls,Double>)
+    case advanced(WritableKeyPath<AdvancedSettings,Double>)
+    func apply(_ value:Double,controls:inout Controls,advanced:inout AdvancedSettings) {
+        switch self {
+        case .controls(let key):controls[keyPath:key]=value
+        case .advanced(let key):advanced[keyPath:key]=value
+        }
+    }
+}
+struct SliderDraft:Equatable {
+    var controls:Controls
+    var advanced:AdvancedSettings
+    let field:SliderDraftField
+    private(set) var value:Double
+    init(controls:Controls,advanced:AdvancedSettings,field:SliderDraftField,value:Double) {
+        self.controls=controls;self.advanced=advanced;self.field=field;self.value=value
+        update(value)
+    }
+    mutating func update(_ value:Double) {
+        self.value=value
+        field.apply(value,controls:&controls,advanced:&advanced)
+    }
+}
+
 struct OutputFavorite:Codable,Equatable {
     var format:String
     var longEdge:Int,customWidth:Int?,customHeight:Int?

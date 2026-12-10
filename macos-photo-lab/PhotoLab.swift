@@ -133,7 +133,7 @@ final class Model: ObservableObject {
         // A new live-load revision invalidates any background response.
     }
     private func startBackgroundPreview() {
-        guard backgroundReady && !backgroundRendering && !exporting && !cropEditing else{return}
+        guard backgroundReady && !backgroundRendering && !exporting && !cropEditing && sliderDraft==nil else{return}
         while !backgroundOrder.isEmpty {
             let id=backgroundOrder.removeFirst()
             guard let job=backgroundJobs.removeValue(forKey:id),id != filmstrip.selectedID else{continue}
@@ -510,6 +510,7 @@ final class Model: ObservableObject {
             }
         }
         let activeRemoved=filmstrip.selectedID.map{missing.contains($0)} ?? false
+        if activeRemoved {clearSliderDraft()}
         let replacement=filmstrip.remove(missing)
         for id in missing {
             cancelBackgroundPreview(id)
@@ -611,6 +612,7 @@ final class Model: ObservableObject {
         selectFilmstrip(id,range:range)
     }
     func selectFilmstrip(_ id:UUID,preserveSelection:Bool=false,range:Bool=false) {
+        finishSliderDraft()
         guard let entry=filmstrip.entries.first(where:{$0.id==id}) else{return}
         if !FileManager.default.fileExists(atPath:entry.source.path) {removeCarouselPhotos([id]);return}
         if !preserveSelection {
@@ -668,7 +670,7 @@ final class Model: ObservableObject {
         if !editTouched && (!controls.editMatches(before.controls) || !advanced.editMatches(before.advanced)) {editTouched=true}
         if !curvesTouched && !advanced.curvesMatch(before.advanced) {curvesTouched=true}
     }
-    func historyBoundary() {history.boundary()}
+    func historyBoundary() {finishSliderDraft();history.boundary()}
     private func recordEdit(_ before:EditState) {
         guard historyEnabled && !applyingHistory,before != editState else{return}
         carouselRedo.removeAll();pendingCarouselRedo=false
@@ -676,6 +678,7 @@ final class Model: ObservableObject {
         publishHistoryAvailability()
     }
     private func atomicEdit(replaceSelected:Bool=false,transformSelected:((EditState)->EditState)?=nil,_ action:()->Void) {
+        finishSliderDraft()
         let before=editState
         historyBoundary();applyingHistory=true
         action()
@@ -693,6 +696,7 @@ final class Model: ObservableObject {
         applyingHistory=false;historyRevision+=1;publishHistoryAvailability();persistSettings()
     }
     func undo() {
+        finishSliderDraft()
         if !pendingCarouselRemovals.isEmpty {
             pendingCarouselRemovals.removeAll();publishHistoryAvailability();return
         }
@@ -705,6 +709,7 @@ final class Model: ObservableObject {
         publishHistoryAvailability()
     }
     func redo() {
+        finishSliderDraft()
         if HistoryOrdering.preferCarouselRedo(removal:carouselRedo.last?.time,edit:history.redoTime) {
             if busy || exporting {pendingCarouselRedo=true;return}
             guard let action=carouselRedo.popLast() else{return}
@@ -974,7 +979,7 @@ final class Model: ObservableObject {
         DispatchQueue.main.async {self?.error="Cannot remember carousel: "+error.localizedDescription}
     })
     private let settingsSnapshotDebouncer=PreviewDebouncer()
-    func flushSettings(){persistSettings();settingsWriter.flush()}
+    func flushSettings(){finishSliderDraft();persistSettings();settingsWriter.flush()}
     private func filmstripSnapshot()->PersistedFilmstrip {
         let records=filmstrip.entries.map {entry in
             let thumbnail=filmstripThumbnails[entry.id]
@@ -1112,7 +1117,7 @@ final class Model: ObservableObject {
 
     @Published var photo: NSImage?
     private var liveSDRPhoto:NSImage?
-    var displayedPhoto:NSImage? {guard photo != nil else{return nil};return effectiveHDRDisplay ? photo:(liveSDRPhoto ?? photo)}
+    var displayedPhoto:NSImage? {guard photo != nil || sliderDraftImage != nil else{return nil};return effectiveHDRDisplay ? (sliderDraftImage ?? photo):(sliderDraftSDR ?? liveSDRPhoto ?? photo)}
     @Published private(set) var originalPhoto:NSImage?
     @Published private(set) var comparisonPhoto:NSImage?
     var uneditedPreview:NSImage? {comparisonPhoto ?? originalPhoto}
@@ -1277,6 +1282,7 @@ final class Model: ObservableObject {
         view.update(image:image,hdr:effectiveHDRDisplay && !showsOriginal,reference:reference,source:filmstrip.selectedID)
     }
     private func showCachedRender(_ render:PreviewCache<RenderKey>.Render,image:NSImage) {
+        sliderDraftImage=nil;sliderDraftSDR=nil;onDragScope?(nil)
         comparisonPhoto=render.comparison.flatMap{NSImage(data:$0.data)}
         liveSDRPhoto=render.sdrDisplay.map{NSImage(cgImage:$0,size:NSSize(width:$0.width,height:$0.height))}
         photo=image
@@ -1416,7 +1422,7 @@ final class Model: ObservableObject {
         guard !busy else {return}
         exposureMeterMessage=nil
         cancelCropEditor()
-        invalidateEstimate();previewGate.invalidateSource(); loaded = false; ready = false
+        clearSliderDraft();invalidateEstimate();previewGate.invalidateSource(); loaded = false; ready = false
         busy = true; status = NativePipeline.isJPEGSource(url) ? "Decoding JPEG…":"Developing RAW…"; name = filmstrip.entries.first(where:{$0.id==filmstrip.selectedID})?.displayName ?? url.lastPathComponent
         let cachedThumbnail=filmstrip.selectedID.flatMap{filmstripThumbnails[$0]}
         liveSDRPhoto=nil
@@ -1513,7 +1519,7 @@ final class Model: ObservableObject {
                     self.isMeteringExposure=false
                     // Discard stale estimates if the photo or manual edits changed
                     // while measuring. Auto Exposure never broadcasts to a group.
-                    guard self.filmstrip.selectedID==id,self.sourceURL==url,
+                    guard self.sliderDraft==nil,self.filmstrip.selectedID==id,self.sourceURL==url,
                           self.filmstrip.selectedIDs.count==1,self.advanced==previousAdvanced,
                           self.controls.exposure==previous,self.autoExposureTarget==target,self.autoExposureHighlightCeiling==ceiling else {
                         if rawStage {self.rawExposureMeterMessage=nil}else{self.exposureMeterMessage=nil}
@@ -1547,8 +1553,82 @@ final class Model: ObservableObject {
         }
         profileMessage="Adjustments reset; output and HDR retained"
     }
-    func schedule() {
+    private var sliderDraft:SliderDraft?
+    private var sliderDraftOwner:UUID?
+    private var sliderDraftImage:NSImage?
+    private var sliderDraftSDR:NSImage?
+    private struct DraftFrame {
+        let key:RenderKey
+        let itemID:UUID?
+        let frame:LiveDisplayFrame
+        let image:NSImage
+        let thumbnail:NSImage?
+        let comparison:NSImage?
+        let response:[String:Any]
+        let encode:()->[String:Any]
+    }
+    private var latestDraftFrame:DraftFrame?
+    private var committingSliderDraft=false
+    private var lastDraftScopeTime:TimeInterval=0
+    var onDragScope:((ScopeInput?)->Void)?
+    private var liveRenderKey:RenderKey {
+        guard let draft=sliderDraft else{return timingKey}
+        return RenderKey(source:sourceURL,controls:draft.controls,advanced:draft.advanced.renderIdentity)
+    }
+    func updateSliderDraft(_ field:SliderDraftField,value:Double) {
+        let owner=filmstrip.selectedID
+        if sliderDraft?.field != field || sliderDraftOwner != owner {
+            finishSliderDraft()
+            sliderDraft=SliderDraft(controls:controls,advanced:advanced,field:field,value:value)
+            sliderDraftOwner=owner
+            lastDraftScopeTime=0
+            if loaded {
+                invalidateEstimate()
+                if sizesExact {sizesExact=false}
+                if !sizesPending {sizesPending=true}
+            }
+        } else {
+            sliderDraft?.update(value)
+        }
         guard loaded else{return}
+        // No @Published edit, history, carousel or persistence changes here.
+        // The preview gate keeps only the newest private snapshot.
+        previewGate.request()
+        render()
+    }
+    func finishSliderDraft() {
+        guard let draft=sliderDraft else{return}
+        let owner=sliderDraftOwner
+        sliderDraft=nil;sliderDraftOwner=nil
+        guard owner==filmstrip.selectedID else {
+            sliderDraftImage=nil;sliderDraftSDR=nil;latestDraftFrame=nil;onDragScope?(nil);return
+        }
+        committingSliderDraft=true
+        // Commit exactly one changed property to the actual model, preserving
+        // unrelated settings and normal per-photo undo/synchronization.
+        history.boundary()
+        switch draft.field {
+        case .controls(let key):controls[keyPath:key]=draft.value
+        case .advanced(let key):advanced[keyPath:key]=draft.value
+        }
+        history.boundary()
+        committingSliderDraft=false
+        if loaded,let final=latestDraftFrame,final.key==timingKey,final.itemID==owner {
+            // The last drag frame already represents the exact committed
+            // value. Reuse it and invalidate any older in-flight preview.
+            previewGate.request()
+            previewGate.useCachedFrame()
+            publishPreviewFrame(final,final:true)
+        } else {schedule()}
+        latestDraftFrame=nil
+        startBackgroundPreview()
+    }
+    private func clearSliderDraft() {
+        sliderDraft=nil;sliderDraftOwner=nil;sliderDraftImage=nil;sliderDraftSDR=nil;latestDraftFrame=nil
+        onDragScope?(nil)
+    }
+    func schedule() {
+        guard loaded,!committingSliderDraft else{return}
         invalidateEstimate()
         previewGate.request()
         if let id=filmstrip.selectedID,let cached=previewCache.matching(id,key:timingKey),cached.display != nil,let image=Self.previewImage(cached) {
@@ -1568,11 +1648,13 @@ final class Model: ObservableObject {
     }
     func render() {
         guard loaded,let source=sourceURL,let ticket=previewGate.begin() else{return}
-        if !sizesPending {sizesPending=true}
-        if status != "Rendering preview…" {status="Rendering preview…"}
-        let settings=controls,advancedSettings=advanced,itemID=filmstrip.selectedID,key=timingKey
+        if sliderDraft==nil {
+            if !sizesPending {sizesPending=true}
+            if status != "Rendering preview…" {status="Rendering preview…"}
+        }
+        let settings=sliderDraft?.controls ?? controls,advancedSettings=sliderDraft?.advanced ?? advanced,itemID=filmstrip.selectedID,key=liveRenderKey
         let thumbnailRevision=itemID.flatMap{filmstripThumbnails[$0]?.renderState.revision}
-        if let itemID=itemID,let revision=thumbnailRevision {filmstripThumbnails[itemID,default:FilmstripThumbnail()].renderState.begin(revision)}
+        if sliderDraft==nil,let itemID=itemID,let revision=thumbnailRevision {filmstripThumbnails[itemID,default:FilmstripThumbnail()].renderState.begin(revision)}
         previewQueue.async {
             do {
                 if self.previewWorker==nil {self.previewWorker=try Worker()}
@@ -1595,29 +1677,29 @@ final class Model: ObservableObject {
                     // continuous drag. Cache the actual rendered settings so
                     // comparison/crop geometry and scopes follow the pixels.
                     if completion != .discard,self.loaded,self.filmstrip.selectedID==itemID,self.sourceURL==source {
-                        self.comparisonPhoto=comparison
-                        if let itemID=itemID {
-                            var cached=Self.cachedRender(key:key,data:Data(),response:r)
-                            cached.display=display;cached.sdrDisplay=sdr
-                            self.previewCache.store(cached,for:itemID)
-                        }
-                        self.liveSDRPhoto=NSImage(cgImage:sdr,size:NSSize(width:sdr.width,height:sdr.height))
-                        self.photo=image
-                        self.refreshMountedPreview()
-                        // If the user moved away and back to the same render
-                        // key, this completed frame already satisfies the
-                        // newest slider position; no redundant encode is needed.
-                        if completion == .latest || self.timingKey==key {
-                            self.previewGate.useCachedFrame()
-                            if let itemID=itemID,let revision=self.filmstripThumbnails[itemID]?.renderState.revision,
-                               self.filmstripThumbnails[itemID,default:FilmstripThumbnail()].renderState.complete(revision) {
-                                if let thumb=thumb {self.filmstripThumbnails[itemID,default:FilmstripThumbnail()].preview=thumb}
-                                self.persistSettings()
+                        let result=DraftFrame(key:key,itemID:itemID,frame:frame,image:image,thumbnail:thumb,comparison:comparison,response:r,encode:encode)
+                        if self.sliderDraft != nil {
+                            // Present directly in the mounted native viewer. No
+                            // global ObservableObject notification per frame.
+                            self.latestDraftFrame=result
+                            self.sliderDraftImage=image
+                            self.sliderDraftSDR=NSImage(cgImage:sdr,size:NSSize(width:sdr.width,height:sdr.height))
+                            if !self.showsReferenceComparison {self.refreshMountedPreview()}
+                            let now=ProcessInfo.processInfo.systemUptime
+                            if now-self.lastDraftScopeTime>=0.15 {
+                                self.lastDraftScopeTime=now
+                                self.onDragScope?(.init(id:UUID(),data:Data(),image:sdr))
                             }
-                            self.originalBytes=(r["original_bytes"] as? NSNumber)?.int64Value ?? self.originalBytes
-                            self.previewFormat=r["preview_format"] as? String ?? self.previewFormat
-                            self.queueEstimate(encode,key:key,itemID:itemID)
+                            self.render()
+                            return
                         }
+                        if self.sliderDraftImage != nil && key != self.timingKey {
+                            self.render()
+                            return
+                        }
+                        let final=completion == .latest || self.timingKey==key
+                        if final {self.previewGate.useCachedFrame()}
+                        self.publishPreviewFrame(result,final:final)
                     }
                     // Start only the newest outstanding request, never enqueue
                     // every slider event or wait for the user to stop dragging.
@@ -1629,12 +1711,44 @@ final class Model: ObservableObject {
                     if let itemID=itemID,!FileManager.default.fileExists(atPath:source.path),!self.exporting {
                         self.removeCarouselPhotos([itemID]);return
                     }
+                    if self.sliderDraft != nil {self.render();return}
+                    self.sliderDraftImage=nil;self.sliderDraftSDR=nil;self.onDragScope?(nil)
                     self.error=error.localizedDescription;self.status="Preview failed";self.sizesPending=false
                     if let itemID=itemID,let revision=thumbnailRevision {self.filmstripThumbnails[itemID,default:FilmstripThumbnail()].renderState.failed(revision)}
                 }
                 self.render()
             }}
         }
+    }
+    private func publishPreviewFrame(_ result:DraftFrame,final:Bool) {
+        sliderDraftImage=nil;sliderDraftSDR=nil
+        onDragScope?(nil)
+        comparisonPhoto=result.comparison
+        if let id=result.itemID {
+            var cached=Self.cachedRender(key:result.key,data:Data(),response:result.response)
+            cached.display=result.frame.image;cached.sdrDisplay=result.frame.sdr
+            previewCache.store(cached,for:id)
+        }
+        let sdr=result.frame.sdr
+        liveSDRPhoto=NSImage(cgImage:sdr,size:NSSize(width:sdr.width,height:sdr.height))
+        photo=result.image
+        if !showsReferenceComparison {refreshMountedPreview()}
+        guard final else{return}
+        if let id=result.itemID {
+            // Reuse a completed draft even if no new thumbnail revision was
+            // queued yet (all carousel work was deferred during dragging).
+            if filmstripThumbnails[id]?.renderState.phase == .complete {
+                _=filmstripThumbnails[id,default:FilmstripThumbnail()].renderState.queue()
+            }
+            if let revision=filmstripThumbnails[id]?.renderState.revision,
+               filmstripThumbnails[id,default:FilmstripThumbnail()].renderState.complete(revision) {
+                if let thumb=result.thumbnail {filmstripThumbnails[id,default:FilmstripThumbnail()].preview=thumb}
+                persistSettings()
+            }
+        }
+        originalBytes=(result.response["original_bytes"] as? NSNumber)?.int64Value ?? originalBytes
+        previewFormat=result.response["preview_format"] as? String ?? previewFormat
+        queueEstimate(result.encode,key:result.key,itemID:result.itemID)
     }
     private struct ExportJob {
         let id:UUID
@@ -1658,6 +1772,7 @@ final class Model: ObservableObject {
         return true
     }
     func export(chooseDestination:Bool=false,all:Bool=false) {
+        finishSliderDraft()
         guard ready && !exporting && !cropEditing else{return}
         let items=filmstrip.exportItems(activeState:editState,all:all)
         guard !items.isEmpty else{return}
@@ -1755,6 +1870,9 @@ final class SliderNavigation:ObservableObject {
     var graphInfluenceVisible=false
     var adjustmentsVisible=true
     var presentationActive=false
+    var dragOwner:(()->UUID?)?
+    var updateDraft:((SliderDraftField,Double)->Void)?
+    var finishDraft:(()->Void)?
     var selectionColor:Color {Color(white:0.72)}
     private var entries:[String:Entry]=[:]
     let nativeRegions=SliderHitRegions()
@@ -1852,25 +1970,48 @@ struct ContinuousSlider: NSViewRepresentable {
     let navigation:SliderNavigation
     let onSelect:()->Bool
     let onAdjust:(Double)->Void
+    var liveEdit:SliderDraftField?=nil
+    var onDragReadout:(Double)->Void={_ in}
     final class Coordinator: NSObject {
         var parent:ContinuousSlider
         let updates=SliderInputCoalescer()
+        private var pendingValue:Double?
+        private var owner:UUID?
+        private var field:SliderDraftField?
         init(_ parent:ContinuousSlider){self.parent=parent}
         @objc func changed(_ sender:NSSlider) {
-            _ = parent.onSelect()
             if let slider=sender as? SelectableNSSlider,slider.isTrackingEdit {
-                updates.submit(sender.doubleValue,deliver:parent.onAdjust)
+                if pendingValue==nil {owner=parent.navigation.dragOwner?();field=parent.liveEdit}
+                pendingValue=sender.doubleValue
+                // Native pointer movement already happened. Defer the draft
+                // callback to the next run-loop turn, never publish the model
+                // synchronously from the mouseDragged action.
+                updates.submitDeferred(sender.doubleValue){[weak self] value in
+                    guard let self=self,self.owner==self.parent.navigation.dragOwner?() else{return}
+                    if let field=self.field {self.parent.navigation.updateDraft?(field,value)}
+                    self.parent.onDragReadout(value)
+                }
             } else {
-                updates.flush()
+                finish()
+                _ = parent.onSelect()
                 parent.onAdjust(sender.doubleValue)
             }
+        }
+        func finish() {
+            guard let value=pendingValue else{return}
+            guard owner==parent.navigation.dragOwner?() else{pendingValue=nil;updates.cancel();return}
+            updates.flush()
+            pendingValue=nil
+            if field != nil,parent.navigation.updateDraft != nil {
+                parent.navigation.finishDraft?()
+            } else {parent.onAdjust(value)}
         }
     }
     func makeCoordinator()->Coordinator { Coordinator(self) }
     func makeNSView(context:Context)->SelectableNSSlider {
         let slider=SelectableNSSlider(value:value,minValue:range.lowerBound,maxValue:range.upperBound,target:context.coordinator,action:#selector(Coordinator.changed(_:)))
         slider.isContinuous=true;slider.controlSize = .small;slider.focusRingType = .none;slider.setPalette(for:title,hueSector:hueSector);slider.didSelect=onSelect
-        slider.didFinishTracking = {[weak coordinator=context.coordinator] in coordinator?.updates.flush()}
+        slider.didFinishTracking = {[weak coordinator=context.coordinator] in coordinator?.finish()}
         navigation.nativeRegions.register(title,view:slider)
         return slider
     }
@@ -1921,6 +2062,7 @@ struct Knob: View {
     @EnvironmentObject var navigation:SliderNavigation
     let title: String
     @Binding var value: Double
+    var liveEdit:SliderDraftField?=nil
     let range: ClosedRange<Double>
     var multiplier = 100.0
     var suffix = "%"
@@ -1959,7 +2101,9 @@ struct Knob: View {
                     .accessibilityLabel(title+" value")
                 if !suffix.isEmpty {Text(suffix).font(.caption2).foregroundStyle(.secondary)}
             }
-            ContinuousSlider(value:$value,range:range,title:title,hueSector:hueSector,navigation:navigation,onSelect:{navigation.selectForClick(title)},onAdjust:{navigation.adjust(title,to:$0)}).frame(height:18).accessibilityLabel(title)
+            ContinuousSlider(value:$value,range:range,title:title,hueSector:hueSector,navigation:navigation,onSelect:{navigation.selectForClick(title)},onAdjust:{navigation.adjust(title,to:$0)},liveEdit:liveEdit,onDragReadout:{next in
+                if !editing {let text=String(format:wholeUnits ? "%.0f":"%.2f",next*multiplier);if draft != text {draft=text}}
+            }).frame(height:18).accessibilityLabel(title)
         }
         .padding(5)
         .background(navigation.selected==title ? navigation.selectionColor.opacity(0.10):Color.clear,in:RoundedRectangle(cornerRadius:6))
@@ -2075,7 +2219,7 @@ struct ContentView: View {
         return (response?["original_image"] as? Data).flatMap{NSImage(data:$0)}
     })
     @StateObject private var navigation=SliderNavigation()
-    @StateObject private var scopeStore=ScopeStore()
+    @State private var scopeStore=ScopeStore()
     @AppStorage("photoScopeMode") private var scopeMode:PhotoScopeMode = .vectorscope
     @State private var hueSector=0
     @State private var cropSession=CropDraftSession()
@@ -2182,9 +2326,13 @@ struct ContentView: View {
                  guard let referencePhoto=referencePhoto,let m=m else{return false}
                  return referencePhoto.activeOwner==m.filmstrip.selectedID && referencePhoto.photo != nil && !m.cropEditing && (m.imageFullscreen || !referencePhoto.isVisible)
              })
+             navigation.dragOwner={[weak m] in m?.filmstrip.selectedID}
+             navigation.updateDraft={[weak m] field,value in m?.updateSliderDraft(field,value:value)}
+             navigation.finishDraft={[weak m] in m?.finishSliderDraft()}
+             m.onDragScope={[weak scopeStore] input in scopeStore?.setDragInput(input)}
              m.installHistoryMonitor();navigation.install();updateOutputNavigation()
          }
-         .onDisappear { m.cropApplyAction=nil;m.removeSpaceMonitor();m.removeHistoryMonitor();navigation.remove() }
+         .onDisappear { m.finishSliderDraft();m.onDragScope=nil;m.cropApplyAction=nil;m.removeSpaceMonitor();m.removeHistoryMonitor();navigation.remove() }
          .alert("Storage Saver Studio",isPresented:Binding(get:{m.error != nil},set:{if !$0 {m.error=nil}})) { Button("OK"){m.error=nil} } message:{Text(m.error ?? "")}
     }
     func selectSidebar(_ mode:SidebarMode) {
@@ -2349,7 +2497,7 @@ struct ContentView: View {
             VStack(spacing:0) {
                 scopeHeader
                 if scopeMode != .none {
-                    PhotoScopePlot(mode:scopeMode,input:m.scopeInput,hasPhoto:m.filmstrip.selectedID != nil,store:scopeStore)
+                    PhotoScopePlot(mode:scopeMode,input:m.scopeInput,hasPhoto:m.filmstrip.selectedID != nil,store:scopeStore,isComparing:m.showsOriginal)
                         .frame(height:plotHeight)
                         .padding(.horizontal,ScopePanelLayout.horizontalInset).padding(.bottom,8)
                 }
@@ -2407,7 +2555,7 @@ struct ContentView: View {
                                     .help("Native slider only. No adjustments, rendering, encoding or settings updates.")
                             }
                             section("LIGHT · RELATIVE OFFSETS", "sun.max") {
-                                Knob(title:"Exposure",value:$m.controls.exposure,range:-2...2,multiplier:1,suffix:" EV")
+                                Knob(title:"Exposure",value:$m.controls.exposure,liveEdit:.controls(\.exposure),range:-2...2,multiplier:1,suffix:" EV")
                                 Knob(title:"Auto Exposure target",value:$m.autoExposureTarget,range:0.005...0.25,defaultValue:0.0325)
                                     .help("Target median RAW luminance. Lower values preserve a darker look; click Auto Exposure to meter using this target.")
                                 Knob(title:"Auto Exposure highlight ceiling",value:$m.autoExposureHighlightCeiling,range:0.8...1.5,defaultValue:1.2)
@@ -2420,15 +2568,15 @@ struct ContentView: View {
                                 }
                                 if let metering=m.exposureMeterMessage {Text(metering).font(.caption2).foregroundStyle(.secondary)}
 
-                                Knob(title:"Contrast",value:$m.controls.contrast,range:-0.5...0.5)
-                                Knob(title:"Highlights",value:$m.controls.highlights,range:-1.5...1.5,multiplier:1,suffix:" EV")
-                                Knob(title:"Shadows",value:$m.controls.shadows,range:-1.5...1.5,multiplier:1,suffix:" EV")
+                                Knob(title:"Contrast",value:$m.controls.contrast,liveEdit:.controls(\.contrast),range:-0.5...0.5)
+                                Knob(title:"Highlights",value:$m.controls.highlights,liveEdit:.controls(\.highlights),range:-1.5...1.5,multiplier:1,suffix:" EV")
+                                Knob(title:"Shadows",value:$m.controls.shadows,liveEdit:.controls(\.shadows),range:-1.5...1.5,multiplier:1,suffix:" EV")
                             }
                             section("COLOR", "paintpalette") {
-                                Knob(title:"Saturation",value:$m.controls.saturation,range:0...0.8,defaultValue:Controls().saturation)
-                                Knob(title:"Vibrance",value:$m.controls.vibrance,range:0...1.5,defaultValue:Controls().vibrance)
-                                Knob(title:"Warmth offset",value:$m.controls.warmth,range:-1...1)
-                                Knob(title:"Tint offset",value:$m.controls.tint,range:-1...1)
+                                Knob(title:"Saturation",value:$m.controls.saturation,liveEdit:.controls(\.saturation),range:0...0.8,defaultValue:Controls().saturation)
+                                Knob(title:"Vibrance",value:$m.controls.vibrance,liveEdit:.controls(\.vibrance),range:0...1.5,defaultValue:Controls().vibrance)
+                                Knob(title:"Warmth offset",value:$m.controls.warmth,liveEdit:.controls(\.warmth),range:-1...1)
+                                Knob(title:"Tint offset",value:$m.controls.tint,liveEdit:.controls(\.tint),range:-1...1)
                             }
                             advancedControls
                         }
@@ -2677,21 +2825,21 @@ struct ContentView: View {
             }.frame(height:ScopePanelLayout.headerHeight)
             if m.advanced.outputIsHDR {
                 section("HDR MAPPING","sun.horizon") {
-                    Knob(title:"Highlight boost",value:$m.controls.hdr,range:0.1...1.8,defaultValue:1)
-                    Knob(title:"Maximum headroom",value:$m.advanced.headroom,range:1.1...8,multiplier:1,suffix:"×",defaultValue:4)
-                    Knob(title:"RAW scene scale",value:$m.advanced.sceneScale,range:1...8,multiplier:1,suffix:"×",defaultValue:4)
-                    Knob(title:"Highlight threshold",value:$m.advanced.threshold,range:0.05...2,multiplier:1,suffix:"",defaultValue:0.65)
-                    Knob(title:"Transition width",value:$m.advanced.transition,range:0.05...2,multiplier:1,suffix:"",defaultValue:0.35)
+                    Knob(title:"Highlight boost",value:$m.controls.hdr,liveEdit:.controls(\.hdr),range:0.1...1.8,defaultValue:1)
+                    Knob(title:"Maximum headroom",value:$m.advanced.headroom,liveEdit:.advanced(\.headroom),range:1.1...8,multiplier:1,suffix:"×",defaultValue:4)
+                    Knob(title:"RAW scene scale",value:$m.advanced.sceneScale,liveEdit:.advanced(\.sceneScale),range:1...8,multiplier:1,suffix:"×",defaultValue:4)
+                    Knob(title:"Highlight threshold",value:$m.advanced.threshold,liveEdit:.advanced(\.threshold),range:0.05...2,multiplier:1,suffix:"",defaultValue:0.65)
+                    Knob(title:"Transition width",value:$m.advanced.transition,liveEdit:.advanced(\.transition),range:0.05...2,multiplier:1,suffix:"",defaultValue:0.35)
                 }
                 section("GAIN MAP ENCODING","slider.horizontal.3") {
                     Picker("Ultra HDR preset",selection:$m.advanced.encoderPreset) {
                         Text("Realtime").tag(0);Text("Best quality").tag(1)
                     }.focusEffectDisabled()
                     Toggle("RGB gain map",isOn:$m.advanced.multiChannel).focusEffectDisabled()
-                    Knob(title:"Target display peak",value:$m.advanced.displayNits,range:203...10000,multiplier:1,suffix:" nits",defaultValue:812)
-                    Knob(title:"Gain map downsample",value:$m.advanced.mapScale,range:1...128,multiplier:1,suffix:"×",defaultValue:4)
-                    Knob(title:"Gain map quality",value:$m.advanced.mapQuality,range:0...100,multiplier:1,suffix:"",defaultValue:85)
-                    Knob(title:"Gain map gamma",value:$m.advanced.mapGamma,range:0.01...10,multiplier:1,suffix:"",defaultValue:1)
+                    Knob(title:"Target display peak",value:$m.advanced.displayNits,liveEdit:.advanced(\.displayNits),range:203...10000,multiplier:1,suffix:" nits",defaultValue:812)
+                    Knob(title:"Gain map downsample",value:$m.advanced.mapScale,liveEdit:.advanced(\.mapScale),range:1...128,multiplier:1,suffix:"×",defaultValue:4)
+                    Knob(title:"Gain map quality",value:$m.advanced.mapQuality,liveEdit:.advanced(\.mapQuality),range:0...100,multiplier:1,suffix:"",defaultValue:85)
+                    Knob(title:"Gain map gamma",value:$m.advanced.mapGamma,liveEdit:.advanced(\.mapGamma),range:0.01...10,multiplier:1,suffix:"",defaultValue:1)
                 }
                 section("CONTENT BOOST","sun.max") {
                     HStack {
@@ -2761,9 +2909,9 @@ struct ContentView: View {
         Group {
             section("LEARNED BASELINE", "chart.xyaxis.line") {
                 Text(m.advanced.isDefault ? "Default: identity tone curve and zero RGB regression." : "Exact V1 curve + RGB regression. These are applied before your Basic adjustments.").font(.caption).foregroundStyle(.secondary)
-                Knob(title:"Tone curve strength",value:$m.advanced.toneStrength,range:0...1.5,defaultValue:1)
-                Knob(title:"RGB transform strength",value:$m.advanced.colorStrength,range:0...2,defaultValue:1)
-                Knob(title:"RGB residual limit",value:$m.advanced.residualLimit,range:0...0.5,defaultValue:0.18)
+                Knob(title:"Tone curve strength",value:$m.advanced.toneStrength,liveEdit:.advanced(\.toneStrength),range:0...1.5,defaultValue:1)
+                Knob(title:"RGB transform strength",value:$m.advanced.colorStrength,liveEdit:.advanced(\.colorStrength),range:0...2,defaultValue:1)
+                Knob(title:"RGB residual limit",value:$m.advanced.residualLimit,liveEdit:.advanced(\.residualLimit),range:0...0.5,defaultValue:0.18)
                 Button("Restore active curve & matrix") {
                     if m.advanced.isDefault {
                         m.advanced.defaultToneIn=nil;m.advanced.defaultToneOut=nil;m.advanced.defaultCoefficients=nil;m.advanced.defaultToneBezier=nil
@@ -2789,18 +2937,18 @@ struct ContentView: View {
                     Text("Off").tag(0);Text("Light").tag(1);Text("Full").tag(2)
                 }.focusEffectDisabled()
                 Toggle("Auto brightness",isOn:$m.advanced.autoBright).focusEffectDisabled()
-                Knob(title:"RAW exposure",value:$m.advanced.rawEV,range:-2...3,multiplier:1,suffix:" EV")
+                Knob(title:"RAW exposure",value:$m.advanced.rawEV,liveEdit:.advanced(\.rawEV),range:-2...3,multiplier:1,suffix:" EV")
                 Button {m.meterExposure(rawStage:true)} label:{Label("RAW Auto Exposure",systemImage:"wand.and.stars")}
                     .controlSize(.small).focusEffectDisabled().disabled(!m.canMeterExposure)
                     .help("Meter with RAW exposure reset to zero and apply the calibrated absolute correction during RAW development. Creative Exposure is not changed.")
                 if let message=m.rawExposureMeterMessage {Text(message).font(.caption2).foregroundStyle(.secondary)}
                 Text("Uses the Auto Exposure target and highlight ceiling above. For comparison, set creative Exposure to zero to avoid applying both corrections.").font(.caption2).foregroundStyle(.secondary)
-                Knob(title:"Preserve highlights",value:$m.advanced.rawPreserve,range:0...1)
-                Knob(title:"Maximum adjustment",value:$m.advanced.rawMaximum,range:0...1,defaultValue:0.75)
-                Knob(title:"Wavelet noise threshold",value:$m.advanced.noise,range:0...1000,multiplier:1,suffix:"")
-                Knob(title:"Median filter passes",value:$m.advanced.median,range:0...5,multiplier:1,suffix:"")
-                Knob(title:"Red CA scale",value:$m.advanced.caRed,range:0.98...1.02,multiplier:1000,suffix:"‰",defaultValue:1)
-                Knob(title:"Blue CA scale",value:$m.advanced.caBlue,range:0.98...1.02,multiplier:1000,suffix:"‰",defaultValue:1)
+                Knob(title:"Preserve highlights",value:$m.advanced.rawPreserve,liveEdit:.advanced(\.rawPreserve),range:0...1)
+                Knob(title:"Maximum adjustment",value:$m.advanced.rawMaximum,liveEdit:.advanced(\.rawMaximum),range:0...1,defaultValue:0.75)
+                Knob(title:"Wavelet noise threshold",value:$m.advanced.noise,liveEdit:.advanced(\.noise),range:0...1000,multiplier:1,suffix:"")
+                Knob(title:"Median filter passes",value:$m.advanced.median,liveEdit:.advanced(\.median),range:0...5,multiplier:1,suffix:"")
+                Knob(title:"Red CA scale",value:$m.advanced.caRed,liveEdit:.advanced(\.caRed),range:0.98...1.02,multiplier:1000,suffix:"‰",defaultValue:1)
+                Knob(title:"Blue CA scale",value:$m.advanced.caBlue,liveEdit:.advanced(\.caBlue),range:0.98...1.02,multiplier:1000,suffix:"‰",defaultValue:1)
             }
             }
             section("INDIVIDUAL COLOR RANGES", "paintpalette") {
@@ -2811,9 +2959,9 @@ struct ContentView: View {
                     navigation.register("Hue luminance",value:$m.advanced.hueLuminance[v],range:-0.25...0.25,step:0.01)
                     navigation.register("Hue rotation",value:$m.advanced.hueShift[v],range:-60...60,step:0.01)
                 }
-                Knob(title:"Hue saturation",value:$m.advanced.hueSaturation[hueSector],range:-1...2,hueSector:hueSector)
-                Knob(title:"Hue luminance",value:$m.advanced.hueLuminance[hueSector],range:-0.25...0.25,hueSector:hueSector)
-                Knob(title:"Hue rotation",value:$m.advanced.hueShift[hueSector],range:-60...60,multiplier:1,suffix:"°",hueSector:hueSector)
+                Knob(title:"Hue saturation",value:$m.advanced.hueSaturation[hueSector],liveEdit:.advanced(\.hueSaturation[hueSector]),range:-1...2,hueSector:hueSector)
+                Knob(title:"Hue luminance",value:$m.advanced.hueLuminance[hueSector],liveEdit:.advanced(\.hueLuminance[hueSector]),range:-0.25...0.25,hueSector:hueSector)
+                Knob(title:"Hue rotation",value:$m.advanced.hueShift[hueSector],liveEdit:.advanced(\.hueShift[hueSector]),range:-60...60,multiplier:1,suffix:"°",hueSector:hueSector)
                 Button("Reset all hue sectors") {
                     m.advanced.hueSaturation=Array(repeating:0,count:12)
                     m.advanced.hueLuminance=Array(repeating:0,count:12)
@@ -2821,8 +2969,8 @@ struct ContentView: View {
                 }.controlSize(.small).focusEffectDisabled()
             }
             section("DETAIL", "viewfinder") {
-                Knob(title:"Sharpen",value:$m.advanced.sharpen,range:0...2)
-                Knob(title:"Smoothing",value:$m.advanced.smooth,range:0...1)
+                Knob(title:"Sharpen",value:$m.advanced.sharpen,liveEdit:.advanced(\.sharpen),range:0...2)
+                Knob(title:"Smoothing",value:$m.advanced.smooth,liveEdit:.advanced(\.smooth),range:0...1)
             }
             section("EXPORT · TEST ONLY", "square.and.arrow.down") {
                 Text("Choose JPEG or HEIC, resolution, quality and chroma in the top bar; edit HDR with the HDR sidebar button. Preview uses the actual selected encoder at 1440px.").font(.caption).foregroundStyle(.secondary)
