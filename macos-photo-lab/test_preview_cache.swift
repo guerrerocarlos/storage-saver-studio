@@ -38,6 +38,17 @@ import CoreGraphics
         direct.data=Data([5]);cache.store(direct,for:pending)
         for _ in 0..<3 {cache.store(direct,for:UUID())}
         precondition(cache.matching(pending,key:3)?.data==Data([5]) && cache.latest(pending)?.display==nil)
+        var bounded=PreviewCache<Int>(maxBytes:12,maxPhotos:2)
+        bounded.pin(a)
+        bounded.storeOriginal(.init(data:Data(repeating:0,count:8),width:2,height:2),for:a)
+        bounded.store(render(1,1),for:b)
+        let c=UUID()
+        bounded.storeOriginal(.init(data:Data(repeating:0,count:4),width:2,height:2),for:c)
+        precondition(bounded.residentPhotos==2 && bounded.residentBytes==12 && bounded.original(a) != nil && bounded.latest(b)==nil)
+        var miniature=ThumbnailResidencyBudget(limit:10)
+        miniature.touch(a);miniature.touch(b);miniature.touch(c)
+        precondition(miniature.evictions(costs:[a:5,b:5,c:5],protected:[a])==[b])
+        print("Bounded miniature and full preview cache budgets verified")
         print("Per-photo cache reuse, edit invalidation, original preservation and source isolation verified")
     }
 }

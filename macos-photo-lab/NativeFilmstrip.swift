@@ -15,16 +15,17 @@ struct FilmstripPresentationItem:Equatable {
     let disposition:PhotoDisposition
     let selected:Bool
     let active:Bool
+    var aspect:CGFloat?=nil
 
     static func ==(a:Self,b:Self)->Bool {
         a.id==b.id && a.source==b.source && a.name==b.name && a.original===b.original &&
         a.preview===b.preview && a.exported==b.exported && a.phase==b.phase &&
-        a.rendered==b.rendered && a.disposition==b.disposition && a.selected==b.selected && a.active==b.active
+        a.rendered==b.rendered && a.disposition==b.disposition && a.selected==b.selected && a.active==b.active && a.aspect==b.aspect
     }
     var normal:NSImage? {preview ?? (rendered ? nil:original)}
     func imageWidth(height:CGFloat)->CGFloat {
         let size=(original ?? normal)?.size ?? NSSize(width:3,height:2)
-        return max(32,min(height*3,height*size.width/max(1,size.height)))
+        return max(32,min(height*3,height*(aspect ?? size.width/max(1,size.height))))
     }
     var accessibleTitle:String {
         var title=name+(exported ? ", exported":", queued")
@@ -127,6 +128,13 @@ final class FilmstripNativeCell:NSView {
         hovering=active;updatePicture()
     }
     func clearHover() {setHovered(false)}
+    override func prepareForReuse() {
+        super.prepareForReuse()
+        hovering=false;item=nil;picture.image=nil;mark.image=nil
+        caption.stringValue="";toolTip=nil
+    }
+    override func resetCursorRects() {addCursorRect(bounds,cursor:.pointingHand)}
+
     override func mouseDown(with event:NSEvent) {
         guard let item=item else{return}
         if event.modifierFlags.contains(.command) {
@@ -183,6 +191,8 @@ final class NativeFilmstripView:NSScrollView {
     var onSelect:((UUID,Bool)->Void)?
     var onReveal:((URL)->Void)?
     var onScrollActivity:((Bool)->Void)?
+    var onPrefetch:(([UUID])->Void)?
+    private var prefetched:[UUID]=[]
     var onDrop:(([URL])->Bool)?
     var onDropTargeted:((Bool)->Void)?
     var mountedCount:Int {cells.count}
@@ -352,7 +362,7 @@ final class NativeFilmstripView:NSScrollView {
         var indices=Set<Int>(),i=low
         while i<frames.count && frames[i].minX<=visible.maxX {indices.insert(i);i+=1}
         for index in Array(cells.keys) where !indices.contains(index) {
-            if let cell=cells.removeValue(forKey:index) {if hoveredCell===cell {hoveredCell=nil};cell.clearHover();cell.removeFromSuperview();recycled.append(cell)}
+            if let cell=cells.removeValue(forKey:index) {if hoveredCell===cell {hoveredCell=nil};cell.prepareForReuse();cell.removeFromSuperview();recycled.append(cell)}
         }
         for index in indices {
             let cell:FilmstripNativeCell
@@ -373,6 +383,20 @@ final class NativeFilmstripView:NSScrollView {
             cell.update(items[index],height:height)
         }
         if recycled.count>24 {recycled.removeFirst(recycled.count-24)}
+        // Prefetch one viewport on either side, prioritized by distance
+        // from the current visible center. Do not mount these extra cells.
+        let prefetch=contentView.bounds.insetBy(dx:-contentSize.width,dy:0)
+        low=0;high=frames.count
+        while low<high {
+            let mid=(low+high)/2
+            if frames[mid].maxX<prefetch.minX {low=mid+1}else{high=mid}
+        }
+        var nearby:[Int]=[];i=low
+        while i<frames.count && frames[i].minX<=prefetch.maxX {nearby.append(i);i+=1}
+        let midpoint=contentView.bounds.midX
+        let ids=nearby.sorted{abs(frames[$0].midX-midpoint)<abs(frames[$1].midX-midpoint)}.map{items[$0].id}
+        if ids != prefetched {prefetched=ids;onPrefetch?(ids)}
+
     }
     func beginScrolling() {
         cancelCentering()
@@ -421,6 +445,7 @@ struct NativeFilmstrip: NSViewRepresentable,Equatable {
     let activeID:UUID?
     let onSelect:(UUID,Bool)->Void
     let onScrollActivity:(Bool)->Void
+    let onPrefetch:([UUID])->Void
     let onDrop:([URL])->Bool
     let onDropTargeted:(Bool)->Void
     let regions:SliderHitRegions
@@ -429,14 +454,14 @@ struct NativeFilmstrip: NSViewRepresentable,Equatable {
         let view=NativeFilmstripView(frame:.zero)
         view.onSelect=onSelect
         view.onReveal={NSWorkspace.shared.activateFileViewerSelecting([$0])}
-        view.onScrollActivity=onScrollActivity
+        view.onScrollActivity=onScrollActivity;view.onPrefetch=onPrefetch
         view.onDrop=onDrop;view.onDropTargeted=onDropTargeted
         regions.register("Filmstrip",view:view)
         view.apply(items,height:height,active:activeID)
         return view
     }
     func updateNSView(_ view:NativeFilmstripView,context:Context) {
-        view.onSelect=onSelect;view.onScrollActivity=onScrollActivity
+        view.onSelect=onSelect;view.onScrollActivity=onScrollActivity;view.onPrefetch=onPrefetch
         view.onDrop=onDrop;view.onDropTargeted=onDropTargeted
         regions.register("Filmstrip",view:view)
         view.apply(items,height:height,active:activeID)

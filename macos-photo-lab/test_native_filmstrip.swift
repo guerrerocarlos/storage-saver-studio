@@ -14,12 +14,15 @@ import AppKit
         }
         var items=(0..<500).map{item($0)}
         var activity:[Bool]=[],selection:[UUID]=[],revealed:[URL]=[]
+        var prefetched:[UUID]=[]
+        view.onPrefetch={prefetched=$0}
         view.onScrollActivity={activity.append($0)}
         view.onSelect={id,_ in selection.append(id)}
         view.onReveal={revealed.append($0)}
         view.apply(items,height:128,active:nil)
         window.layoutIfNeeded()
         precondition(view.mountedCount<15 && view.mountedCount>0,"Virtualize a long carousel")
+        precondition(prefetched.contains(items[0].id) && prefetched.count<20 && !prefetched.contains(items[200].id))
         // Real AppKit scroll-wheel delivery works with the scrollbar hidden.
         let wheel=CGEvent(scrollWheelEvent2Source:nil,units:.pixel,wheelCount:2,wheel1:0,wheel2:-120,wheel3:0)!
         view.scrollWheel(with:NSEvent(cgEvent:wheel)!)
@@ -32,6 +35,7 @@ import AppKit
         view.beginScrolling()
         view.contentView.scroll(to:origin);view.reflectScrolledClipView(view.contentView)
         precondition(abs(view.contentView.bounds.minX-origin.x)<1 && view.mountedCount<15)
+        precondition(!prefetched.contains(items[0].id) && prefetched.count<20)
         let before=view.displayedItems[2]
         items[2]=item(2,id:before.id,preview:NSImage(size:image.size))
         view.apply(items,height:128,active:nil)
@@ -88,6 +92,10 @@ import AppKit
             timestamp:0,windowNumber:window.windowNumber,context:nil,eventNumber:1,clickCount:2,pressure:1)!
         cell.mouseDown(with:click)
         precondition(revealed==[items[200].source] && selection==[id])
+        cell.prepareForReuse()
+        precondition(cell.photoID==nil && cell.displayedImage==nil)
+        var evicted=item(501);evicted.aspect=0.75
+        precondition(evicted.imageWidth(height:128)==96)
         var clock=FilmstripCenteringClock()
         let first=clock.advance(now:1)
         let delayed=clock.advance(now:10)

@@ -49,6 +49,11 @@ final class NativePixels {
     }
 }
 
+struct CarouselRaster {
+    let image:CGImage
+    let original:CGImage?
+}
+
 struct LiveDisplayFrame {
     let image:CGImage
     let sdr:CGImage
@@ -165,17 +170,25 @@ enum NativePipeline {
         guard CGImageDestinationFinalize(dest) else{throw nativeFailure("Cannot encode original")}
         return output as Data
     }
+    static func thumbnailBitmap(_ url:URL,options:[String:Any])throws->CGImage {
+        let source:CGImageSource?
+        if isJPEGSource(url) {source=CGImageSourceCreateWithURL(url as CFURL,nil)}
+        else if let embedded=try? data(url.path.withCString{pl_thumbnail($0)}) {
+            source=CGImageSourceCreateWithData(embedded as CFData,nil)
+        } else {source=nil}
+        if let source=source,let image=CGImageSourceCreateThumbnailAtIndex(source,0,[
+            kCGImageSourceCreateThumbnailFromImageAlways:true,kCGImageSourceCreateThumbnailWithTransform:true,
+            kCGImageSourceThumbnailMaxPixelSize:384,kCGImageSourceShouldCacheImmediately:true,
+            kCGImageSourceDecodeRequest:kCGImageSourceDecodeToSDR] as CFDictionary) {return image}
+        return try bitmap(develop(url,options:options,edge:384).0,gammaEncode:true)
+    }
     static func thumbnail(_ url:URL,options:[String:Any])throws->Data {
-        if !isJPEGSource(url),let embedded=try? data(url.path.withCString{pl_thumbnail($0)}),
-           let src=CGImageSourceCreateWithData(embedded as CFData,nil),
-           let im=CGImageSourceCreateThumbnailAtIndex(src,0,[kCGImageSourceCreateThumbnailFromImageAlways:true,kCGImageSourceCreateThumbnailWithTransform:true,kCGImageSourceThumbnailMaxPixelSize:384] as CFDictionary) {
-            let out=NSMutableData()
-            if let dest=CGImageDestinationCreateWithData(out,UTType.png.identifier as CFString,1,nil) {
-                CGImageDestinationAddImage(dest,im,nil)
-                if CGImageDestinationFinalize(dest){return out as Data}
-            }
-        }
-        return try neutral(develop(url,options:options,edge:384).0)
+        let image=try thumbnailBitmap(url,options:options)
+        let out=NSMutableData()
+        guard let dest=CGImageDestinationCreateWithData(out,UTType.png.identifier as CFString,1,nil) else{throw nativeFailure("Cannot encode thumbnail")}
+        CGImageDestinationAddImage(dest,image,nil)
+        guard CGImageDestinationFinalize(dest) else{throw nativeFailure("Cannot encode thumbnail")}
+        return out as Data
     }
     /// Preserve capture facts and descriptive metadata, not properties that
     /// describe the source's pixel encoding, RAW layout or old edit geometry.
@@ -598,6 +611,24 @@ final class Worker {
         case "thumbnail":
             guard let url=url else{throw nativeFailure("Open a RAW photo first")}
             return ["image":try NativePipeline.thumbnail(url,options:dictionary(q,"raw_options"))]
+        case "thumbnail_bitmap":
+            guard let url=url else{throw nativeFailure("Open a photo first")}
+            return ["raster":CarouselRaster(image:try NativePipeline.thumbnailBitmap(url,options:dictionary(q,"raw_options")),original:nil)]
+        case "filmstrip_thumbnail":
+            guard let url=url else{throw nativeFailure("Open a photo first")}
+            // A display-only miniature needs neither output encoding, an
+            // HDR reconstruction, nor a 1440px original/comparison proxy.
+            let crop=CropSettings(dictionary:dictionary(preset,"crop"))
+            let options=NativePipeline.isJPEGSource(url) ? [:]:dictionary(preset,"raw_options")
+            let (developed,w,h)=try NativePipeline.develop(url,options:options,edge:crop.isIdentity ? 384:0)
+            let sample=try NativePipeline.cropSample(developed,crop:crop,edge:384)
+            let styled=try style(raw:sample,preset:preset,cache:false)
+            let (cw,ch)=crop.nativeDimensions(width:w,height:h)
+            let (tw,th)=NativePipeline.target(cw,ch,options:dictionary(preset,"export_options"))
+            let (pw,ph)=NativePipeline.fit(styled.width,styled.height,boxWidth:min(384,tw),boxHeight:min(384,th))
+            let image=try NativePipeline.bitmap(styled.resized(pw,ph))
+            let original=q["include_original"] as? Bool==true ? try? NativePipeline.thumbnailBitmap(url,options:dictionary(q,"original_options")):nil
+            return ["raster":CarouselRaster(image:image,original:original)]
         case "crop_preview":
             guard let url=url else{throw nativeFailure("Open a RAW photo first")}
             _=try ensure(url,preset:preset,edge:1440)

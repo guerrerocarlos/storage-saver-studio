@@ -2,6 +2,21 @@ import AppKit
 import SwiftUI
 import QuartzCore
 
+private struct PointingCursorModifier:ViewModifier {
+    @Environment(\.isEnabled) private var enabled
+    var allowed:Bool
+    func body(content:Content)->some View {
+        content.onHover { hovered in
+            if hovered && enabled && allowed {NSCursor.pointingHand.set()}
+            else if !hovered {NSCursor.arrow.set()}
+        }
+    }
+}
+extension View {
+    func pointingCursor(allowed:Bool=true)->some View {modifier(PointingCursorModifier(allowed:allowed))}
+}
+
+
 /// Pointer-held comparison control. Gesture state resets on release or
 /// cancellation even when the pointer leaves the button.
 struct EyeHoldButton:View {
@@ -16,7 +31,7 @@ struct EyeHoldButton:View {
             .opacity(enabled ? 1:0.35)
             .contentShape(Capsule())
             .gesture(DragGesture(minimumDistance:0).updating($pressed){_,state,_ in state=true})
-            .allowsHitTesting(enabled)
+            .allowsHitTesting(enabled).pointingCursor(allowed:enabled)
             .onChange(of:pressed){_,value in onHold(value && enabled)}
             .onChange(of:enabled){_,value in if !value {onHold(false)}}
             .onDisappear{onHold(false)}
@@ -116,27 +131,27 @@ struct CropEditorView:View {
         HStack(spacing:5) {
             Picker("Aspect",selection:$aspect) {
                 ForEach(Aspect.allCases){choice in Text(choice.rawValue).tag(choice)}
-            }.labelsHidden().frame(width:92).focusEffectDisabled()
+            }.labelsHidden().frame(width:92).focusEffectDisabled().pointingCursor()
              .help("Crop aspect ratio")
-            Button {rotate(-1)} label:{Image(systemName:"rotate.left")}.help("Rotate 90° left")
-            Button {rotate(1)} label:{Image(systemName:"rotate.right")}.help("Rotate 90° right")
+            Button {rotate(-1)} label:{Image(systemName:"rotate.left")}.pointingCursor().help("Rotate 90° left")
+            Button {rotate(1)} label:{Image(systemName:"rotate.right")}.pointingCursor().help("Rotate 90° right")
         }.controlSize(.small).focusEffectDisabled().fixedSize()
     }
     private var straightenControls:some View {
         HStack(spacing:6) {
             Text("Straighten").font(.caption)
             Slider(value:$crop.angle,in:-45...45,onEditingChanged:{rotating=$0})
-                .frame(width:145).focusEffectDisabled()
+                .frame(width:145).focusEffectDisabled().pointingCursor()
                 .accessibilityLabel("Straighten angle")
             Text(String(format:"%+.1f°",crop.angle)).font(.caption.monospacedDigit()).frame(width:52,alignment:.trailing)
-            Toggle("Grid",isOn:$grid).toggleStyle(.switch).controlSize(.small).focusEffectDisabled()
+            Toggle("Grid",isOn:$grid).toggleStyle(.switch).controlSize(.small).focusEffectDisabled().pointingCursor()
         }.fixedSize()
     }
     private var actionControls:some View {
         HStack(spacing:5) {
-            Button("Reset"){crop = .identity;aspect = .current}
-            Button("Cancel",action:onCancel)
-            Button("Apply",action:onApply).buttonStyle(.borderedProminent)
+            Button("Reset"){crop = .identity;aspect = .current}.pointingCursor()
+            Button("Cancel",action:onCancel).pointingCursor()
+            Button("Apply",action:onApply).buttonStyle(.borderedProminent).pointingCursor()
         }.controlSize(.small).focusEffectDisabled().fixedSize()
     }
     var body:some View {

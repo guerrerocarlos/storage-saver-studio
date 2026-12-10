@@ -248,6 +248,12 @@ import Darwin
             precondition(loaded["original_image"] is Data && loaded["width"] as? Int==320)
             let preview=try worker.request(["op":"preview","path":jpegSource.path,"advanced":jpegAdvanced.dictionary,"settings":Controls().dictionary])
             precondition(preview["development_cached"] as? Bool==true && preview["preview_format"] as? String=="jpeg_sdr")
+            let miniature=try worker.request(["op":"filmstrip_thumbnail","path":jpegSource.path,"advanced":jpegAdvanced.dictionary,"settings":Controls().dictionary,"include_original":true])
+            let mini=miniature["raster"] as! CarouselRaster
+            precondition(mini.image.width<=384 && mini.image.height<=384 && mini.original != nil)
+            precondition(miniature["image"]==nil && miniature["encode_preview"]==nil && miniature["encode_ms"]==nil)
+            let originalThumbnail=try worker.request(["op":"thumbnail_bitmap","path":jpegSource.path])
+            precondition((originalThumbnail["raster"] as? CarouselRaster)?.image.width==320 && originalThumbnail["image"]==nil)
             let live=try worker.request(["op":"live_preview","path":jpegSource.path,"advanced":jpegAdvanced.dictionary,"settings":Controls().dictionary])
             let display=live["display"] as! LiveDisplayFrame
             precondition(display.image.width==320 && display.image.height==240 && live["image"]==nil && live["encode_ms"]==nil)

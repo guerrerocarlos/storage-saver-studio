@@ -10,7 +10,7 @@ struct AuxiliaryMapButton:View {
     var body:some View {
         Group {
             if let source,!kinds.isEmpty {
-                Button {shown.toggle()} label:{Image(systemName:"square.3.layers.3d").padding(.horizontal,8).frame(height:28)}
+                Button {shown.toggle()} label:{Image(systemName:"square.3.layers.3d").padding(.horizontal,8).frame(height:28)}.pointingCursor()
                     .buttonStyle(.plain).help("Embedded auxiliary maps")
                     .popover(isPresented:$shown){AuxiliaryMapInspector(source:source,kinds:kinds,hdrStrength:$hdrStrength)}
             }
@@ -36,7 +36,7 @@ private struct AuxiliaryMapInspector:View {
     var body:some View {
         VStack(alignment:.leading,spacing:12) {
             Text("Embedded auxiliary maps").font(.headline)
-            Picker("Map",selection:$selected){ForEach(kinds){kind in Text(kind.title).tag(kind)}}
+            Picker("Map",selection:$selected){ForEach(kinds){kind in Text(kind.title).tag(kind)}}.pointingCursor()
             if let map,let cg=map.image() {
                 Group {
                     if invert {Image(decorative:cg,scale:1).resizable().scaledToFit().contrast(contrast).brightness(brightness).colorInvert()}
@@ -45,16 +45,16 @@ private struct AuxiliaryMapInspector:View {
                 Text("\(map.nativeWidth) × \(map.nativeHeight) · source map").font(.caption).foregroundStyle(.secondary)
             } else {Text("Loading map…").frame(height:180)}
             if selected == .hdr && calibrated {
-                HStack{Text("Export HDR strength");Slider(value:$hdrStrength,in:0...2);Text(hdrStrength,format:.number.precision(.fractionLength(2)))}
+                HStack{Text("Export HDR strength");Slider(value:$hdrStrength,in:0...2).pointingCursor();Text(hdrStrength,format:.number.precision(.fractionLength(2)))}
                 Text("HDR strength changes the exported image. The controls below change only the standalone map.").font(.caption)
             }
             if selected == .hdr && !calibrated {Text("The original has a gain map, but no usable HDR headroom. Keep the original container to preserve it.").font(.caption).foregroundStyle(.secondary)}
-            HStack{Text("Map brightness");Slider(value:$brightness,in:-1...1)}
-            HStack{Text("Map contrast");Slider(value:$contrast,in:0...3)}
-            HStack{Toggle("Invert",isOn:$invert);Spacer();Button("Reset"){brightness=0;contrast=1;invert=false}}
+            HStack{Text("Map brightness");Slider(value:$brightness,in:-1...1).pointingCursor()}
+            HStack{Text("Map contrast");Slider(value:$contrast,in:0...3).pointingCursor()}
+            HStack{Toggle("Invert",isOn:$invert).pointingCursor();Spacer();Button("Reset"){brightness=0;contrast=1;invert=false}.pointingCursor()}
             Text("Map edits can be saved separately as PNG; depth and portrait mattes are not reattached to compressed exports. The original is untouched.").font(.caption).foregroundStyle(.secondary)
-            Button("Save original container…"){saveOriginal()}
-            Button("Save adjusted map PNG"){save()}.disabled(map==nil)
+            Button("Save original container…"){saveOriginal()}.pointingCursor()
+            Button("Save adjusted map PNG"){save()}.pointingCursor().disabled(map==nil)
             if !message.isEmpty{Text(message).font(.caption)}
         }.padding(16).frame(width:380)
         .onAppear{if !kinds.contains(selected){selected=kinds.first ?? .hdr}}

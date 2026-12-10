@@ -145,6 +145,7 @@ final class SliderInputCoalescer {
 /// nested mouse-down tracking loop, which can postpone preview presentation
 /// until release when the already-selected slider is dragged.
 final class SelectableNSSlider:NSSlider {
+    override func resetCursorRects() {super.resetCursorRects();if isEnabled {addCursorRect(bounds,cursor:.pointingHand)}}
     override class var cellClass:AnyClass? {
         get {PhotoAdjustmentSliderCell.self}
         set {}

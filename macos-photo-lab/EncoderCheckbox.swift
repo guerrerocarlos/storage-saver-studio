@@ -1,5 +1,12 @@
 import AppKit
 import SwiftUI
+private final class PointingButton:NSButton {
+    override func resetCursorRects() {super.resetCursorRects();if isEnabled {addCursorRect(bounds,cursor:.pointingHand)}}
+}
+private final class PointingPopup:NSPopUpButton {
+    override func resetCursorRects() {super.resetCursorRects();if isEnabled {addCursorRect(bounds,cursor:.pointingHand)}}
+}
+
 
 /// Compact native checkbox with an AppKit tooltip. The tooltip is attached
 /// directly to the control rather than relying on SwiftUI toolbar hit regions.
@@ -16,7 +23,7 @@ struct EncoderCheckbox:NSViewRepresentable {
     }
     func makeCoordinator()->Coordinator {Coordinator(self)}
     func makeNativeButton(target:AnyObject?,action:Selector?)->NSButton {
-        let button=NSButton(checkboxWithTitle:title,target:target,action:action)
+        let button=PointingButton(checkboxWithTitle:title,target:target,action:action)
         button.controlSize = .small
         button.font=NSFont.systemFont(ofSize:NSFont.smallSystemFontSize)
         button.focusRingType = .none
@@ -60,7 +67,7 @@ struct EncoderPopup<Value:Equatable>:NSViewRepresentable {
         }
     }
     func makeNativeButton(target:AnyObject?,action:Selector?)->NSPopUpButton {
-        let button=NSPopUpButton(frame:.zero,pullsDown:false)
+        let button=PointingPopup(frame:.zero,pullsDown:false)
         button.controlSize = .small
         button.font=NSFont.systemFont(ofSize:NSFont.smallSystemFontSize)
         button.focusRingType = .none

@@ -32,6 +32,28 @@ struct PreviewCache<Key:Equatable> {
         var sdrDisplay:CGImage?=nil
         var byteCost:Int {data.count+(display.map{$0.bytesPerRow*$0.height} ?? 0)+(sdrDisplay.map{$0.bytesPerRow*$0.height} ?? 0)}
     }
+    private let maxBytes:Int
+    private let maxPhotos:Int
+    init(maxBytes:Int=96*1024*1024,maxPhotos:Int=8) {self.maxBytes=maxBytes;self.maxPhotos=maxPhotos}
+    private var pinned:UUID?
+    private var recent:[UUID]=[]
+    mutating func pin(_ id:UUID?) {
+        pinned=id
+        if let id=id {touch(id)}
+        prune()
+    }
+    private mutating func touch(_ id:UUID) {recent.removeAll{$0==id};recent.append(id)}
+    var residentPhotos:Int {Set(originals.keys).union(renders.keys).count}
+    var residentBytes:Int {
+        originals.values.reduce(0){$0+$1.data.count} +
+            renders.values.reduce(0){$0+$1.byteCost+($1.comparison?.data.count ?? 0)}
+    }
+    private mutating func prune() {
+        while (residentPhotos>maxPhotos || residentBytes>maxBytes),
+              let candidate=recent.first(where:{$0 != pinned && (originals[$0] != nil || renders[$0] != nil)}) {
+            remove(candidate)
+        }
+    }
     private var originals:[UUID:Original]=[:]
     private var renders:[UUID:Render]=[:]
     func original(_ id:UUID)->Original? {originals[id]}
@@ -40,17 +62,41 @@ struct PreviewCache<Key:Equatable> {
         guard let render=renders[id],render.key==key,!render.data.isEmpty else{return nil}
         return render
     }
-    mutating func remove(_ id:UUID) {originals.removeValue(forKey:id);renders.removeValue(forKey:id);recentDisplays.removeAll{$0==id}}
-    mutating func storeOriginal(_ original:Original,for id:UUID) {originals[id]=original}
+    mutating func remove(_ id:UUID) {originals.removeValue(forKey:id);renders.removeValue(forKey:id);recentDisplays.removeAll{$0==id};recent.removeAll{$0==id}}
+    mutating func storeOriginal(_ original:Original,for id:UUID) {originals[id]=original;touch(id);prune()}
     private var recentDisplays:[UUID]=[]
     mutating func store(_ render:Render,for id:UUID) {
         renders[id]=render
+        touch(id)
         recentDisplays.removeAll{$0==id}
         if render.display != nil {recentDisplays.append(id)}
         while recentDisplays.count>3 {
-            let old=recentDisplays.removeFirst()
+            guard let i=recentDisplays.firstIndex(where:{$0 != pinned}) else{break}
+            let old=recentDisplays.remove(at:i)
             if renders[old]?.data.isEmpty == true {renders.removeValue(forKey:old)}
             else {renders[old]?.display=nil;renders[old]?.sdrDisplay=nil}
         }
+        prune()
+    }
+}
+
+/// Resident decoded miniature budget. Protect the active/nearby IDs;
+/// evict older offscreen images while keeping per-photo metadata.
+struct ThumbnailResidencyBudget {
+    let limit:Int
+    private var recent:[UUID]=[]
+    init(limit:Int=48*1024*1024) {self.limit=limit}
+    mutating func touch(_ id:UUID) {recent.removeAll{$0==id};recent.append(id)}
+    mutating func remove(_ id:UUID) {recent.removeAll{$0==id}}
+    mutating func evictions(costs:[UUID:Int],protected:Set<UUID>)->[UUID] {
+        recent=recent.filter{costs[$0] != nil}
+        let known=Set(recent)
+        let ordered=costs.keys.filter{!known.contains($0)}+recent
+        var total=costs.values.reduce(0,+),removed:[UUID]=[]
+        for id in ordered where total>limit && !protected.contains(id) {
+            total-=costs[id] ?? 0;removed.append(id)
+        }
+        for id in removed {remove(id)}
+        return removed
     }
 }
