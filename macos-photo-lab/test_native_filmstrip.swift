@@ -96,6 +96,12 @@ import AppKit
         saved.exportedURL=exportedURL
         precondition(saved != items[200],"Export target changes must reach mounted cells")
         cell.update(saved,height:128)
+        precondition(!cell.showsSavedBadge,"A preview or pending export is not saved")
+        let exported=FilmstripPresentationItem(id:id,source:saved.source,name:saved.name,original:saved.original,
+            preview:saved.preview,exported:true,phase:.complete,rendered:true,disposition:.unmarked,
+            selected:true,active:true,exportedURL:exportedURL)
+        cell.update(exported,height:128)
+        precondition(cell.showsSavedBadge,"Successful exports show the saved badge")
         for modifiers:NSEvent.ModifierFlags in [[],.command,.shift,[.shift,.command]] {
             let click=NSEvent.mouseEvent(with:.leftMouseDown,location:.zero,modifierFlags:modifiers,
                 timestamp:0,windowNumber:window.windowNumber,context:nil,eventNumber:1,clickCount:2,pressure:1)!
@@ -104,6 +110,7 @@ import AppKit
         precondition(revealed==[items[200].source,exportedURL,exportedURL,exportedURL] && selection==[id])
         // No saved file must never silently reveal the original.
         cell.update(items[200],height:128)
+        precondition(!cell.showsSavedBadge,"Recycled or unsaved photos must not show the saved badge")
         let missingExportClick=NSEvent.mouseEvent(with:.leftMouseDown,location:.zero,modifierFlags:.command,
             timestamp:0,windowNumber:window.windowNumber,context:nil,eventNumber:1,clickCount:2,pressure:1)!
         cell.mouseDown(with:missingExportClick)
@@ -119,7 +126,7 @@ import AppKit
         }
         precondition(selectionModes==[.replace,.replace,.range,.toggle] && revealed.count==4)
         cell.prepareForReuse()
-        precondition(cell.photoID==nil && cell.displayedImage==nil)
+        precondition(cell.photoID==nil && cell.displayedImage==nil && !cell.showsSavedBadge)
         var evicted=item(501);evicted.aspect=0.75
         precondition(evicted.imageWidth(height:128)==96)
         // The normal small carousel now retains all native cells just like

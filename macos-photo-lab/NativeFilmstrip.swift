@@ -77,11 +77,13 @@ final class FilmstripNativeCell:NSView {
     private let picture=NSImageView()
     private let caption=NSTextField(labelWithString:"")
     private let mark=NSImageView()
+    private let savedBadge=NSImageView()
     private let dot=NSView()
     private var item:FilmstripPresentationItem?
     private var height:CGFloat=128
     private var hovering=false
     var displayedImage:NSImage? {picture.image}
+    var showsSavedBadge:Bool {!savedBadge.isHidden}
     var photoID:UUID? {item?.id}
     var choose:((UUID,FilmstripClickSelection)->Void)?
     var reveal:((URL)->Void)?
@@ -97,7 +99,10 @@ final class FilmstripNativeCell:NSView {
         dot.wantsLayer=true;dot.layer?.cornerRadius=3.5
         mark.imageScaling = .scaleProportionallyUpOrDown
         mark.contentTintColor = .white
-        for view in [picture,caption,dot,mark] {addSubview(view)}
+        savedBadge.imageScaling = .scaleProportionallyUpOrDown
+        savedBadge.image=Self.savedBadgeImage
+        savedBadge.isHidden=true
+        for view in [picture,caption,dot,mark,savedBadge] {addSubview(view)}
         setAccessibilityElement(true);setAccessibilityRole(.button)
     }
     required init?(coder:NSCoder) {fatalError("init(coder:) has not been implemented")}
@@ -112,6 +117,7 @@ final class FilmstripNativeCell:NSView {
         caption.stringValue=next.name;caption.textColor=next.selected ? .labelColor:.secondaryLabelColor
         dot.isHidden=next.phase == .original
         dot.layer?.backgroundColor=(next.phase == .complete ? NSColor.systemGreen:next.phase == .rendering ? .systemRed:.gray).cgColor
+        savedBadge.isHidden = !next.exported
         mark.isHidden=next.disposition == .unmarked
         mark.image=NSImage(systemSymbolName:next.disposition == .picked ? "heart.fill":"xmark",accessibilityDescription:nil)
         picture.alphaValue=next.disposition == .rejected ? 0.5:1
@@ -119,6 +125,29 @@ final class FilmstripNativeCell:NSView {
         if !interactive {setAccessibilityRole(.image)}
         toolTip=interactive ? next.name+(next.exported ? " — Exported":" — Queued")+"; hover for original · P: Pick · X: Reject · ⇧ click: Select range · ⌘ click: Toggle selection · Double-click: Show original in Finder · ⇧ or ⌘ double-click: Show latest saved file":nil
         updatePicture();needsLayout=true
+    }
+    /// Shared, resolution-independent floppy disk with a confirmation badge.
+    /// No per-photo drawing or disk access is needed when scrolling.
+    private static let savedBadgeImage=NSImage(size:NSSize(width:24,height:24),flipped:false){_ in
+        let background=NSBezierPath(roundedRect:NSRect(x:0,y:0,width:24,height:24),xRadius:4,yRadius:4)
+        NSColor.black.withAlphaComponent(0.70).setFill();background.fill()
+        NSColor.white.setStroke()
+        let disk=NSBezierPath()
+        disk.move(to:NSPoint(x:4,y:4));disk.line(to:NSPoint(x:4,y:20))
+        disk.line(to:NSPoint(x:17,y:20));disk.line(to:NSPoint(x:20,y:17))
+        disk.line(to:NSPoint(x:20,y:4));disk.close()
+        disk.lineWidth=1.5;disk.lineJoinStyle = .round;disk.stroke()
+        let shutter=NSBezierPath(rect:NSRect(x:7,y:13,width:8,height:7))
+        shutter.lineWidth=1;shutter.stroke()
+        let label=NSBezierPath(rect:NSRect(x:7,y:4,width:10,height:6))
+        label.lineWidth=1;label.stroke()
+        let checkCircle=NSBezierPath(ovalIn:NSRect(x:12,y:1,width:11,height:11))
+        NSColor.black.setFill();checkCircle.fill()
+        NSColor.white.setStroke();checkCircle.lineWidth=1.1;checkCircle.stroke()
+        let check=NSBezierPath()
+        check.move(to:NSPoint(x:14.5,y:6.5));check.line(to:NSPoint(x:16.7,y:4.4));check.line(to:NSPoint(x:20.5,y:9))
+        check.lineWidth=1.5;check.lineCapStyle = .round;check.lineJoinStyle = .round;check.stroke()
+        return true
     }
     private static let placeholder=NSImage(systemSymbolName:"photo.on.rectangle.angled",accessibilityDescription:nil)?.withSymbolConfiguration(.init(pointSize:28,weight:.regular))
     private func updatePicture() {
@@ -137,6 +166,8 @@ final class FilmstripNativeCell:NSView {
         caption.frame=NSRect(x:dot.isHidden ? 4:17,y:captionY,width:max(1,width-(dot.isHidden ? 0:13)),height:17)
         let size=max(9,min(16,height*0.10))
         mark.frame=NSRect(x:bounds.width-size-10,y:height-size,width:size,height:size)
+        let badgeSize=max(13,min(22,height*0.17))
+        savedBadge.frame=NSRect(x:bounds.width-badgeSize-8,y:10,width:badgeSize,height:badgeSize)
     }
     /// Only the carousel's stationary-pointer tracker can enable comparison.
     /// Scroll-driven tracking-area enter/exit events never change a cell.
@@ -147,7 +178,7 @@ final class FilmstripNativeCell:NSView {
     func clearHover() {setHovered(false)}
     override func prepareForReuse() {
         super.prepareForReuse()
-        hovering=false;item=nil;picture.image=nil;mark.image=nil
+        hovering=false;item=nil;picture.image=nil;mark.image=nil;savedBadge.isHidden=true
         caption.stringValue="";toolTip=nil
     }
     override func resetCursorRects() {if interactive {addCursorRect(bounds,cursor:.pointingHand)}}
