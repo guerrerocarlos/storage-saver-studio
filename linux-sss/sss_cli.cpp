@@ -2,6 +2,7 @@
 // Uses the same native imaging algorithms and codec API as NativeImage.mm.
 // Linux pilot: RAW sources, identity crop, JPEG SDR/Ultra HDR only.
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cfloat>
 #include <cstdint>
@@ -49,8 +50,36 @@ static void checkRaw(int r){if(r!=LIBRAW_SUCCESS)throw std::runtime_error(libraw
 static float clip(float v,float lo=0,float hi=1){return std::clamp(v,lo,hi);}
 static float lum(RGB v){return .2126f*v.r+.7152f*v.g+.0722f*v.b;}
 static RGB mul(RGB v,float f){return {v.r*f,v.g*f,v.b*f};}
-static float gamma(float x){x=clip(x);return x<=.0031308f?12.92f*x:1.055f*powf(x,1.f/2.4f)-.055f;}
-static float linear(float x){return x<=.04045f?x/12.92f:powf((x+.055f)/1.055f,2.4f);}
+static float gammaExact(float x){x=clip(x);return x<=.0031308f?12.92f*x:1.055f*powf(x,1.f/2.4f)-.055f;}
+static float linearExact(float x){return x<=.04045f?x/12.92f:powf((x+.055f)/1.055f,2.4f);}
+#ifdef SSS_LIGHT
+// Opt-in benchmark: bounded, linearly interpolated sRGB transfer tables.
+// No change to default Light or production behavior.
+static const bool fastTransfer=std::getenv("SSS_LIGHT_FAST_TRANSFER")!=nullptr;
+struct TransferTables {
+    static constexpr int n=16384;
+    std::array<float,n+1> gamma,linear;
+    TransferTables(){for(int i=0;i<=n;i++){float x=float(i)/n;gamma[i]=gammaExact(x);linear[i]=linearExact(x);}}
+};
+static const TransferTables& transferTables(){static const TransferTables tables;return tables;}
+static float sampleTransfer(const std::array<float,TransferTables::n+1>& table,float x){
+    float pos=x*TransferTables::n;int i=int(pos);
+    if(i>=TransferTables::n)return table.back();
+    return table[i]+(pos-i)*(table[i+1]-table[i]);
+}
+#endif
+static float gamma(float x){
+#ifdef SSS_LIGHT
+    if(fastTransfer&&std::isfinite(x))return sampleTransfer(transferTables().gamma,clip(x));
+#endif
+    return gammaExact(x);
+}
+static float linear(float x){
+#ifdef SSS_LIGHT
+    if(fastTransfer&&x>=0&&x<=1)return sampleTransfer(transferTables().linear,x);
+#endif
+    return linearExact(x);
+}
 static RGB gam(RGB v){return {gamma(v.r),gamma(v.g),gamma(v.b)};}
 static RGB lin(RGB v){return {linear(v.r),linear(v.g),linear(v.b)};}
 static RGB lab(RGB v){v=lin(v);float l=cbrtf(.4122214708f*v.r+.5363325363f*v.g+.0514459929f*v.b),m=cbrtf(.2119034982f*v.r+.6806995451f*v.g+.1073969566f*v.b),s=cbrtf(.0883024619f*v.r+.2817188376f*v.g+.6299787005f*v.b);return {.2104542553f*l+.7936177850f*m-.0040720468f*s,1.9779984951f*l-2.4285922050f*m+.4505937099f*s,.0259040371f*l+.7827717662f*m-.8086757660f*s};}
@@ -223,6 +252,9 @@ static json exportOne(const fs::path& source,const fs::path& out,const json& pre
     tone.reset(style(raw.get(),effective,0));
 #endif
     timings["baseline_ms"]=ms(tick);tick=Clock::now();
+    #ifdef SSS_LIGHT
+    raw.reset(); // SDR has no downstream gain-map source.
+#endif
     std::unique_ptr<PLImage> styled(style(tone.get(),effective,1));tone.reset();timings["creative_ms"]=ms(tick);
     auto development=ms(start);
     fs::path folder=out/source.stem();if(!fs::create_directory(folder))throw std::runtime_error("Output stem already exists");

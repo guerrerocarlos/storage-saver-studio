@@ -43,3 +43,19 @@ Two 30MP Canon CR3 files; same installed LibRaw 0.22.3, CPU CLI two threads, one
 Both outputs decode to byte-identical RGB pixels versus the unoptimized CPU baseline, same dimensions (2562×3840), metering and JPEG sizes. Against existing Mac native SSS, decoded YUV PSNR 80.20–80.24 dB and matching exposure meters, not byte-identical files. Mac native CLI took 5584ms total on these same two files; Metal remains faster than portable CPU here. Light executable is ~319 KiB excluding linked libraries. No HDR or HEIC linkage. CLI guard tests for both full and Light targets passed.
 
 Exploratory bilinear demosaic (`raw_options.demosaic=0`) reduced LibRaw processing to 460ms mean from 1600ms, total 6027ms from 8449ms (same Light executable); JPEG PSNR versus default 47.32–47.67 dB. Meter offsets stayed equal on these two photos; image pixels differ and potential fine-detail/moire artifacts need visual review on diverse cameras. Not enabled in production. Half-size RAW is not a safe default because it can fall below the 3840px target. For follow-up benchmark larger stratified CR2/CR3 sample on Beelink; prioritize adaptive thread budgets, SIMD/LUT creative stage and eliminating full-resolution intermediate copies while preserving exact orientation, crops, white balance, highlight and color fidelity. A Rust port would still call LibRaw or need to reimplement camera-specific decoding/calibration; evidence currently favors optimizing the C++ stages, not a language rewrite.
+
+## Beelink first optimization pass (2026-12-10)
+
+Owner approved bilinear in annual production (separate pipeline repository); existing verified derivatives remain intact. Light stays experimental. Added an opt-in 16,384-interval linearly interpolated sRGB transfer lookup table (`SSS_LIGHT_FAST_TRANSFER=1`) and releases the resized RAW intermediate after baseline processing in the SDR build. Exact transfer equations remain the default. Full CPU/HDR target is unchanged in rendering behavior.
+
+Built and ran on Beelink x86-64/WSL with four hash-verified Canon CR3 inputs using the new bilinear preset, two concurrent jobs × two threads, at nice 15 while production was active. Stage means:
+
+| Variant | Export ms/photo | Baseline ms | Creative ms |
+|---|---:|---:|---:|
+| Reference baseline, exact transfer | 7631 | 455 | 1740 |
+| Light, exact transfer | 7754 | 272 | 1989 |
+| Light, LUT transfer | 4504 | 91 | 1021 |
+| LUT repeat | 8774 | 129 | 1355 |
+| Exact repeat | 5910 | 184 | 1587 |
+
+Reverse-order repeat wall times 17.63 s LUT / 11.85 s exact. Concurrent load and storage/metadata timing varied greatly; no reliable total throughput gain yet. Creative stage was faster in both LUT comparisons. Default exact Light pixels matched the reference on all four inputs; interpolated LUT YUV PSNR 82.17–84.61 dB versus exact Light, not identical. No LUT deployment to production. Mac and Beelink CLI guard tests passed. Next controlled benchmark should use quiet hardware, a stratified set of RAWs including CR2/CR3, batch throughput and peak RAM, compare EXIF and source integrity, and test SIMD/vectorized color transfer, native capture metadata and reduced intermediate buffers. Do not infer throughput from noisy per-photo stage times.
