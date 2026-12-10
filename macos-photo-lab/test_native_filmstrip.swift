@@ -87,7 +87,8 @@ import AppKit
         // Test actual native cell click and keyboard-accessible activation.
         let cell=FilmstripNativeCell(frame:NSRect(x:0,y:0,width:200,height:156))
         cell.update(items[200],height:128)
-        cell.choose={id,_ in selection.append(id)}
+        var selectionModes:[FilmstripClickSelection]=[]
+        cell.choose={id,mode in selection.append(id);selectionModes.append(mode)}
         cell.reveal={url in revealed.append(url)}
         precondition(cell.accessibilityPerformPress() && selection==[id])
         var saved=items[200]
@@ -111,6 +112,12 @@ import AppKit
             timestamp:0,windowNumber:window.windowNumber,context:nil,eventNumber:1,clickCount:1,pressure:1)!
         cell.mouseDown(with:singleClick)
         precondition(selection==[id,id] && revealed.count==4)
+        for modifiers:NSEvent.ModifierFlags in [.shift,.command] {
+            let click=NSEvent.mouseEvent(with:.leftMouseDown,location:.zero,modifierFlags:modifiers,
+                timestamp:0,windowNumber:window.windowNumber,context:nil,eventNumber:1,clickCount:1,pressure:1)!
+            cell.mouseDown(with:click)
+        }
+        precondition(selectionModes==[.replace,.replace,.range,.toggle] && revealed.count==4)
         cell.prepareForReuse()
         precondition(cell.photoID==nil && cell.displayedImage==nil)
         var evicted=item(501);evicted.aspect=0.75

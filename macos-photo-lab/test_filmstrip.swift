@@ -149,6 +149,20 @@ import Foundation
         variants.selectAll()
         let batchCopies=variants.duplicateSelected(activeState:100,at:instant)
         precondition(batchCopies.count==4 && Set(batchCopies.compactMap{ $0.copy.virtualCopy?.id }).count==4)
+        var multi=FilmstripSession<Int>()
+        let multiIDs=multi.append([a,b,c],initialState:0).ids
+        multi.selectOnly(multiIDs[0])
+        precondition(multi.toggleSelection(multiIDs[2],active:multiIDs[0])==multiIDs[2])
+        precondition(multi.selectedIDs==[multiIDs[0],multiIDs[2]])
+        precondition(multi.toggleSelection(multiIDs[0],active:multiIDs[2])==multiIDs[2])
+        precondition(multi.selectedIDs==[multiIDs[2]])
+        precondition(multi.toggleSelection(multiIDs[2],active:multiIDs[2])==multiIDs[2])
+        multi.selectRange(to:multiIDs[0])
+        precondition(multi.selectedIDs==Set(multiIDs))
+        precondition(multi.toggleSelection(multiIDs[2],active:multiIDs[2])==multiIDs[0])
+        precondition(multi.selectedIDs==[multiIDs[0],multiIDs[1]])
+        multi.selectOnly(multiIDs[2])
+        precondition(multi.selectedIDs==[multiIDs[2]])
         // Reproduce a deferred carousel click: old source is still active
         // while only the new destination is highlighted in selectedIDs.
         var pending=FilmstripSession<Int>()

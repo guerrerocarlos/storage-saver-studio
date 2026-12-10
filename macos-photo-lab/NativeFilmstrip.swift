@@ -1,6 +1,10 @@
 import AppKit
 import SwiftUI
 
+enum FilmstripClickSelection {
+    case replace, range, toggle
+}
+
 /// A deliberately lightweight snapshot: no editable model, settings,
 /// scrolling offset, or SwiftUI cell-hover state crosses this boundary.
 struct FilmstripPresentationItem:Equatable {
@@ -79,7 +83,7 @@ final class FilmstripNativeCell:NSView {
     private var hovering=false
     var displayedImage:NSImage? {picture.image}
     var photoID:UUID? {item?.id}
-    var choose:((UUID,Bool)->Void)?
+    var choose:((UUID,FilmstripClickSelection)->Void)?
     var reveal:((URL)->Void)?
     var interactive=true
     override var isFlipped:Bool {true}
@@ -103,6 +107,8 @@ final class FilmstripNativeCell:NSView {
         if item?.id != next.id {hovering=false}
         item=next;self.height=height
         layer?.backgroundColor=NSColor(white:next.selected ? (next.active ? 0.26:0.19):0.115,alpha:1).cgColor
+        layer?.borderWidth=next.selected ? 2:0
+        layer?.borderColor=NSColor(white:next.active ? 0.85:0.52,alpha:1).cgColor
         caption.stringValue=next.name;caption.textColor=next.selected ? .labelColor:.secondaryLabelColor
         dot.isHidden=next.phase == .original
         dot.layer?.backgroundColor=(next.phase == .complete ? NSColor.systemGreen:next.phase == .rendering ? .systemRed:.gray).cgColor
@@ -111,7 +117,7 @@ final class FilmstripNativeCell:NSView {
         picture.alphaValue=next.disposition == .rejected ? 0.5:1
         setAccessibilityLabel(next.accessibleTitle)
         if !interactive {setAccessibilityRole(.image)}
-        toolTip=interactive ? next.name+(next.exported ? " — Exported":" — Queued")+"; hover for original · P: Pick · X: Reject · Double-click: Show original in Finder · ⇧ or ⌘ double-click: Show latest saved file":nil
+        toolTip=interactive ? next.name+(next.exported ? " — Exported":" — Queued")+"; hover for original · P: Pick · X: Reject · ⇧ click: Select range · ⌘ click: Toggle selection · Double-click: Show original in Finder · ⇧ or ⌘ double-click: Show latest saved file":nil
         updatePicture();needsLayout=true
     }
     private static let placeholder=NSImage(systemSymbolName:"photo.on.rectangle.angled",accessibilityDescription:nil)?.withSymbolConfiguration(.init(pointSize:28,weight:.regular))
@@ -156,13 +162,14 @@ final class FilmstripNativeCell:NSView {
             } else {reveal?(item.source)}
             return
         }
-        if event.modifierFlags.contains(.command) {return}
-        // Native click selection has the same range semantics as the old cell.
-        choose?(item.id,event.modifierFlags.contains(.shift))
+        // Single clicks retain normal macOS range and additive selection.
+        let selection:FilmstripClickSelection=event.modifierFlags.contains(.shift) ? .range :
+            event.modifierFlags.contains(.command) ? .toggle:.replace
+        choose?(item.id,selection)
     }
     override func accessibilityPerformPress()->Bool {
         guard interactive,let item=item else{return false}
-        choose?(item.id,false);return true
+        choose?(item.id,.replace);return true
     }
 }
 
@@ -213,7 +220,7 @@ final class NativeFilmstripView:NSScrollView {
     private var observer:NSObjectProtocol?
     private(set) var scrolling=false
     private let emptyLabel=NSTextField(labelWithString:"Drop RAW or JPEG photos here")
-    var onSelect:((UUID,Bool)->Void)?
+    var onSelect:((UUID,FilmstripClickSelection)->Void)?
     var onReveal:((URL)->Void)?
     var onScrollActivity:((Bool)->Void)?
     var onPrefetch:(([UUID])->Void)?
@@ -441,10 +448,10 @@ final class NativeFilmstripView:NSScrollView {
                 cell.update(items[index],height:height)
             } else {
                 let cell=recycled.popLast() ?? FilmstripNativeCell(frame:.zero)
-                cell.choose={[weak self] id,range in
+                cell.choose={[weak self] id,selection in
                     guard let self=self else{return}
-                    if self.activeID==id {self.centerActive()}
-                    self.onSelect?(id,range)
+                    if self.activeID==id,selection == .replace {self.centerActive()}
+                    self.onSelect?(id,selection)
                 }
                 cell.reveal={[weak self] url in self?.onReveal?(url)}
                 cells[index]=cell
@@ -617,7 +624,7 @@ final class FilmstripPresentationStore {
 struct NativeFilmstrip: NSViewRepresentable,Equatable {
     let store:FilmstripPresentationStore
     let height:CGFloat
-    let onSelect:(UUID,Bool)->Void
+    let onSelect:(UUID,FilmstripClickSelection)->Void
     let onScrollActivity:(Bool)->Void
     let onPrefetch:([UUID])->Void
     let onDrop:([URL])->Bool

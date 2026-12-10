@@ -218,6 +218,21 @@ struct FilmstripSession<State:Equatable> {
         if entries.contains(where:{$0.id==id}) {selectedIDs=[id];selectionAnchor=id}
     }
     mutating func selectAll() {selectedIDs=Set(entries.map(\.id))}
+    /// Add or remove a noncontiguous selection. Keep one selected photo
+    /// while editing, and return the photo that should be active.
+    mutating func toggleSelection(_ id:UUID,active:UUID?)->UUID? {
+        guard entries.contains(where:{$0.id==id}) else{return active}
+        if selectedIDs.contains(id) {
+            guard selectedIDs.count>1 else{return id}
+            selectedIDs.remove(id)
+            let next=active.flatMap{selectedIDs.contains($0) ? $0:nil}
+                ?? entries.first(where:{selectedIDs.contains($0.id)})?.id
+            if selectionAnchor==id {selectionAnchor=next}
+            return next
+        }
+        selectedIDs.insert(id);selectionAnchor=id
+        return id
+    }
     /// A repeated mark clears it when all selected entries already share it.
     /// A mixed selection is marked uniformly without changing active selection.
     @discardableResult mutating func toggleDisposition(_ mark:PhotoDisposition)->Bool {

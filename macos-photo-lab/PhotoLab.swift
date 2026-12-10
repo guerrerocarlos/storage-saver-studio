@@ -853,13 +853,20 @@ final class Model: ObservableObject {
             selectFilmstrip(next)
         }
     }
-    func selectFilmstripFromUser(_ id:UUID,range:Bool=false) {
+    func selectFilmstripFromUser(_ id:UUID,selection:FilmstripClickSelection) {
         // Clicking a thumbnail must leave editable slider text fields so
         // Cmd+C / Cmd+V are routed to photo settings, not stale text.
         if let field=NSApp.keyWindow?.firstResponder as? NSTextView,field.isEditable {
             NSApp.keyWindow?.makeFirstResponder(nil)
         }
-        selectFilmstrip(id,range:range)
+        switch selection {
+        case .replace:selectFilmstrip(id)
+        case .range:selectFilmstrip(id,range:true)
+        case .toggle:
+            flushScrollAdjustment?();finishSliderDraft()
+            guard let target=filmstrip.toggleSelection(id,active:filmstripCenterID) else{return}
+            selectFilmstrip(target,preserveSelection:true)
+        }
     }
     func selectFilmstrip(_ id:UUID,preserveSelection:Bool=false,range:Bool=false) {
         flushScrollAdjustment?();finishSliderDraft()
@@ -2752,7 +2759,7 @@ struct ContentView: View {
     }
     var filmstripPanel:some View {
         NativeFilmstrip(store:m.filmstripPresentation,height:filmstripHeight,
-        onSelect:{id,range in m.selectFilmstripFromUser(id,range:range)},
+        onSelect:{id,selection in m.selectFilmstripFromUser(id,selection:selection)},
         onScrollActivity:{active in m.setFilmstripScrolling(active)},
         onPrefetch:{ids in m.setFilmstripViewport(ids)},
         onDrop:handleFileDrop,onDropTargeted:{filmstripDropTargeted=$0},regions:navigation.filmstripRegions)
