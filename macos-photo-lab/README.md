@@ -219,7 +219,7 @@ No saved preset is automatically assigned to SS-PHOTO production.
 
 ## Advanced pipeline controls
 
-The **Edit** panel exposes distinct processing stages; values are not Luminar's proprietary internal settings. The baseline curve and RGB coefficients remain available in **Curves**. Hover any adjustment slider or its title for a concise technical explanation, including the HDR, color ranges, RAW development and curve controls. Crop straightening and auxiliary-map sliders also explain their effects. The obsolete Export test card is removed.
+The **Edit** panel exposes distinct processing stages; values are not Luminar's proprietary internal settings. The baseline curve and RGB coefficients remain available in **Curves**. Hover anywhere inside an adjustment slider row (including the label and surrounding padding) for a pointing-hand cursor and concise technical explanation, including the HDR, color ranges, RAW development and curve controls. Crop straightening and auxiliary-map sliders also explain their effects. The obsolete Export test card is removed.
 
 - **Baseline:** Learned Manual Look starts with 56 input/output luminance
   knots and 39 RGB coefficients. Default (Reset All) is the identity curve

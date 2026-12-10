@@ -2311,18 +2311,11 @@ struct ContinuousSlider: NSViewRepresentable {
 struct SliderRowRegion:NSViewRepresentable {
     let title:String
     let registry:SliderHitRegions
-    final class Anchor:NSView {
-        var name=""
-        weak var registry:SliderHitRegions?
-        override func viewDidMoveToWindow() {
-            super.viewDidMoveToWindow()
-            window?.acceptsMouseMovedEvents=true
-        }
-        override func hitTest(_ point:NSPoint)->NSView? {nil}
-    }
+    var pointing=true
+    typealias Anchor=SliderRowHoverAnchor
     func makeNSView(context:Context)->Anchor {
         let view=Anchor()
-        view.name=title;view.registry=registry
+        view.name=title;view.registry=registry;view.pointing=pointing
         registry.register(title,view:view)
         return view
     }
@@ -2331,6 +2324,7 @@ struct SliderRowRegion:NSViewRepresentable {
             view.registry?.unregister(view.name,view:view)
             view.name=title;view.registry=registry
         }
+        view.pointing=pointing
         registry.register(title,view:view)
     }
     static func dismantleNSView(_ view:Anchor,coordinator:()) {
@@ -2393,7 +2387,12 @@ struct Knob: View {
         }
         .padding(5)
         .background(navigation.selected==title ? navigation.selectionColor.opacity(0.10):Color.clear,in:RoundedRectangle(cornerRadius:6))
-        .background(SliderRowRegion(title:title,registry:navigation.rowRegions).allowsHitTesting(false))
+        .background(SliderRowRegion(title:title,registry:navigation.rowRegions,pointing:!editing).allowsHitTesting(false))
+        // The entire highlighted row, including its padding and label,
+        // is a slider target for hover selection and trackpad adjustment.
+        .contentShape(Rectangle())
+        .pointingCursor(allowed:!editing)
+        .help(AdjustmentHelp.text(title))
         .id(title)
         .onAppear {registerNavigation();draft=formatted}
         .onChange(of:value){_,_ in registerNavigation();if !editing {draft=formatted}}

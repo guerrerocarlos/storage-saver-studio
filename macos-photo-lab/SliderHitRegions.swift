@@ -33,3 +33,24 @@ final class SliderHitRegions {
         return best?.name
     }
 }
+
+/// Passive row background: provide a cursor throughout the visible row
+/// without intercepting clicks or native slider/text-field tracking.
+final class SliderRowHoverAnchor:NSView {
+    var name=""
+    weak var registry:SliderHitRegions?
+    var pointing=true {
+        didSet {if pointing != oldValue {window?.invalidateCursorRects(for:self)}}
+    }
+    var pointingRect:NSRect {pointing ? bounds.intersection(visibleRect):.zero}
+    override func resetCursorRects() {
+        super.resetCursorRects()
+        let rect=pointingRect
+        if !rect.isEmpty {addCursorRect(rect,cursor:.pointingHand)}
+    }
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        window?.acceptsMouseMovedEvents=true
+    }
+    override func hitTest(_ point:NSPoint)->NSView? {nil}
+}
