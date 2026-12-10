@@ -62,8 +62,33 @@ enum PhotoNavigationKeys {
     }
 }
 
+/// The selected mode travels with the exact raster, rather than deriving
+/// the native view and the footer from separate state snapshots.
+struct PreviewPresentation:Equatable {
+    let image:NSImage
+    let reference:NSImage
+    let hdr:Bool
+    let source:UUID?
+    let mode:PhotoPreviewMode
+    static func ==(a:Self,b:Self)->Bool {
+        a.image===b.image && a.reference===b.reference && a.hdr==b.hdr && a.source==b.source && a.mode==b.mode
+    }
+}
+
 final class PreviewZoomController {
     weak var view:ZoomablePreviewView?
+    /// The model owns the latest selection even while SwiftUI is reconciling
+    /// an older body snapshot. Never replay that snapshot over a live frame.
+    var presentationProvider:(()->PreviewPresentation?)?
+    func refresh(fallback:PreviewPresentation?=nil) {
+        guard let view=view else{return}
+        let current:PreviewPresentation?
+        if let provider=presentationProvider {current=provider()} else {current=fallback}
+        if let current=current {
+            view.update(image:current.image,hdr:current.hdr,reference:current.reference,source:current.source,mode:current.mode)
+        } else {view.clearImage()}
+    }
+
     func select(_ preset:PreviewZoomGeometry.Preset) {view?.select(preset)}
     func attach(_ view:ZoomablePreviewView) {
         self.view=view;view.controller=self
@@ -78,6 +103,8 @@ final class ZoomablePreviewView:NSView {
     private var geometry=PreviewZoomGeometry()
     private var pixels=CGSize.zero
     private var source:UUID?
+    private(set) var displayMode:PhotoPreviewMode = .adjustments
+    private static let sourceFadeKey="PhotoLab.sourceFade"
     private weak var sizingReference:NSImage?
     private var lastViewport=CGSize.zero
     private var lastBacking:CGFloat=0
@@ -94,24 +121,25 @@ final class ZoomablePreviewView:NSView {
         wantsLayer=true;layer?.masksToBounds=true
         display.imageScaling = .scaleAxesIndependently
         display.animates=false
+        display.wantsLayer=true
         addSubview(display)
     }
     required init?(coder:NSCoder) {fatalError("init(coder:) has not been implemented")}
     override func hitTest(_ point:NSPoint)->NSView? {super.hitTest(point)==nil ? nil:self}
-    func update(image:NSImage,hdr:Bool,reference:NSImage,source:UUID?) {
+    func update(image:NSImage,hdr:Bool,reference:NSImage,source:UUID?,mode:PhotoPreviewMode = .adjustments) {
         let sourceChanged=self.source != source
+        let modeChanged=displayMode != mode
         let fadeIn=sourceChanged && self.source != nil && source != nil &&
             display.image != nil && display.image !== image &&
             !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion && window != nil
         if sourceChanged {
-            // Remove the old raster before installing a different photo.
-            // There is only one image view: no outgoing overlay can cover
-            // the edges of a portrait/landscape transition.
-            display.layer?.removeAllAnimations()
-            display.alphaValue=fadeIn ? 0:1
+            // Never hold an outgoing raster. Only our dedicated opacity
+            // animation may be canceled; AppKit owns all contents updates.
+            display.layer?.removeAnimation(forKey:Self.sourceFadeKey)
             display.image=nil
             self.source=source;geometry.select(.fit)
         }
+        displayMode=mode
         let sizeChanged=sizingReference !== reference
         if sizeChanged {
             sizingReference=reference
@@ -122,28 +150,36 @@ final class ZoomablePreviewView:NSView {
         if hdr {
             if display.preferredImageDynamicRange != .high {display.preferredImageDynamicRange = .high}
         } else if display.preferredImageDynamicRange != .standard {display.preferredImageDynamicRange = .standard}
-        if display.image !== image {
-            if !sourceChanged {
-                // Adjustment frames and comparison changes are immediate.
-                display.layer?.removeAllAnimations();display.alphaValue=1
-            }
+        if display.image !== image || modeChanged {
+            if !sourceChanged {display.layer?.removeAnimation(forKey:Self.sourceFadeKey)}
+            if modeChanged {display.image=nil}
             display.image=image
+            display.needsDisplay=true
+            display.layer?.setNeedsDisplay()
         }
         if sourceChanged || sizeChanged {refresh()}
-        if fadeIn {
-            NSAnimationContext.runAnimationGroup {context in
-                context.duration=0.15
-                context.timingFunction=CAMediaTimingFunction(name:.easeOut)
-                display.animator().alphaValue=1
-            }
+        if fadeIn,let layer=display.layer {
+            // Animate only opacity, not AppKit's NSImageView content layer.
+            // Removing all animations could cancel an in-flight raster swap.
+            let fade=CABasicAnimation(keyPath:"opacity")
+            fade.fromValue=0;fade.toValue=1;fade.duration=0.15
+            fade.timingFunction=CAMediaTimingFunction(name:.easeOut)
+            layer.add(fade,forKey:Self.sourceFadeKey)
         }
+    }
+    func clearImage() {
+        display.layer?.removeAnimation(forKey:Self.sourceFadeKey)
+        display.image=nil
+        source=nil;sizingReference=nil;pixels = .zero
+        display.needsDisplay=true
+        refresh()
     }
     func select(_ preset:PreviewZoomGeometry.Preset) {geometry.select(preset);refresh()}
     override func layout() {super.layout();refresh()}
     override func viewDidChangeBackingProperties() {super.viewDidChangeBackingProperties();refresh()}
     override func viewDidMoveToWindow() {super.viewDidMoveToWindow();refresh()}
     override func viewWillMove(toWindow newWindow:NSWindow?) {
-        if newWindow==nil {display.layer?.removeAllAnimations();display.alphaValue=1;controller?.detach(self)}
+        if newWindow==nil {display.layer?.removeAnimation(forKey:Self.sourceFadeKey);controller?.detach(self)}
         super.viewWillMove(toWindow:newWindow)
     }
     private func refresh() {
@@ -200,9 +236,10 @@ struct ZoomablePreview:NSViewRepresentable,Equatable {
     let hdr:Bool
     let source:UUID?
     let controller:PreviewZoomController
+    var mode:PhotoPreviewMode = .adjustments
     static func ==(lhs:Self,rhs:Self)->Bool {
         lhs.image===rhs.image && lhs.reference===rhs.reference && lhs.hdr==rhs.hdr &&
-        lhs.source==rhs.source && lhs.controller===rhs.controller
+        lhs.source==rhs.source && lhs.controller===rhs.controller && lhs.mode==rhs.mode
     }
     func makeNSView(context:Context)->ZoomablePreviewView {
         let view=ZoomablePreviewView(frame:.zero)
@@ -213,7 +250,7 @@ struct ZoomablePreview:NSViewRepresentable,Equatable {
     }
     func updateNSView(_ view:ZoomablePreviewView,context:Context) {
         controller.attach(view)
-        view.update(image:image,hdr:hdr,reference:reference,source:source)
+        controller.refresh(fallback:.init(image:image,reference:reference,hdr:hdr,source:source,mode:mode))
     }
     static func dismantleNSView(_ view:ZoomablePreviewView,coordinator:()) {view.controller?.detach(view)}
 }

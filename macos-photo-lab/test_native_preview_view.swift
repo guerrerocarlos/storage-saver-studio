@@ -48,8 +48,36 @@ import AppKit
         view.update(image:image,hdr:true,reference:image,source:source)
         precondition(view.displayImage===image && view.imageFrame.width>view.imageFrame.height)
         precondition(view.subviews.compactMap{$0 as? NSImageView}.count==1,"Rapid reverse switch must not retain a portrait overlay")
+        // Exercise the authoritative provider with distinct raster colors,
+        // including a stale SwiftUI fallback after each selector click.
+        let original=NSImage(size:image.size,flipped:false){r in NSColor.red.setFill();r.fill();return true}
+        let adjustment=NSImage(size:image.size,flipped:false){r in NSColor.green.setFill();r.fill();return true}
+        let encoded=NSImage(size:image.size,flipped:false){r in NSColor.blue.setFill();r.fill();return true}
+        var selected=PreviewPresentation(image:adjustment,reference:adjustment,hdr:false,source:source,mode:.adjustments)
+        controller.presentationProvider={selected}
+        let stale=selected
+        func assertRaster(_ expected:NSImage,mode:PhotoPreviewMode,channel:Int) {
+            controller.refresh(fallback:stale)
+            precondition(view.displayImage===expected && view.displayMode==mode)
+            view.layoutSubtreeIfNeeded();view.displayIfNeeded()
+            let bitmap=view.bitmapImageRepForCachingDisplay(in:view.bounds)!
+            view.cacheDisplay(in:view.bounds,to:bitmap)
+            let pixel=bitmap.colorAt(x:bitmap.pixelsWide/2,y:bitmap.pixelsHigh/2)!.usingColorSpace(.deviceRGB)!
+            let values=[pixel.redComponent,pixel.greenComponent,pixel.blueComponent]
+            precondition(values[channel]>0.65 && values.enumerated().filter{$0.offset != channel}.allSatisfy{values[channel]-$0.element>0.25},
+                         "The selected raster must actually be drawn, not just stored in the image view")
+        }
+        selected = .init(image:original,reference:adjustment,hdr:false,source:source,mode:.original)
+        assertRaster(original,mode:.original,channel:0)
+        selected = .init(image:encoded,reference:adjustment,hdr:false,source:source,mode:.encoded)
+        assertRaster(encoded,mode:.encoded,channel:2)
+        selected = .init(image:adjustment,reference:adjustment,hdr:false,source:source,mode:.adjustments)
+        assertRaster(adjustment,mode:.adjustments,channel:1)
+        controller.presentationProvider={nil}
+        controller.refresh(fallback:stale)
+        precondition(view.displayImage==nil,"A cleared model cannot be replaced by a stale snapshot")
         controller.detach(view)
         precondition(controller.view==nil)
-        print("Native preview clipping, fit, comparison synchronization, single-image portrait/landscape transitions and controller lifecycle verified")
+        print("Native preview clipping, fit, three actual selected raster colors, stale snapshot rejection, single-image transitions and controller lifecycle verified")
     }
 }

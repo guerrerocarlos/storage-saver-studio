@@ -36,6 +36,7 @@ import AppKit
         precondition(preview != ZoomablePreview(image:image,reference:reference,hdr:false,source:id,controller:controller))
         precondition(preview != ZoomablePreview(image:NSImage(size:image.size),reference:reference,hdr:true,source:id,controller:controller))
         precondition(preview != ZoomablePreview(image:image,reference:reference,hdr:true,source:UUID(),controller:controller))
+        precondition(preview != ZoomablePreview(image:image,reference:reference,hdr:true,source:id,controller:controller,mode:.encoded))
         print("Fit, actual pixel size, 2×–8×, anchored zoom, bounded pan and stable preview identity verified")
     }
 }

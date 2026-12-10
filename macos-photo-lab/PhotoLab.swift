@@ -44,7 +44,11 @@ private func thumbnailImage(url:URL)->NSImage? {
 
 final class Model: ObservableObject {
     typealias EditState=PhotoEditState
-    let previewZoom=PreviewZoomController()
+    lazy var previewZoom:PreviewZoomController = {
+        let controller=PreviewZoomController()
+        controller.presentationProvider={[weak self] in self?.currentPreviewPresentation}
+        return controller
+    }()
     struct FilmstripThumbnail {
         var original:NSImage?
         var preview:NSImage?
@@ -1150,10 +1154,17 @@ final class Model: ObservableObject {
         return previewSelection.visible == .encoded && encodedPresentation != nil ? .encoded:.adjustments
     }
     var displayedPhoto:NSImage? {
+        if previewMode == .original {return uneditedPreview}
         if previewMode == .encoded,let encoded=encodedPresentation {
             return effectiveHDRDisplay ? encoded.image:encoded.sdr
         }
         return effectiveHDRDisplay ? (sliderDraftImage ?? photo):(sliderDraftSDR ?? liveSDRPhoto ?? photo)
+    }
+    var currentPreviewPresentation:PreviewPresentation? {
+        guard !cropEditing,let image=displayedPhoto else{return nil}
+        let reference=comparisonPhoto != nil || previewHasCrop ? (photo ?? image):(originalPhoto ?? image)
+        return .init(image:image,reference:reference,hdr:effectiveHDRDisplay && previewMode != .original,
+            source:filmstrip.selectedID,mode:previewMode)
     }
     private func alterPreviewSelection(_ change:(inout PhotoPreviewSelection)->Void) {
         var next=previewSelection;change(&next)
@@ -1163,19 +1174,16 @@ final class Model: ObservableObject {
     private func beginAdjustmentPreview() {
         encodedPresentation=nil
         alterPreviewSelection{$0.beginAdjustment()}
-        if !showsReferenceComparison {refreshMountedPreview()}
     }
     func selectPreview(_ mode:PhotoPreviewMode) {
         guard !cropEditing,filmstrip.selectedID != nil else{return}
         if mode == .original && originalPhoto==nil {return}
         alterPreviewSelection{$0.select(mode)}
         if mode != .original {UserDefaults.standard.set(mode.rawValue,forKey:"preferredPhotoPreview")}
-        if !showsReferenceComparison {refreshMountedPreview()}
     }
     private func installEncodedPresentation(_ next:EncodedPresentation?) {
         encodedPresentation=next
         alterPreviewSelection{$0.acceptEncoded(next != nil)}
-        if !showsReferenceComparison {refreshMountedPreview()}
     }
     @Published private(set) var originalPhoto:NSImage?
     @Published private(set) var comparisonPhoto:NSImage?
@@ -1194,6 +1202,7 @@ final class Model: ObservableObject {
         if showsReferenceComparison != comparisonShortcut.showingReference {
             showsReferenceComparison=comparisonShortcut.showingReference
         }
+        if !cropEditing && !showsReferenceComparison {refreshMountedPreview()}
     }
     func setEyeHeld(_ held:Bool) {
         comparisonShortcut.pointerChanged(held && originalPhoto != nil)
@@ -1217,6 +1226,7 @@ final class Model: ObservableObject {
                     self.updateComparison()
                 } else if hdr && self.hdrDisplayShortcut.isPressed {
                     self.hdrDisplayShortcut.keyUp()
+                    self.refreshMountedPreview()
                 } else {return event}
                 return nil
             }
@@ -1232,6 +1242,7 @@ final class Model: ObservableObject {
                     self.updateComparison()
                 } else {
                     self.hdrDisplayShortcut.keyDown()
+                    self.refreshMountedPreview()
                 }
             }
             return nil
@@ -1346,10 +1357,8 @@ final class Model: ObservableObject {
     /// Push completed frames directly into the mounted AppKit viewer so
     /// native slider tracking cannot postpone display until mouse-up.
     private func refreshMountedPreview() {
-        guard !cropEditing,let image=showsOriginal ? uneditedPreview:displayedPhoto,
-              let view=previewZoom.view else{return}
-        let reference=comparisonPhoto != nil || previewHasCrop ? (photo ?? image):(originalPhoto ?? image)
-        view.update(image:image,hdr:effectiveHDRDisplay && !showsOriginal,reference:reference,source:filmstrip.selectedID)
+        guard !cropEditing else{return}
+        previewZoom.refresh()
     }
     private func showCachedRender(_ render:PreviewCache<RenderKey>.Render,image:NSImage) {
         if let id=filmstrip.selectedID {queueCachedThumbnail(render,for:id)}
@@ -1448,7 +1457,8 @@ final class Model: ObservableObject {
                         self.estimateRunning=false
                         if self.estimateToken==token,self.loaded,self.timingKey==key,self.filmstrip.selectedID==itemID {
                             if let error=output["encoding_error"] as? String {
-                                self.sizesPending=false;self.outputSizes=[:];self.status="Encoding estimate unavailable: "+error
+                                self.sizesPending=false;self.outputSizes=[:];self.status="Encoding estimate unavailable"
+                                NSLog("Photo Lab preview encoding unavailable: %@",error)
                             } else {
                                 if let itemID=itemID,var cached=self.previewCache.latest(itemID),cached.key==key {
                                     cached.data=output["image"] as? Data ?? Data()
@@ -1522,9 +1532,10 @@ final class Model: ObservableObject {
         busy = true; status = NativePipeline.isJPEGSource(url) ? "Decoding JPEG…":"Developing RAW…"; name = filmstrip.entries.first(where:{$0.id==filmstrip.selectedID})?.displayName ?? url.lastPathComponent
         let cachedThumbnail=filmstrip.selectedID.flatMap{filmstripThumbnails[$0]}
         liveSDRPhoto=nil
-        encodedPresentation=nil;alterPreviewSelection{$0.beginAdjustment()}
+        encodedPresentation=nil
         photo=cachedThumbnail?.preview ?? cachedThumbnail?.exported ?? cachedThumbnail?.original
-        originalPhoto=nil;comparisonPhoto=nil;sourceURL=nil;cancelComparison()
+        originalPhoto=nil;comparisonPhoto=nil;sourceURL=nil
+        alterPreviewSelection{$0.beginAdjustment()};cancelComparison()
         rawWidth=0;rawHeight=0
         outputSizes=[:];originalBytes=0;sizesPending=true;sizesExact=false
         rawDevelopmentMS=nil;rawDevelopmentCached=false;previewMS=nil;previewEncodeMS=nil;previewFormat=""
@@ -3145,7 +3156,7 @@ struct ContentView: View {
         Group {
             if let message=m.clipboardMessage {
                 Text(message).lineLimit(1)
-            }else if !m.sizesPending && !m.exporting && m.status != "Encoded preview" {
+            }else if !m.sizesPending && !m.exporting && m.status != "Encoded preview" && m.status != "Encoding estimate unavailable" {
                 Text(m.status).lineLimit(1)
             }
         }
@@ -3222,7 +3233,7 @@ struct ContentView: View {
             Text(detail).font(.caption).foregroundStyle(.secondary)
         }.foregroundStyle(Color.white).frame(maxWidth:.infinity,maxHeight:.infinity)
     }
-    private func editedImagePane(_ image:NSImage?)->some View {
+    private func editedImagePane(_ presentation:PreviewPresentation?)->some View {
         ZStack {
                 Color.black
                 if m.cropEditing,let full=(m.showsOriginal ? m.originalPhoto:m.cropEditorImage ?? m.originalPhoto) {
@@ -3236,9 +3247,8 @@ struct ContentView: View {
                                 .padding(8)
                         }
                     }
-                } else if let image=image {
-                    let reference=m.comparisonPhoto != nil || m.previewHasCrop ? (m.photo ?? image):(m.originalPhoto ?? image)
-                    ZoomablePreview(image:image,reference:reference,hdr:m.effectiveHDRDisplay && !m.showsOriginal,source:m.filmstrip.selectedID,controller:m.previewZoom)
+                } else if let presentation=presentation {
+                    ZoomablePreview(image:presentation.image,reference:presentation.reference,hdr:presentation.hdr,source:presentation.source,controller:m.previewZoom,mode:presentation.mode)
                         .equatable()
                         .accessibilityLabel(m.previewMode == .original ? "Original photo preview":m.previewMode == .encoded ? "Encoded file preview":"Adjustments preview")
                 } else {
@@ -3252,7 +3262,7 @@ struct ContentView: View {
     }
 
     var livePane:some View {
-        let image=m.showsOriginal ? m.uneditedPreview : m.displayedPhoto
+        let presentation=m.currentPreviewPresentation
         return VStack(spacing:8) {
             GeometryReader {geometry in
                 let width=max(0,geometry.size.width),height=max(0,geometry.size.height)
@@ -3262,7 +3272,7 @@ struct ContentView: View {
                         referencePane.frame(width:referenceWidth,height:height)
                             .overlay(alignment:.trailing){Rectangle().fill(Color(white:0.25)).frame(width:1)}
                     }
-                    editedImagePane(image)
+                    editedImagePane(presentation)
                         .overlay {
                             if m.showsReferenceComparison && referenceIsCurrent && !showsReference && !m.cropEditing && referencePhoto.photo != nil {
                                 referencePane

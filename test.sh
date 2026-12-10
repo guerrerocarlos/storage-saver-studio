@@ -25,7 +25,7 @@ run export_session VirtualPhotoCopy.swift ExportSession.swift
 run exported_photo_import VirtualPhotoCopy.swift ExportedPhotoImport.swift SettingsWriter.swift PhotoSettings.swift CropGeometry.swift CurveMath.swift FilmstripSession.swift EditHistory.swift
 run comparison_shortcut ComparisonShortcut.swift
 run browser_review_link BrowserReviewLink.swift
-run preview_zoom PreviewZoom.swift
+run preview_zoom PreviewZoom.swift ComparisonShortcut.swift
 run reference_photo ReferencePhoto.swift FilmstripSession.swift EditHistory.swift VirtualPhotoCopy.swift
 run preview_cache PreviewCache.swift
 run vectorscope Vectorscope.swift
@@ -38,8 +38,8 @@ if [[ "${SSS_HEADLESS_CI:-0}" == 1 ]]; then
   echo 'Skipping window-server interaction tests on hosted headless CI (run locally with ./test.sh).'
 else
   run crop_canvas CropGeometry.swift CropEditor.swift
-  run native_preview_view PreviewZoom.swift
-  run selectable_slider SelectableSlider.swift PreviewDebouncer.swift PreviewZoom.swift
+  run native_preview_view PreviewZoom.swift ComparisonShortcut.swift
+  run selectable_slider SelectableSlider.swift PreviewDebouncer.swift PreviewZoom.swift ComparisonShortcut.swift
   run encoder_checkbox EncoderCheckbox.swift
   run slider_hit_regions SliderHitRegions.swift
   run native_filmstrip NativeFilmstrip.swift FilmstripSession.swift EditHistory.swift VirtualPhotoCopy.swift PreviewDebouncer.swift SliderHitRegions.swift
