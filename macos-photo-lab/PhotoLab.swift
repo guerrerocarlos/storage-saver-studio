@@ -2831,7 +2831,10 @@ struct ContentView: View {
                             }.labelsHidden().frame(width:145).controlSize(.small).pointingCursor()
                              .help("Choose 8-bit or 10-bit SDR, Adaptive HDR, or 10-bit PQ HDR. HDR bit depth is determined by its encoder.")
                             if m.advanced.outputSelection=="heic_sdr" {
-                                Toggle("ADV.",isOn:$showAdvancedHEIC)
+                                Toggle(isOn:$showAdvancedHEIC) {
+                                    Image(systemName:showAdvancedHEIC ? "gearshape.fill":"gearshape")
+                                        .font(.system(size:13,weight:.medium))
+                                }
                                     .toggleStyle(.button).controlSize(.small).focusEffectDisabled().pointingCursor()
                                     .help(showAdvancedHEIC ? "Hide advanced HEIC encoder settings":"Show advanced HEIC encoder settings")
                                     .accessibilityLabel("Advanced HEIC settings")

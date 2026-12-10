@@ -1,0 +1,36 @@
+{
+  "fill": {
+    "solid": "srgb:0.24,0.24,0.25,1.0"
+  },
+  "groups": [
+    {
+      "layers": [
+        {
+          "image-name": "Projector.png",
+          "name": "Carousel projector",
+          "glass": false,
+          "position": {
+            "scale": 1.2,
+            "translation-in-points": [
+              0,
+              0
+            ]
+          }
+        }
+      ],
+      "name": "Projector artwork",
+      "specular": false,
+      "shadow": {
+        "kind": "none",
+        "opacity": 0
+      },
+      "translucency": {
+        "enabled": false,
+        "value": 0
+      }
+    }
+  ],
+  "supported-platforms": {
+    "squares": "shared"
+  }
+}

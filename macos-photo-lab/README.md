@@ -11,7 +11,7 @@ open "$HOME/Applications/Storage Saver Studio.app"
 ```
 
 The optional first build argument specifies a different app bundle path.
-The bundle contains its learned baseline and native library dependencies.
+The bundle contains its learned baseline and native library dependencies, and a multiresolution app icon generated from the original vintage slide-carousel projector artwork in `assets/AppIcon.png`. The build creates a compatible ICNS and, when supported by the installed Xcode tools, the modern macOS Icon Composer asset catalog.
 It is locally ad-hoc signed and does not need Luminar or Python. Run
 `./setup.sh` from the repository root first to install LibRaw, libjpeg-turbo,
 libheif and build pinned libultrahdr. The app runs entirely in Swift and C/C++,
@@ -135,7 +135,7 @@ The native close, minimize and zoom/full-screen buttons share the top toolbar, w
    (8-bit or 10-bit SDR, adaptive HDR or 10-bit PQ HDR) using its format/bit-depth dropdown. Quality (Q10–Q100 in tens) is shown when adjustable, and chroma is shown only for JPEG and SDR HEIC. JPEG-only Opt. and Prog. are hidden in HEIC. HDR HEIC uses the bit depth and chroma of the selected Apple encoder variant.
    The HDR segment beside Save swaps the sidebar to HDR settings; its internal
    Enable HDR switch controls HDR output independently of panel visibility.
-   The compact toolbar is ordered Format, Resolution, Tools, HDR Display, panel selector, Save, without separate headings; actual custom output dimensions are available in the resolution tooltip. The medium split-action Save pill receives startup keyboard focus; its embedded chevron opens save options. For SDR HEIC, the **ADV.** button beside the bit-depth selector toggles the advanced codec row, which starts collapsed. Closing it leaves encoder settings unchanged; switching to JPEG or HDR HEIC collapses it. The label-free codec row uses native explanatory hover tooltips for each selector and a lossless checkbox. It
+   The compact toolbar is ordered Format, Resolution, Tools, HDR Display, panel selector, Save, without separate headings; actual custom output dimensions are available in the resolution tooltip. The medium split-action Save pill receives startup keyboard focus; its embedded chevron opens save options. For SDR HEIC, the **gear icon** beside the bit-depth selector toggles the advanced codec row, which starts collapsed. Closing it leaves encoder settings unchanged; switching to JPEG or HDR HEIC collapses it. The label-free codec row uses native explanatory hover tooltips for each selector and a lossless checkbox. It
    exposes actual encoder controls: SDR HEIC (x265) supports all ten
    speed presets, psnr/ssim/grain/fastdecode tuning, optional TU intra depth
    and complexity, 4:2:0/4:2:2/4:4:4 and codec lossless mode. x265's worker pool and LibRaw's OpenMP work are sized to the CPU budget rather than restricted to one worker. JPEG supports
