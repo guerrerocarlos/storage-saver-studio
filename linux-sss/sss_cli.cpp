@@ -69,6 +69,25 @@ static PLImage *resizeImage(const PLImage *src,int w,int h){
     rows(src->h,[&](int y){for(int x=0;x<w;x++){RGB v{};for(auto k:wx[x]){auto p=src->pixels[size_t(y)*src->w+k.index];v.r+=p.r*k.w;v.g+=p.g*k.w;v.b+=p.b*k.w;}t->pixels[size_t(y)*w+x]=v;}});
     rows(h,[&](int y){for(int x=0;x<w;x++){RGB v{};for(auto k:wy[y]){auto p=t->pixels[size_t(k.index)*w+x];v.r+=p.r*k.w;v.g+=p.g*k.w;v.b+=p.b*k.w;}o->pixels[size_t(y)*w+x]={clip(v.r),clip(v.g),clip(v.b)};}});return out.release();
 }
+// Match the Mac creative meter: fixed 768-edge sample, median linear
+// luminance and bright-channel P99; same absolute ±2 EV bound.
+static json meterExposure(const PLImage *full,double target,double ceiling){
+    double scale=std::min({1.,768./full->w,768./full->h});
+    auto evenSize=[](double n,int cap){return std::max(2,std::min(2*int(std::nearbyint(n/2)),cap/2*2));};
+    std::unique_ptr<PLImage> sample(resizeImage(full,evenSize(full->w*scale,std::min(full->w,768)),evenSize(full->h*scale,std::min(full->h,768))));
+    std::vector<float> luma,bright;
+    int step=std::max(1,int(std::ceil(std::sqrt(double(sample->w)*sample->h/65536.))));
+    for(int y=step/2;y<sample->h;y+=step)for(int x=step/2;x<sample->w;x+=step){
+        auto rgb=sample->pixels[size_t(y)*sample->w+x];
+        if(!std::isfinite(rgb.r)||!std::isfinite(rgb.g)||!std::isfinite(rgb.b))continue;
+        luma.push_back(clip(lum(rgb)));bright.push_back(clip(std::max({rgb.r,rgb.g,rgb.b})));
+    }
+    if(luma.empty())throw std::runtime_error("Empty exposure sample");
+    auto percentile=[](std::vector<float>& v,double q){size_t i=std::min(v.size()-1,size_t(std::ceil(q*v.size()))-1);std::nth_element(v.begin(),v.begin()+i,v.end());return double(v[i]);};
+    double median=percentile(luma,.5),peak=percentile(bright,.99);
+    double ev=peak<.005?0:std::round(std::clamp(std::min(std::log2(target/std::max(median,.001)),std::log2(ceiling/std::max(peak,.001))),-2.,2.)*100)/100;
+    return {{"ev",ev},{"median",median},{"peak",peak}};
+}
 static PLImage *develop(const char *path,const json& d){
         auto rawOwner=std::make_unique<LibRaw>();auto &raw=*rawOwner;checkRaw(raw.open_file(path));auto &p=raw.imgdata.params;
         std::string wb=d.value("wb",std::string("camera"));p.use_camera_wb=wb=="camera";p.use_auto_wb=wb=="auto";p.output_color=1;p.gamm[0]=1;p.gamm[1]=1;p.output_bps=16;p.no_auto_bright=!num(d,"auto_bright");p.highlight=num(d,"highlight_mode",2);p.fbdd_noiserd=num(d,"fbdd");p.med_passes=num(d,"median");p.threshold=num(d,"noise");p.user_qual=num(d,"demosaic",-1);p.adjust_maximum_thr=num(d,"raw_maximum",.75);p.aber[0]=num(d,"ca_red",1);p.aber[2]=num(d,"ca_blue",1);p.exp_shift=exp2(num(d,"raw_ev"));p.exp_correc=num(d,"raw_ev")!=0;p.exp_preser=num(d,"raw_preserve");
@@ -163,23 +182,36 @@ static json exportOne(const fs::path& source,const fs::path& out,const json& pre
     const auto format=preset.value("output_selection",std::string("jpeg_hdr"));
     if(format!="jpeg_hdr"&&format!="jpeg_sdr")throw std::runtime_error("Linux pilot supports JPEG SDR/Ultra HDR only");
     auto bytes=fs::file_size(source);auto modified=fs::last_write_time(source);
-    std::unique_ptr<PLImage> full(develop(source.c_str(),dict(preset,"raw_options")));
+    json effective=preset,metering;
+    auto rawOptions=dict(preset,"raw_options"),autoExposure=dict(preset,"auto_exposure");
+    std::unique_ptr<PLImage> full(develop(source.c_str(),rawOptions));
+    if(!autoExposure.empty()){
+        double target=num(autoExposure,"target",.0325),ceiling=num(autoExposure,"highlightCeiling",1.2);
+        if(!std::isfinite(target)||!std::isfinite(ceiling)||target<.005||target>.25||ceiling<.8||ceiling>1.5||autoExposure.value("raw",true)||!autoExposure.value("creative",false))throw std::runtime_error("Invalid creative auto exposure recipe");
+        auto meterStart=Clock::now();
+        auto creativeMeter=meterExposure(full.get(),target,ceiling);
+        effective["live_light"]["exposure"]=creativeMeter["ev"];
+        metering={{"raw_ev",num(rawOptions,"raw_ev")},{"raw_auto_brightness",bool(num(rawOptions,"auto_bright"))},{"creative_ev",creativeMeter["ev"]},{"creative_median",creativeMeter["median"]},{"creative_peak",creativeMeter["peak"]},{"meter_ms",ms(meterStart)},{"raw_developments",1},{"target",target},{"highlightCeiling",ceiling}};
+    }
     double scale=std::min({1.,double(bw)/full->w,double(bh)/full->h});
     int w=even(full->w*scale,std::min(full->w,bw)),h=even(full->h*scale,std::min(full->h,bh));
     std::unique_ptr<PLImage> raw(resizeImage(full.get(),w,h));full.reset();
-    std::unique_ptr<PLImage> tone(style(raw.get(),preset,0)),styled(style(tone.get(),preset,1));tone.reset();
+    std::unique_ptr<PLImage> tone(style(raw.get(),effective,0)),styled(style(tone.get(),effective,1));tone.reset();
     auto development=ms(start);
     fs::path folder=out/source.stem();if(!fs::create_directory(folder))throw std::runtime_error("Output stem already exists");
     auto icc=srgbProfile();auto base=jpeg(styled.get(),ex,icc.data(),icc.size(),nullptr,0);
     fs::path scratch=folder/".base.jpg";writeBytes(scratch,base);metadata(source,scratch);base=readBytes(scratch);
-    auto result=format=="jpeg_hdr"?hdr(raw.get(),styled.get(),preset,base):base;
+    auto result=format=="jpeg_hdr"?hdr(raw.get(),styled.get(),effective,base):base;
     fs::remove(scratch);
     if(fs::file_size(source)!=bytes||fs::last_write_time(source)!=modified)throw std::runtime_error("Source changed during export");
     fs::path file=folder/(source.stem().string()+".jpg");writeBytes(file,result);
     fs::create_directory(folder/".photolab");fs::path side=folder/".photolab"/(file.filename().string()+".photolab.json");
     json receipt={{"source",source.filename().string()},{"selected_format",format},{"selected_bytes",result.size()},{"width",w},{"height",h},{"export_ms",ms(start)},{"raw_bytes",bytes}};
+    if(!metering.is_null())receipt["auto_exposure"]=metering;
     writeJSON(side,{{"photo_lab_sidecar_version",1},{"source_file",source.filename().string()},{"source_path",source.string()},{"output_file",file.filename().string()},{"pipeline_preset",preset},{"export_result",receipt}});
-    return {{"file",file.string()},{"sidecar",side.string()},{"folder",folder.string()},{"sizes",{{format,result.size()}}},{"development_ms",development},{"export_ms",ms(start)},{"original_bytes",bytes},{"target_width",w},{"target_height",h},{"engine","sss-linux-cpu"}};
+    json report={{"file",file.string()},{"sidecar",side.string()},{"folder",folder.string()},{"sizes",{{format,result.size()}}},{"development_ms",development},{"export_ms",ms(start)},{"original_bytes",bytes},{"target_width",w},{"target_height",h},{"engine","sss-linux-cpu"}};
+    if(!metering.is_null())report["auto_exposure"]=metering;
+    return report;
 }
 int main(int argc,char** argv){
     try{

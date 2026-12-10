@@ -367,7 +367,7 @@ enum NativePipeline {
     static func preserveJPEG(_ preset:[String:Any],source:URL,forceSDR:Bool=false)->[String:Any] {
         var p=preset
         p["tone_out"]=p["tone_in"];p["color_coefficients"]=Array(repeating:[0.0,0.0,0.0],count:13)
-        for key in ["tone_bezier","chroma_refinement","hue_adjustments","detail_options","slider_approximation","live_light","crop","raw_options"]{p.removeValue(forKey:key)}
+        for key in ["tone_bezier","chroma_refinement","hue_adjustments","detail_options","slider_approximation","live_light","crop","raw_options","auto_exposure"]{p.removeValue(forKey:key)}
         p["name"]="jpeg-preserve-appearance"
         p["hdr_strength"]=1.0
         let hdr = !forceSDR && AuxiliaryImage.hasHDR(source),format=p["output_selection"] as? String ?? "jpeg_hdr"
@@ -618,11 +618,30 @@ final class Worker {
         pl_set_cpu_budget(Int32(cpuBudget));defer{pl_set_cpu_budget(0)}
         let started=now,source=url.resolvingSymlinksInPath()
         let before=try size(source),format=preset["output_selection"] as? String ?? "jpeg_hdr"
-        let (full,fw,fh)=try NativePipeline.develop(source,options:dictionary(preset,"raw_options"),edge:0)
-        let crop=CropSettings(dictionary:dictionary(preset,"crop"))
+        var effective=preset
+        var metering:[String:Any]?=nil
+        let options=dictionary(preset,"raw_options")
+        let auto=dictionary(preset,"auto_exposure")
+        let (full,fw,fh)=try NativePipeline.develop(source,options:options,edge:0)
+        if !auto.isEmpty && !NativePipeline.isJPEGSource(source) {
+            let target=number(auto,"target",0.0325),ceiling=number(auto,"highlightCeiling",1.2)
+            guard target.isFinite,ceiling.isFinite,(0.005...0.25).contains(target),(0.8...1.5).contains(ceiling),
+                  auto["raw"] as? Bool==false,auto["creative"] as? Bool==true else{throw nativeFailure("Invalid creative auto exposure recipe")}
+            let meterStart=now
+            // LibRaw Auto brightness has already run; reuse developed pixels
+            // and sample at a fixed size. No second RAW development.
+            let (mw,mh)=NativePipeline.fit(full.width,full.height,boxWidth:768,boxHeight:768)
+            let meter=try NativePipeline.autoExposure(full.resized(mw,mh),target:target,highlightCeiling:ceiling)
+            var light=dictionary(preset,"live_light");light["exposure"]=meter.ev
+            effective["live_light"]=light
+            metering=["raw_ev":number(options,"raw_ev",0),"raw_auto_brightness":options["auto_bright"] as? Bool ?? false,
+                      "creative_ev":meter.ev,"creative_median":meter.median,"creative_peak":meter.peak,
+                      "meter_ms":milliseconds(meterStart),"raw_developments":1,"target":target,"highlightCeiling":ceiling]
+        }
+        let crop=CropSettings(dictionary:dictionary(effective,"crop"))
         let (cw,ch)=crop.nativeDimensions(width:fw,height:fh)
         let (w,h)=NativePipeline.target(cw,ch,options:dictionary(preset,"export_options"))
-        let a=try full.cropped(crop,width:w,height:h),b=try style(raw:a,preset:preset,cache:false)
+        let a=try full.cropped(crop,width:w,height:h),b=try style(raw:a,preset:effective,cache:false)
         let hasSourceHDR=NativePipeline.isJPEGSource(source) && AuxiliaryImage.hasHDR(source)
         let hdr:NativePixels?
         if hasSourceHDR && format != "jpeg_sdr" && format != "heic_sdr" {
@@ -630,7 +649,7 @@ final class Worker {
             hdr=try original.cropped(crop,width:w,height:h)
         }else{hdr=nil}
         let development=milliseconds(started)
-        let (image,selected)=try NativePipeline.encode(raw:a,styled:b,preset:preset,format:format,metadata:NativePipeline.captureProperties(source),allowFallback:false,sourceHDR:hdr)
+        let (image,selected)=try NativePipeline.encode(raw:a,styled:b,preset:effective,format:format,metadata:NativePipeline.captureProperties(source),allowFallback:false,sourceHDR:hdr)
         guard selected==format,try size(source)==before,
               let decoded=CGImageSourceCreateWithData(image as CFData,nil),
               let props=CGImageSourceCopyPropertiesAtIndex(decoded,0,nil) as? [String:Any],
@@ -639,12 +658,15 @@ final class Worker {
         let ext=format.hasPrefix("heic") ? ".heic":".jpg"
         let stem=virtualCopy?.stem(for:source) ?? source.deletingPathExtension().lastPathComponent
         let result=try ExportPairWriter.publish(source:source,folder:folder,stem:stem,ext:ext,image:image,overwrite:overwrite) {file in
-            let receipt:[String:Any]=["source":source.lastPathComponent,"width":w,"height":h,"raw_bytes":before,"development_seconds":Double(development)/1000,"selected_format":format,"selected_file":file,"selected_bytes":image.count,"export_ms":milliseconds(started),"original_hdr_gain_map":hasSourceHDR,"hdr_source":hdr != nil ? "imageio_preserved":"none_or_raw"]
+            var receipt:[String:Any]=["source":source.lastPathComponent,"width":w,"height":h,"raw_bytes":before,"development_seconds":Double(development)/1000,"selected_format":format,"selected_file":file,"selected_bytes":image.count,"export_ms":milliseconds(started),"original_hdr_gain_map":hasSourceHDR,"hdr_source":hdr != nil ? "imageio_preserved":"none_or_raw"]
+            if let metering=metering {receipt["auto_exposure"]=metering}
             var document:[String:Any]=["photo_lab_sidecar_version":1,"source_file":source.lastPathComponent,"source_path":source.path,"output_file":file,"editor_settings":editor,"pipeline_preset":preset,"export_result":receipt]
             if let virtualCopy=virtualCopy {document["virtual_copy"]=try JSONSerialization.jsonObject(with:JSONEncoder().encode(virtualCopy))}
             return try JSONSerialization.data(withJSONObject:document,options:[.prettyPrinted,.sortedKeys])
         }
-        return ["file":result.0.path,"sidecar":result.1.path,"folder":folder.path,"sizes":[format:Int64(image.count)],"export_ms":milliseconds(started),"development_ms":development,"original_bytes":before,"target_width":w,"target_height":h,"original_hdr_gain_map":hasSourceHDR,"hdr_source":hdr != nil ? "imageio_preserved":"none_or_raw"]
+        var report:[String:Any]=["file":result.0.path,"sidecar":result.1.path,"folder":folder.path,"sizes":[format:Int64(image.count)],"export_ms":milliseconds(started),"development_ms":development,"original_bytes":before,"target_width":w,"target_height":h,"original_hdr_gain_map":hasSourceHDR,"hdr_source":hdr != nil ? "imageio_preserved":"none_or_raw"]
+        if let metering=metering {report["auto_exposure"]=metering}
+        return report
     }
 }
 

@@ -391,6 +391,18 @@ import Darwin
             let restored=try worker.request(["op":"preview","path":path,"advanced":options,"settings":settings])
             precondition(restored["development_cached"] as? Bool==false)
             print("Real preview timing: \(second["ms"] ?? "?") ms (encode \(second["encode_ms"] ?? "?") ms), Metal dispatches: \(pl_metal_dispatch_count())")
+            var recipe=NativePipeline.preset(settings:settings,advanced:options,baseline:try NativePipeline.loadBaseline())
+            recipe["output_selection"]="jpeg_sdr"
+            var ro=options["raw_options"] as! [String:Any];ro["auto_bright"]=true;ro["raw_ev"]=0;recipe["raw_options"]=ro
+            recipe["auto_exposure"]=["raw":false,"creative":true,"target":0.2,"highlightCeiling":1.5]
+            let out=tmp.appendingPathComponent("adaptive-raw-export");try FileManager.default.createDirectory(at:out,withIntermediateDirectories:true)
+            let result=try worker.export(URL(fileURLWithPath:path),preset:recipe,folder:out,editor:NSNull())
+            let metering=result["auto_exposure"] as! [String:Any]
+            precondition(metering["raw_developments"] as? Int==1 && metering["raw_auto_brightness"] as? Bool==true)
+            let ev=metering["creative_ev"] as! Double
+            let expected=NativePipeline.exposureEV(median:metering["creative_median"] as! Double,peak:metering["creative_peak"] as! Double,target:0.2,highlightCeiling:1.5)
+            precondition(ev==expected && result["sizes"] as? [String:Int64] != nil)
+            print("Automatic LibRaw brightness and creative exposure verified with one development")
             print("Real LibRaw source, neutral comparison, edited native preview and development reuse verified")
             }
         }
