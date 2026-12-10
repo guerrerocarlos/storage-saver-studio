@@ -2842,6 +2842,13 @@ struct ContentView: View {
                         }
                 }.fixedSize(horizontal:true,vertical:false).focusEffectDisabled()
     }
+    private func photoToolPill(_ title:String,icon:String,selected:Bool)->some View {
+        Label(title,systemImage:icon)
+            .font(.system(size:12,weight:.medium))
+            .padding(.horizontal,8).frame(height:28)
+            .background(Color.white.opacity(selected ? 0.25:0.06),in:Capsule())
+            .contentShape(Capsule())
+    }
     var photoTools:some View {
         HStack(spacing:5) {
                 Button {
@@ -2852,23 +2859,21 @@ struct ContentView: View {
                         cropSession.commit(m.advanced.cropSelection)
                     }
                 } label:{
-                    Label("Crop",systemImage:"crop")
-                        .font(.system(size:12,weight:.medium))
-                        .padding(.horizontal,8).frame(height:28)
-                        .background(Color.white.opacity(m.cropEditing ? 0.25:0.06),in:Capsule())
+                    photoToolPill("Crop",icon:"crop",selected:m.cropEditing)
                 }.buttonStyle(.plain).focusEffectDisabled().pointingCursor()
                  .disabled(!m.ready || m.exporting)
                  .help(m.cropEditing ? "Apply crop and straighten":"Crop and straighten image")
                  .accessibilityAddTraits(m.cropEditing ? .isSelected:[])
                 EyeHoldButton(enabled:m.originalPhoto != nil,onHold:m.setEyeHeld)
                 AuxiliaryMapButton(source:m.auxiliarySourceURL,hdrStrength:$m.controls.hdr)
-                Toggle(isOn:Binding(get:{referenceOwnerMatches && referencePhoto.isVisible},set:{visible in
+                Button {
                     let id=m.filmstrip.selectedID
                     referencePhoto.activate(owner:id,reference:m.reference(for:id))
-                    if let link=referencePhoto.setVisible(visible,for:id),let id=id {m.setReference(link,for:id)}
-                })) {
-                    Label("Reference",systemImage:"rectangle.split.2x1")
-                }.toggleStyle(.button).controlSize(.small).focusEffectDisabled().pointingCursor()
+                    if let link=referencePhoto.setVisible(!referencePhoto.isVisible,for:id),let id=id {m.setReference(link,for:id)}
+                } label:{
+                    photoToolPill("Reference",icon:"rectangle.split.2x1",selected:referenceOwnerMatches && referencePhoto.isVisible)
+                }.buttonStyle(.plain).focusEffectDisabled().pointingCursor()
+                 .accessibilityAddTraits(referenceOwnerMatches && referencePhoto.isVisible ? .isSelected:[])
                  .help("Show or hide the left reference pane. Drop an image there to attach it to the current photo; hold ⌃Space when a reference is hidden.")
         }.fixedSize(horizontal:true,vertical:false)
     }
