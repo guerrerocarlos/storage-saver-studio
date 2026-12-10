@@ -155,7 +155,7 @@ final class Model: ObservableObject {
         return .init(id:entry.id,source:entry.source,name:entry.displayName,
             original:thumbnail.original,preview:thumbnail.preview ?? thumbnail.exported,exported:thumbnail.exportedURL != nil,
             phase:thumbnail.renderState.visiblePhase,rendered:thumbnail.rendered,disposition:entry.disposition,
-            selected:filmstrip.selectedIDs.contains(entry.id),active:filmstrip.selectedID==entry.id,aspect:thumbnail.aspectRatio)
+            selected:filmstrip.selectedIDs.contains(entry.id),active:filmstrip.selectedID==entry.id,aspect:thumbnail.aspectRatio,exportedURL:thumbnail.exportedURL)
     }
     private func markFilmstripPresentation(urgent:Bool=false) {
         filmstripPresentationDirty=true

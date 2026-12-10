@@ -90,16 +90,27 @@ import AppKit
         cell.choose={id,_ in selection.append(id)}
         cell.reveal={url in revealed.append(url)}
         precondition(cell.accessibilityPerformPress() && selection==[id])
-        for modifiers:NSEvent.ModifierFlags in [[],.command] {
+        var saved=items[200]
+        let exportedURL=URL(fileURLWithPath:"/tmp/synthetic-200.heic")
+        saved.exportedURL=exportedURL
+        precondition(saved != items[200],"Export target changes must reach mounted cells")
+        cell.update(saved,height:128)
+        for modifiers:NSEvent.ModifierFlags in [[],.command,.shift,[.shift,.command]] {
             let click=NSEvent.mouseEvent(with:.leftMouseDown,location:.zero,modifierFlags:modifiers,
                 timestamp:0,windowNumber:window.windowNumber,context:nil,eventNumber:1,clickCount:2,pressure:1)!
             cell.mouseDown(with:click)
         }
-        precondition(revealed==[items[200].source,items[200].source] && selection==[id])
+        precondition(revealed==[items[200].source,exportedURL,exportedURL,exportedURL] && selection==[id])
+        // No saved file must never silently reveal the original.
+        cell.update(items[200],height:128)
+        let missingExportClick=NSEvent.mouseEvent(with:.leftMouseDown,location:.zero,modifierFlags:.command,
+            timestamp:0,windowNumber:window.windowNumber,context:nil,eventNumber:1,clickCount:2,pressure:1)!
+        cell.mouseDown(with:missingExportClick)
+        precondition(revealed.count==4)
         let singleClick=NSEvent.mouseEvent(with:.leftMouseDown,location:.zero,modifierFlags:[],
             timestamp:0,windowNumber:window.windowNumber,context:nil,eventNumber:1,clickCount:1,pressure:1)!
         cell.mouseDown(with:singleClick)
-        precondition(selection==[id,id] && revealed.count==2)
+        precondition(selection==[id,id] && revealed.count==4)
         cell.prepareForReuse()
         precondition(cell.photoID==nil && cell.displayedImage==nil)
         var evicted=item(501);evicted.aspect=0.75

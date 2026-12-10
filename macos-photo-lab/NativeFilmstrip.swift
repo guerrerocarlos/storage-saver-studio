@@ -16,11 +16,12 @@ struct FilmstripPresentationItem:Equatable {
     let selected:Bool
     let active:Bool
     var aspect:CGFloat?=nil
+    var exportedURL:URL?=nil
 
     static func ==(a:Self,b:Self)->Bool {
         a.id==b.id && a.source==b.source && a.name==b.name && a.original===b.original &&
         a.preview===b.preview && a.exported==b.exported && a.phase==b.phase &&
-        a.rendered==b.rendered && a.disposition==b.disposition && a.selected==b.selected && a.active==b.active && a.aspect==b.aspect
+        a.rendered==b.rendered && a.disposition==b.disposition && a.selected==b.selected && a.active==b.active && a.aspect==b.aspect && a.exportedURL==b.exportedURL
     }
     var normal:NSImage? {preview ?? (rendered ? nil:original)}
     func imageWidth(height:CGFloat)->CGFloat {
@@ -110,7 +111,7 @@ final class FilmstripNativeCell:NSView {
         picture.alphaValue=next.disposition == .rejected ? 0.5:1
         setAccessibilityLabel(next.accessibleTitle)
         if !interactive {setAccessibilityRole(.image)}
-        toolTip=interactive ? next.name+(next.exported ? " — Exported":" — Queued")+"; hover for original · P: Pick · X: Reject · Double-click: Show original in Finder":nil
+        toolTip=interactive ? next.name+(next.exported ? " — Exported":" — Queued")+"; hover for original · P: Pick · X: Reject · Double-click: Show original in Finder · ⇧ or ⌘ double-click: Show latest saved file":nil
         updatePicture();needsLayout=true
     }
     private static let placeholder=NSImage(systemSymbolName:"photo.on.rectangle.angled",accessibilityDescription:nil)?.withSymbolConfiguration(.init(pointSize:28,weight:.regular))
@@ -148,7 +149,11 @@ final class FilmstripNativeCell:NSView {
     override func mouseDown(with event:NSEvent) {
         guard interactive,let item=item else{return}
         if event.clickCount>=2 {
-            reveal?(item.source)
+            let wantsExport = !event.modifierFlags.intersection([.shift,.command]).isEmpty
+            if wantsExport {
+                if let url=item.exportedURL {reveal?(url)}
+                else {NSSound.beep()}
+            } else {reveal?(item.source)}
             return
         }
         if event.modifierFlags.contains(.command) {return}
@@ -622,7 +627,10 @@ struct NativeFilmstrip: NSViewRepresentable,Equatable {
     func makeNSView(context:Context)->NativeFilmstripView {
         let view=NativeFilmstripView(frame:.zero)
         view.onSelect=onSelect
-        view.onReveal={NSWorkspace.shared.activateFileViewerSelecting([$0])}
+        view.onReveal={url in
+            guard FileManager.default.fileExists(atPath:url.path) else{NSSound.beep();return}
+            NSWorkspace.shared.activateFileViewerSelecting([url])
+        }
         view.onScrollActivity=onScrollActivity;view.onPrefetch=onPrefetch
         view.onDrop=onDrop;view.onDropTargeted=onDropTargeted
         regions.register("Filmstrip",view:view)
