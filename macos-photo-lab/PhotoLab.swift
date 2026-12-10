@@ -1357,6 +1357,7 @@ final class Model: ObservableObject {
     }
     private func load(_ url: URL) {
         guard !busy else {return}
+        exposureMeterMessage=nil
         cancelCropEditor()
         invalidateEstimate();previewGate.invalidateSource(); loaded = false; ready = false
         busy = true; status = NativePipeline.isJPEGSource(url) ? "Decoding JPEG…":"Developing RAW…"; name = filmstrip.entries.first(where:{$0.id==filmstrip.selectedID})?.displayName ?? url.lastPathComponent
@@ -1420,6 +1421,44 @@ final class Model: ObservableObject {
                 if let id=itemID,let revision=loadRevision {self.filmstripThumbnails[id,default:FilmstripThumbnail()].renderState.failed(revision)}
                 _=self.selectPendingFilmstrip()
             }}
+        }
+    }
+    @Published private(set) var exposureMeterMessage:String?
+    @Published private(set) var isMeteringExposure=false
+    var canMeterExposure:Bool {
+        ready && !busy && !exporting && !isMeteringExposure && filmstrip.selectedIDs.count==1 &&
+        sourceURL.map{!NativePipeline.isJPEGSource($0)} == true
+    }
+    func meterExposure() {
+        guard canMeterExposure,let url=sourceURL,let id=filmstrip.selectedID else{return}
+        let settings=advanced.dictionary,previous=controls.exposure
+        let previousAdvanced=advanced
+        isMeteringExposure=true;exposureMeterMessage="Measuring RAW…"
+        previewQueue.async {
+            do {
+                if self.previewWorker==nil {self.previewWorker=try Worker()}
+                let result=try self.previewWorker!.request(["op":"auto_exposure","path":url.path,"advanced":settings])
+                guard let ev=result["ev"] as? Double,let median=result["median"] as? Double,let peak=result["peak"] as? Double else {
+                    throw NSError(domain:"PhotoLab.Exposure",code:1,userInfo:[NSLocalizedDescriptionKey:"Invalid RAW exposure meter"])
+                }
+                DispatchQueue.main.async {
+                    self.isMeteringExposure=false
+                    // Discard stale estimates if the photo or manual edits changed
+                    // while measuring. Auto Exposure never broadcasts to a group.
+                    guard self.filmstrip.selectedID==id,self.sourceURL==url,
+                          self.filmstrip.selectedIDs.count==1,self.advanced==previousAdvanced,
+                          self.controls.exposure==previous else {self.exposureMeterMessage=nil;return}
+                    self.historyBoundary()
+                    self.controls.exposure=ev
+                    self.historyBoundary()
+                    self.exposureMeterMessage=String(format:"Auto %+.2f EV · median %.1f%% · bright P99 %.1f%%",ev,median*100,peak*100)
+                }
+            } catch {
+                DispatchQueue.main.async {
+                    self.isMeteringExposure=false
+                    if self.filmstrip.selectedID==id {self.exposureMeterMessage="Cannot meter RAW: "+error.localizedDescription}
+                }
+            }
         }
     }
     func resetAll() {
@@ -2282,6 +2321,14 @@ struct ContentView: View {
                         VStack(alignment:.leading,spacing:ScopePanelLayout.sectionSpacing) {
                             section("LIGHT · RELATIVE OFFSETS", "sun.max") {
                                 Knob(title:"Exposure",value:$m.controls.exposure,range:-2...2,multiplier:1,suffix:" EV")
+                                HStack {
+                                    Button {m.meterExposure()} label:{Label("Auto Exposure",systemImage:"wand.and.stars")}
+                                        .controlSize(.small).focusEffectDisabled().disabled(!m.canMeterExposure)
+                                        .help("Meter the selected developed RAW before the learned look; set Exposure once, protecting bright areas. Select one RAW.")
+                                    Spacer()
+                                }
+                                if let metering=m.exposureMeterMessage {Text(metering).font(.caption2).foregroundStyle(.secondary)}
+
                                 Knob(title:"Contrast",value:$m.controls.contrast,range:-0.5...0.5)
                                 Knob(title:"Highlights",value:$m.controls.highlights,range:-1.5...1.5,multiplier:1,suffix:" EV")
                                 Knob(title:"Shadows",value:$m.controls.shadows,range:-1.5...1.5,multiplier:1,suffix:" EV")

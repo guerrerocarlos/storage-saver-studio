@@ -88,6 +88,11 @@ enum NativePipeline {
         let (w,h)=fit(cw,ch,boxWidth:edge,boxHeight:edge)
         return try full.cropped(crop,width:w,height:h)
     }
+    static func autoExposure(_ pixels:NativePixels)throws->(ev:Double,median:Double,peak:Double) {
+        var ev=0.0,median=0.0,peak=0.0
+        guard pl_auto_exposure(pixels.pointer,&ev,&median,&peak)==1 else{throw bridgeFailure()}
+        return (ev,median,peak)
+    }
     static func isJPEGSource(_ url:URL)->Bool {["jpg","jpeg"].contains(url.pathExtension.lowercased())}
     static func developJPEG(_ url:URL,edge:Int)throws->(NativePixels,Int,Int) {
         guard let source=CGImageSourceCreateWithURL(url as CFURL,nil),
@@ -551,6 +556,14 @@ final class Worker {
             var r:[String:Any]=["width":width,"height":height,"original_bytes":try size(url),"development_ms":developMS]
             if let options=q["original_options"] as? [String:Any]{r["original_image"]=try original(options:options)}
             return r
+        case "auto_exposure":
+            guard let url=url,!NativePipeline.isJPEGSource(url) else{throw nativeFailure("Select a RAW photo")}
+            let options=dictionary(advanced,"raw_options")
+            let pixels:NativePixels
+            if source==url,sampleCrop.isIdentity,rawKey == (try jsonData(options)),let cached=raw {pixels=cached}
+            else {pixels=try NativePipeline.develop(url,options:options,edge:768).0}
+            let meter=try NativePipeline.autoExposure(pixels)
+            return ["ev":meter.ev,"median":meter.median,"peak":meter.peak]
         case "thumbnail":
             guard let url=url else{throw nativeFailure("Open a RAW photo first")}
             return ["image":try NativePipeline.thumbnail(url,options:dictionary(q,"raw_options"))]

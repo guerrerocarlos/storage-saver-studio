@@ -23,6 +23,7 @@ PLImage *pl_develop(const char *path, const char *options, int edge, int *fullWi
 PLImage *pl_resize(const PLImage *image,int width,int height);
 PLImage *pl_crop_rotate(const PLImage *image,double x,double y,double cropWidth,double cropHeight,double angle,int quarterTurns,int width,int height);
 PLImage *pl_style(const PLImage *image,const char *preset,int stage);
+int pl_auto_exposure(const PLImage *image,double *ev,double *median,double *peak);
 PLBytes pl_thumbnail(const char *path);
 PLBytes pl_encode(const PLImage *raw,const PLImage *styled,const char *preset,const char *format,const void *icc,size_t iccSize,const void *exif,size_t exifSize);
 PLBytes pl_encode_preserved_hdr(const PLImage *sdr,const PLImage *styled,const PLImage *originalHDR,const char *preset,const char *format,const void *icc,size_t iccSize,const void *exif,size_t exifSize);

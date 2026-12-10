@@ -17,6 +17,20 @@ import Darwin
     static func main()throws {
         setbuf(stdout,nil) // Preserve diagnostic progress if an assertion traps on CI.
         let headless=ProcessInfo.processInfo.environment["SSS_HEADLESS_CI"]=="1"
+        func meter(_ levels:[Float])throws->(ev:Double,median:Double,peak:Double) {
+            // Each supplied level is a full row of linear RGB; no gamma conversion.
+            let rgba=levels.flatMap{v in (0..<32).flatMap{_ in [v,v,v,Float(1)]}}
+            let pixels=try rgba.withUnsafeBufferPointer{try NativePixels(pl_from_linear_rgba($0.baseAddress,32,Int32(levels.count),1))}
+            return try NativePipeline.autoExposure(pixels)
+        }
+        let dark=try meter(Array(repeating:0.045,count:32))
+        let neutral=try meter(Array(repeating:0.18,count:32))
+        let bright=try meter(Array(repeating:0.72,count:32))
+        let backlit=try meter(Array(repeating:0.045,count:30)+[0.95,0.95])
+        let black=try meter(Array(repeating:0,count:32))
+        precondition(abs(dark.ev-2)<0.01 && abs(neutral.ev)<0.01 && abs(bright.ev+2)<0.01)
+        precondition(backlit.ev<0.1 && backlit.ev>=0 && black.ev==0,"Protect highlights and do not amplify a black image")
+        print("RAW auto exposure metering verified")
         print("Generating synthetic native image")
         let raw=try NativePixels(pl_test_image(320,240))
         // Test the actual floating-point native geometry path, not just UI bounds.

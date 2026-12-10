@@ -37,6 +37,37 @@ static std::vector<float> arr(id v){std::vector<float> a;if([v isKindOfClass:[NS
 static void checkRaw(int r){if(r!=LIBRAW_SUCCESS)throw std::runtime_error(libraw_strerror(r));}
 static float clip(float v,float lo=0,float hi=1){return std::clamp(v,lo,hi);}
 static float lum(RGB v){return .2126f*v.r+.7152f*v.g+.0722f*v.b;}
+// Meter the linear RGB developed RAW, before baseline or creative edits.
+// A bounded grid is enough for stable scene percentiles, even at full size.
+extern "C" int pl_auto_exposure(const PLImage *image,double *ev,double *median,double *peak) {
+    try {
+        if(!image||!ev||!median||!peak||image->w<1||image->h<1)throw std::runtime_error("Missing RAW exposure sample");
+        std::vector<float> luma,bright;
+        size_t count=size_t(image->w)*image->h;
+        int step=std::max(1,int(std::ceil(std::sqrt(double(count)/65536.0))));
+        for(int y=step/2;y<image->h;y+=step)for(int x=step/2;x<image->w;x+=step){
+            auto rgb=image->pixels[size_t(y)*image->w+x];
+            if(!std::isfinite(rgb.r)||!std::isfinite(rgb.g)||!std::isfinite(rgb.b))continue;
+            luma.push_back(clip(lum(rgb)));
+            bright.push_back(clip(std::max({rgb.r,rgb.g,rgb.b})));
+        }
+        if(luma.empty())throw std::runtime_error("RAW exposure sample has no finite pixels");
+        auto percentile=[](std::vector<float>& v,double q) {
+            size_t i=std::min(v.size()-1,size_t(std::ceil(q*v.size()))-1);
+            std::nth_element(v.begin(),v.begin()+i,v.end());return double(v[i]);
+        };
+        *median=percentile(luma,.50);
+        *peak=percentile(bright,.99);
+        // Mid-gray target, at most ±2 EV; constrain boost by the 99th
+        // percentile of the brightest channel to limit highlight clipping.
+        // A virtually black frame has no useful exposure cue.
+        if(*peak<.005){*ev=0;return 1;}
+        double target=std::log2(.18/std::max(*median,.001));
+        double ceiling=std::log2(.98/std::max(*peak,.001));
+        *ev=std::round(std::clamp(std::min(target,ceiling),-2.0,2.0)*100.0)/100.0;
+        return 1;
+    }catch(const std::exception&e){lastError=e.what();return 0;}
+}
 static RGB mul(RGB v,float f){return {v.r*f,v.g*f,v.b*f};}
 static float gamma(float x){x=clip(x);return x<=.0031308f?12.92f*x:1.055f*powf(x,1.f/2.4f)-.055f;}
 static float linear(float x){return x<=.04045f?x/12.92f:powf((x+.055f)/1.055f,2.4f);}
