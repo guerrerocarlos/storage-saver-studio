@@ -2,6 +2,8 @@
 
 Native macOS RAW and JPEG editor, photo compressor and JPEG / HEIC HDR experimentation lab. Ordinary JPEGs can be dropped directly and recompressed without an original RAW. No Luminar required. Opens maximized in the normal desktop Space with native window buttons integrated into the top toolbar; pinned live scopes include Histogram, Luma Waveform, RGB Parade and Rec.709 Vectorscope. Use P to pick photos and X to reject them in the carousel. Crop and straighten non-destructively with the Tools controls beside Resolution; hold the Eye button or Space for the original RAW.
 
+**Sharing and metering:** Cmd+C / Cmd+V transfer photo settings as native clipboard data and readable JSON; `sss-cli --meter RAW [target_fraction] [highlight_ceiling]` reports RAW exposure statistics without exporting. See [Auto Exposure](macos-photo-lab/README.md#experimental-auto-exposure). For a mixed RAW/JPEG batch with an SDR output preset, `--preserve-jpeg-sdr` retains JPEG base appearance without generating or preserving HDR gain maps; RAW inputs use the supplied preset.
+
 ## Experimental Auto Exposure
 
 Select one RAW and click **Auto Exposure** beneath the Exposure slider. It samples the developed linear RGB RAW before the learned baseline and relative edits, aims for 18% median luminance, limits the 99th percentile of the brightest channel to 98% and clamps the proposed offset to ±2 EV. Near-black frames are left unchanged. The recommendation replaces the Exposure offset (not additive), displays measured median and bright percentile, and is undoable. It does not change color/contrast, RAW-development controls, other selected photos, exported files or pipeline defaults. This is an opt-in exposure heuristic, not scene recognition or automatic highlight recovery.

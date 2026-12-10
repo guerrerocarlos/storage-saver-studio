@@ -88,10 +88,16 @@ enum NativePipeline {
         let (w,h)=fit(cw,ch,boxWidth:edge,boxHeight:edge)
         return try full.cropped(crop,width:w,height:h)
     }
-    static func autoExposure(_ pixels:NativePixels)throws->(ev:Double,median:Double,peak:Double) {
+    static func autoExposure(_ pixels:NativePixels,target:Double=0.18,highlightCeiling:Double=0.98)throws->(ev:Double,median:Double,peak:Double) {
         var ev=0.0,median=0.0,peak=0.0
         guard pl_auto_exposure(pixels.pointer,&ev,&median,&peak)==1 else{throw bridgeFailure()}
-        return (ev,median,peak)
+        return (exposureEV(median:median,peak:peak,target:target,highlightCeiling:highlightCeiling),median,peak)
+    }
+    static func exposureEV(median:Double,peak:Double,target:Double,highlightCeiling:Double=0.98)->Double {
+        guard peak>=0.005,median.isFinite,peak.isFinite,target.isFinite,highlightCeiling.isFinite else{return 0}
+        let desired=log2(min(0.25,max(0.005,target))/max(median,0.001))
+        let ceiling=log2(min(1.5,max(0.8,highlightCeiling))/max(peak,0.001))
+        return (min(2,max(-2,min(desired,ceiling)))*100).rounded()/100
     }
     static func isJPEGSource(_ url:URL)->Bool {["jpg","jpeg"].contains(url.pathExtension.lowercased())}
     static func developJPEG(_ url:URL,edge:Int)throws->(NativePixels,Int,Int) {
@@ -353,13 +359,13 @@ enum NativePipeline {
         if let coefficients=advanced["coefficients"]{p["color_coefficients"]=coefficients}
         return p
     }
-    static func preserveJPEG(_ preset:[String:Any],source:URL)->[String:Any] {
+    static func preserveJPEG(_ preset:[String:Any],source:URL,forceSDR:Bool=false)->[String:Any] {
         var p=preset
         p["tone_out"]=p["tone_in"];p["color_coefficients"]=Array(repeating:[0.0,0.0,0.0],count:13)
         for key in ["tone_bezier","chroma_refinement","hue_adjustments","detail_options","slider_approximation","live_light","crop","raw_options"]{p.removeValue(forKey:key)}
         p["name"]="jpeg-preserve-appearance"
         p["hdr_strength"]=1.0
-        let hdr=AuxiliaryImage.hasHDR(source),format=p["output_selection"] as? String ?? "jpeg_hdr"
+        let hdr = !forceSDR && AuxiliaryImage.hasHDR(source),format=p["output_selection"] as? String ?? "jpeg_hdr"
         if format.hasPrefix("heic"){p["output_selection"]=hdr ? "heic_adaptive":"heic_sdr"}else{p["output_selection"]=hdr ? "jpeg_hdr":"jpeg_sdr"}
         return p
     }
@@ -562,7 +568,7 @@ final class Worker {
             let pixels:NativePixels
             if source==url,sampleCrop.isIdentity,rawKey == (try jsonData(options)),let cached=raw {pixels=cached}
             else {pixels=try NativePipeline.develop(url,options:options,edge:768).0}
-            let meter=try NativePipeline.autoExposure(pixels)
+            let meter=try NativePipeline.autoExposure(pixels,target:number(q,"target",0.0325),highlightCeiling:number(q,"highlight_ceiling",1.2))
             return ["ev":meter.ev,"median":meter.median,"peak":meter.peak]
         case "thumbnail":
             guard let url=url else{throw nativeFailure("Open a RAW photo first")}

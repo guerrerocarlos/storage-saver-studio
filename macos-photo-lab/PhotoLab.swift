@@ -198,16 +198,32 @@ final class Model: ObservableObject {
         for entry in changed {queueBackgroundPreview(entry,state:entry.state)}
     }
     private static let settingsPasteboardType=NSPasteboard.PasteboardType("com.ssphoto.lab.settings-json")
-    var canPastePhotoSettings:Bool {NSPasteboard.general.data(forType:Self.settingsPasteboardType) != nil}
+    private func clipboardSettings()->UnsavedSettings? {
+        let board=NSPasteboard.general
+        let decoder=JSONDecoder()
+        if let data=board.data(forType:Self.settingsPasteboardType),let snapshot=try? decoder.decode(UnsavedSettings.self,from:data){return snapshot}
+        guard let text=board.string(forType:.string),let data=text.data(using:.utf8) else{return nil}
+        return (try? decoder.decode(SharedPhotoSettings.self,from:data))?.editor_settings
+            ?? (try? decoder.decode(UnsavedSettings.self,from:data))
+    }
+    var canPastePhotoSettings:Bool {clipboardSettings() != nil}
     func copyPhotoSettings() {
         let snapshot=UnsavedSettings(controls:controls,advanced:advanced,editTouched:editTouched,curvesTouched:curvesTouched)
         guard let data=try? JSONEncoder().encode(snapshot) else{return}
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setData(data,forType:Self.settingsPasteboardType)
+        // Publish portable, source-free JSON as well as the native type.
+        if let baseline=try? NativePipeline.loadBaseline(),
+           let editor=try? JSONSerialization.jsonObject(with:data),
+           let portable=try? JSONSerialization.data(withJSONObject:[
+            "photo_settings_version":1,"editor_settings":editor,
+            "pipeline_preset":NativePipeline.preset(settings:controls.dictionary,advanced:advanced.dictionary,baseline:baseline,renderedSource:sourceURL.map{NativePipeline.isJPEGSource($0)} ?? false)
+           ],options:[.prettyPrinted,.sortedKeys]),let text=String(data:portable,encoding:.utf8) {
+            NSPasteboard.general.setString(text,forType:.string)
+        } else if let text=String(data:data,encoding:.utf8) {NSPasteboard.general.setString(text,forType:.string)}
     }
     func pastePhotoSettings() {
-        guard let data=NSPasteboard.general.data(forType:Self.settingsPasteboardType),
-              var snapshot=try? JSONDecoder().decode(UnsavedSettings.self,from:data) else{return}
+        guard var snapshot=clipboardSettings() else{return}
         snapshot.advanced.migrateCurves()
         snapshot.advanced.syncFavorites(hdrStrength:snapshot.controls.hdr)
         atomicEdit(replaceSelected:true) {
@@ -1423,6 +1439,14 @@ final class Model: ObservableObject {
             }}
         }
     }
+    @Published var autoExposureTarget:Double = {
+        let stored=UserDefaults.standard.double(forKey:"autoExposureTarget")
+        return stored.isFinite && stored >= 0.005 && stored <= 0.25 ? stored : 0.0325
+    }() {didSet {UserDefaults.standard.set(autoExposureTarget,forKey:"autoExposureTarget")}}
+    @Published var autoExposureHighlightCeiling:Double = {
+        let stored=UserDefaults.standard.double(forKey:"autoExposureHighlightCeiling")
+        return stored.isFinite && stored >= 0.8 && stored <= 1.5 ? stored : 1.2
+    }() {didSet {UserDefaults.standard.set(autoExposureHighlightCeiling,forKey:"autoExposureHighlightCeiling")}}
     @Published private(set) var exposureMeterMessage:String?
     @Published private(set) var isMeteringExposure=false
     var canMeterExposure:Bool {
@@ -1432,12 +1456,12 @@ final class Model: ObservableObject {
     func meterExposure() {
         guard canMeterExposure,let url=sourceURL,let id=filmstrip.selectedID else{return}
         let settings=advanced.dictionary,previous=controls.exposure
-        let previousAdvanced=advanced
+        let previousAdvanced=advanced,target=autoExposureTarget,ceiling=autoExposureHighlightCeiling
         isMeteringExposure=true;exposureMeterMessage="Measuring RAW…"
         previewQueue.async {
             do {
                 if self.previewWorker==nil {self.previewWorker=try Worker()}
-                let result=try self.previewWorker!.request(["op":"auto_exposure","path":url.path,"advanced":settings])
+                let result=try self.previewWorker!.request(["op":"auto_exposure","path":url.path,"advanced":settings,"target":target,"highlight_ceiling":ceiling])
                 guard let ev=result["ev"] as? Double,let median=result["median"] as? Double,let peak=result["peak"] as? Double else {
                     throw NSError(domain:"PhotoLab.Exposure",code:1,userInfo:[NSLocalizedDescriptionKey:"Invalid RAW exposure meter"])
                 }
@@ -1447,7 +1471,7 @@ final class Model: ObservableObject {
                     // while measuring. Auto Exposure never broadcasts to a group.
                     guard self.filmstrip.selectedID==id,self.sourceURL==url,
                           self.filmstrip.selectedIDs.count==1,self.advanced==previousAdvanced,
-                          self.controls.exposure==previous else {self.exposureMeterMessage=nil;return}
+                          self.controls.exposure==previous,self.autoExposureTarget==target,self.autoExposureHighlightCeiling==ceiling else {self.exposureMeterMessage=nil;return}
                     self.historyBoundary()
                     self.controls.exposure=ev
                     self.historyBoundary()
@@ -1845,7 +1869,7 @@ struct Knob: View {
     var hueSector:Int?=nil
     @State private var draft=""
     @FocusState private var editing:Bool
-    var wholeUnits:Bool {multiplier != 1 || ["JPEG quality","HEIC quality","Target display peak","Gain map downsample","Gain map quality","Median filter passes","Wavelet noise threshold"].contains(title)}
+    var wholeUnits:Bool {title != "Auto Exposure target" && (multiplier != 1 || ["JPEG quality","HEIC quality","Target display peak","Gain map downsample","Gain map quality","Median filter passes","Wavelet noise threshold"].contains(title))}
     var step:Double {(wholeUnits ? 1:0.01)/multiplier}
     var formatted:String {String(format:wholeUnits ? "%.0f":"%.2f",value*multiplier)}
     func commit() {
@@ -2321,6 +2345,10 @@ struct ContentView: View {
                         VStack(alignment:.leading,spacing:ScopePanelLayout.sectionSpacing) {
                             section("LIGHT · RELATIVE OFFSETS", "sun.max") {
                                 Knob(title:"Exposure",value:$m.controls.exposure,range:-2...2,multiplier:1,suffix:" EV")
+                                Knob(title:"Auto Exposure target",value:$m.autoExposureTarget,range:0.005...0.25,defaultValue:0.0325)
+                                    .help("Target median RAW luminance. Lower values preserve a darker look; click Auto Exposure to meter using this target.")
+                                Knob(title:"Auto Exposure highlight ceiling",value:$m.autoExposureHighlightCeiling,range:0.8...1.5,defaultValue:1.2)
+                                    .help("Pre-look bright P99 exposure ceiling. Values above 100% permit brighter highlights; use lower values to protect detail.")
                                 HStack {
                                     Button {m.meterExposure()} label:{Label("Auto Exposure",systemImage:"wand.and.stars")}
                                         .controlSize(.small).focusEffectDisabled().disabled(!m.canMeterExposure)

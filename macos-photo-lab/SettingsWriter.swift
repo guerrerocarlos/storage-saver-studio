@@ -159,3 +159,8 @@ final class SettingsWriter {
     }
     func flush() {queue.sync {}}
 }
+
+// Text clipboard envelope; the effective pipeline preset is for external tools.
+struct SharedPhotoSettings:Decodable {
+    let editor_settings:UnsavedSettings
+}
