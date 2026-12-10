@@ -4,6 +4,10 @@ Native macOS RAW and JPEG editor, photo compressor and JPEG / HEIC HDR experimen
 
 **Sharing and metering:** Cmd+C / Cmd+V transfer photo settings as complete native clipboard data and compact JSON containing only changes from neutral defaults; Shift+Cmd+V merges only those changes; `sss-cli --meter RAW [target_fraction] [highlight_ceiling]` reports RAW exposure statistics without exporting. See [Auto Exposure](macos-photo-lab/README.md#experimental-auto-exposure). A pipeline preset containing `"auto_exposure":{"raw":false,"creative":true,"target":0.2,"highlightCeiling":1.5}` meters the already-developed RAW once and applies per-photo creative EV; RAW development options (including Auto brightness) are independent and the receipt records the measured EV. For a mixed RAW/JPEG batch with an SDR output preset, `--preserve-jpeg-sdr` retains JPEG base appearance without generating or preserving HDR gain maps; RAW inputs use the supplied preset.
 
+## Experimental SSS Light CLI
+
+A portable CPU-only SDR RAW→JPEG pilot with LibRaw stage timing and identity-baseline skipping. Build via `./linux-sss/build-light.sh /path/to/sss-light-cli`. See the [LibRaw audit and first benchmarks](docs/SSS_LIGHT.md). It is not a production replacement.
+
 ## Experimental Auto Exposure
 
 Select one RAW and click **Auto Exposure** beneath the Exposure slider. It samples the developed linear RGB RAW before the learned baseline and relative edits, aims for 18% median luminance, limits the 99th percentile of the brightest channel to 98% and clamps the proposed offset to ±2 EV. Near-black frames are left unchanged. The recommendation replaces the Exposure offset (not additive), displays measured median and bright percentile, and is undoable. It does not change color/contrast, RAW-development controls, other selected photos, exported files or pipeline defaults. This is an opt-in exposure heuristic, not scene recognition or automatic highlight recovery.

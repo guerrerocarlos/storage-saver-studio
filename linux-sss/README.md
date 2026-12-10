@@ -33,3 +33,7 @@ Parallel pilot: same eight CR3s, sequential four-thread 28.32 s, three concurren
 Higher-concurrency Beelink pilot (12 logical WSL CPUs, 24 GB configured WSL RAM): same 12 CR3s rendered in 16.92/17.96 s at 4×2 (repeat), 13.88 s at 6×2, 18.36 s at 8×1, 13.98 s at 12×1, and 19.00 s at 6×1. Peak RSS at 6×2 was 3.60 GiB versus 7.22 GiB at 12×1, no swap increase. Six concurrent jobs with two threads each is the recommended tested setting for this host. All 12 outputs passed native validation; compared with baseline only the ICC creation timestamp bytes changed.
 
 Adaptive SDR RAW recipes can include `"auto_exposure":{"raw":false,"creative":true,"target":0.2,"highlightCeiling":1.5}`. With `raw_options.auto_bright=true`, LibRaw automatically brightens the RAW, then the creative meter samples that same developed raster once at 768px. No second development. JSON receipt records measured median, P99, EV, metering milliseconds and one development.
+
+### SSS Light (experimental)
+
+Build the SDR-only target with `./linux-sss/build-light.sh OUTPUT_BINARY` on Linux or macOS; no libultrahdr dependency. The unchanged full CPU target retains HDR. Both print stage-level timings. See [LibRaw audit, dependencies, tests and measurements](../docs/SSS_LIGHT.md).

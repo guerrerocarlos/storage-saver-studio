@@ -29,8 +29,12 @@
 #include <jpeglib.h>
 #include <lcms2.h>
 #include <nlohmann/json.hpp>
+#ifndef SSS_LIGHT
 #include "ultrahdr_api.h"
+#endif
 using json=nlohmann::json;
+using Clock=std::chrono::steady_clock;
+static long ms(Clock::time_point t){return std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now()-t).count();}
 namespace fs=std::filesystem;
 struct RGB {float r,g,b;};
 struct PLImage {int w,h;std::vector<RGB> pixels;PLImage(int w,int h):w(w),h(h),pixels(size_t(w)*h){}};
@@ -88,16 +92,17 @@ static json meterExposure(const PLImage *full,double target,double ceiling){
     double ev=peak<.005?0:std::round(std::clamp(std::min(std::log2(target/std::max(median,.001)),std::log2(ceiling/std::max(peak,.001))),-2.,2.)*100)/100;
     return {{"ev",ev},{"median",median},{"peak",peak}};
 }
-static PLImage *develop(const char *path,const json& d){
+static PLImage *develop(const char *path,const json& d,json& timings){
+        auto tick=Clock::now();
         auto rawOwner=std::make_unique<LibRaw>();auto &raw=*rawOwner;checkRaw(raw.open_file(path));auto &p=raw.imgdata.params;
         std::string wb=d.value("wb",std::string("camera"));p.use_camera_wb=wb=="camera";p.use_auto_wb=wb=="auto";p.output_color=1;p.gamm[0]=1;p.gamm[1]=1;p.output_bps=16;p.no_auto_bright=!num(d,"auto_bright");p.highlight=num(d,"highlight_mode",2);p.fbdd_noiserd=num(d,"fbdd");p.med_passes=num(d,"median");p.threshold=num(d,"noise");p.user_qual=num(d,"demosaic",-1);p.adjust_maximum_thr=num(d,"raw_maximum",.75);p.aber[0]=num(d,"ca_red",1);p.aber[2]=num(d,"ca_blue",1);p.exp_shift=exp2(num(d,"raw_ev"));p.exp_correc=num(d,"raw_ev")!=0;p.exp_preser=num(d,"raw_preserve");
-        auto sizes=raw.imgdata.sizes;checkRaw(raw.unpack());checkRaw(raw.dcraw_process());int status=0;std::unique_ptr<libraw_processed_image_t,decltype(&LibRaw::dcraw_clear_mem)> bitmap(raw.dcraw_make_mem_image(&status),LibRaw::dcraw_clear_mem);checkRaw(status);
+        auto sizes=raw.imgdata.sizes;timings["raw_open_ms"]=ms(tick);tick=Clock::now();checkRaw(raw.unpack());timings["raw_unpack_ms"]=ms(tick);tick=Clock::now();checkRaw(raw.dcraw_process());timings["raw_process_ms"]=ms(tick);tick=Clock::now();int status=0;std::unique_ptr<libraw_processed_image_t,decltype(&LibRaw::dcraw_clear_mem)> bitmap(raw.dcraw_make_mem_image(&status),LibRaw::dcraw_clear_mem);checkRaw(status);
         if(!bitmap||bitmap->type!=LIBRAW_IMAGE_BITMAP||bitmap->colors!=3||bitmap->bits!=16)throw std::runtime_error("Expected 16-bit RGB LibRaw image");
         int w=bitmap->width,h=bitmap->height,x=0,y=0;auto crop=sizes.raw_inset_crops[0];
         if(sizes.flip==0&&crop.cwidth>0&&crop.cheight>0){int cx=int(crop.cleft)-sizes.left_margin,cy=int(crop.ctop)-sizes.top_margin;if(cx>=0&&cy>=0&&cx+crop.cwidth<=w&&cy+crop.cheight<=h){x=cx;y=cy;w=crop.cwidth;h=crop.cheight;}}
         auto src=std::make_unique<PLImage>(w,h);auto q=src.get();auto pixels=reinterpret_cast<const uint16_t*>(bitmap->data);int stride=bitmap->width;
         rows(h,[&](int j){for(int i=0;i<w;i++){auto a=pixels+(size_t(j+y)*stride+i+x)*3;q->pixels[size_t(j)*w+i]={a[0]/65535.f,a[1]/65535.f,a[2]/65535.f};}});
-        return src.release();
+        timings["raw_bitmap_float_ms"]=ms(tick);return src.release();
 }
 static PLImage *style(const PLImage *src,json p,int stage){
  auto out=std::make_unique<PLImage>(src->w,src->h);auto o=out.get();
@@ -127,6 +132,7 @@ static std::vector<uint8_t> jpeg(const PLImage *p,const json& ex,const void *icc
     while(c.next_scanline<c.image_height){auto src=p->pixels.data()+size_t(c.next_scanline)*p->w;for(int x=0;x<p->w;x++){row[x*3]=lrintf(clip(src[x].r)*255);row[x*3+1]=lrintf(clip(src[x].g)*255);row[x*3+2]=lrintf(clip(src[x].b)*255);}JSAMPROW ptr=row.data();jpeg_write_scanlines(&c,&ptr,1);}
     jpeg_finish_compress(&c);std::vector<uint8_t> out(buffer,buffer+n);jpeg_destroy_compress(&c);free(buffer);return out;
 }
+#ifndef SSS_LIGHT
 static void checkHDR(uhdr_error_info_t e){if(e.error_code!=UHDR_CODEC_OK)throw std::runtime_error(e.has_detail?e.detail:"Ultra HDR encode error");}
 static std::vector<uint8_t> hdr(const PLImage *raw,const PLImage *p,const json& preset,const std::vector<uint8_t>& base){
     auto h=dict(preset,"hdr_options");float cap=num(h,"headroom",4),scale=num(h,"scene_scale",4),threshold=num(h,"threshold",.65),transition=num(h,"transition",.35),strength=num(preset,"hdr_strength",1);
@@ -141,8 +147,7 @@ static std::vector<uint8_t> hdr(const PLImage *raw,const PLImage *p,const json& 
     checkHDR(uhdr_encode(e));auto result=uhdr_get_encoded_stream(e);if(!result||!is_uhdr_image(result->data,(int)result->data_sz))throw std::runtime_error("Encoded JPEG has no Ultra HDR gain map");auto d=(uint8_t*)result->data;return {d,d+result->data_sz};
 }
 
-using Clock=std::chrono::steady_clock;
-static long ms(Clock::time_point t){return std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now()-t).count();}
+#endif
 static std::vector<uint8_t> readBytes(const fs::path& p){
     std::ifstream f(p,std::ios::binary);if(!f)throw std::runtime_error("Cannot read "+p.string());
     return {std::istreambuf_iterator<char>(f),std::istreambuf_iterator<char>()};
@@ -182,9 +187,12 @@ static json exportOne(const fs::path& source,const fs::path& out,const json& pre
     const auto format=preset.value("output_selection",std::string("jpeg_hdr"));
     if(format!="jpeg_hdr"&&format!="jpeg_sdr")throw std::runtime_error("Linux pilot supports JPEG SDR/Ultra HDR only");
     auto bytes=fs::file_size(source);auto modified=fs::last_write_time(source);
-    json effective=preset,metering;
+    json effective=preset,metering,timings=json::object();
+#ifdef SSS_LIGHT
+    if(format!="jpeg_sdr")throw std::runtime_error("SSS Light supports only SDR JPEG");
+#endif
     auto rawOptions=dict(preset,"raw_options"),autoExposure=dict(preset,"auto_exposure");
-    std::unique_ptr<PLImage> full(develop(source.c_str(),rawOptions));
+    std::unique_ptr<PLImage> full(develop(source.c_str(),rawOptions,timings));
     if(!autoExposure.empty()){
         double target=num(autoExposure,"target",.0325),ceiling=num(autoExposure,"highlightCeiling",1.2);
         if(!std::isfinite(target)||!std::isfinite(ceiling)||target<.005||target>.25||ceiling<.8||ceiling>1.5||autoExposure.value("raw",true)||!autoExposure.value("creative",false))throw std::runtime_error("Invalid creative auto exposure recipe");
@@ -195,22 +203,51 @@ static json exportOne(const fs::path& source,const fs::path& out,const json& pre
     }
     double scale=std::min({1.,double(bw)/full->w,double(bh)/full->h});
     int w=even(full->w*scale,std::min(full->w,bw)),h=even(full->h*scale,std::min(full->h,bh));
-    std::unique_ptr<PLImage> raw(resizeImage(full.get(),w,h));full.reset();
-    std::unique_ptr<PLImage> tone(style(raw.get(),effective,0)),styled(style(tone.get(),effective,1));tone.reset();
+    auto tick=Clock::now();std::unique_ptr<PLImage> raw(resizeImage(full.get(),w,h));full.reset();timings["resize_ms"]=ms(tick);tick=Clock::now();
+    std::unique_ptr<PLImage> tone;
+#ifdef SSS_LIGHT
+    // Identity curves and zero color matrix are common in production. Retain
+    // the exact gamma conversion and near-black guard, but skip interpolation
+    // and all zero coefficient multiplications.
+    bool neutral=effective["tone_in"]==effective["tone_out"]&&!effective.contains("tone_bezier")&&arr(dict(effective,"chroma_refinement").value("hue_gains",json::array())).empty();
+    auto knots=curveArray(effective["tone_in"]);
+    neutral=neutral&&knots.size()>=2&&knots.front()==0&&knots.back()==1&&std::adjacent_find(knots.begin(),knots.end(),[](double a,double b){return !std::isfinite(a)||!std::isfinite(b)||a>=b;})==knots.end();
+    auto coefficients=effective["color_coefficients"];
+    neutral=neutral&&coefficients.is_array()&&coefficients.size()==13;
+    for(auto& row:coefficients)neutral=neutral&&row.is_array()&&row.size()==3&&!any(arr(row));
+    if(neutral&&!std::getenv("SSS_LIGHT_REFERENCE_BASELINE")&&std::isfinite(num(effective,"tone_strength",1))&&std::isfinite(num(effective,"color_strength",1))&&num(effective,"residual_limit",.18)>=0){
+        tone=std::make_unique<PLImage>(w,h);
+        rows(h,[&](int y){for(int x=0;x<w;x++){size_t i=size_t(y)*w+x;auto p=raw->pixels[i];tone->pixels[i]=gam(lum(p)>1e-7f?p:RGB{});}});
+    }else tone.reset(style(raw.get(),effective,0));
+#else
+    tone.reset(style(raw.get(),effective,0));
+#endif
+    timings["baseline_ms"]=ms(tick);tick=Clock::now();
+    std::unique_ptr<PLImage> styled(style(tone.get(),effective,1));tone.reset();timings["creative_ms"]=ms(tick);
     auto development=ms(start);
     fs::path folder=out/source.stem();if(!fs::create_directory(folder))throw std::runtime_error("Output stem already exists");
-    auto icc=srgbProfile();auto base=jpeg(styled.get(),ex,icc.data(),icc.size(),nullptr,0);
+    tick=Clock::now();auto icc=srgbProfile();auto base=jpeg(styled.get(),ex,icc.data(),icc.size(),nullptr,0);timings["jpeg_ms"]=ms(tick);tick=Clock::now();
     fs::path scratch=folder/".base.jpg";writeBytes(scratch,base);metadata(source,scratch);base=readBytes(scratch);
+    timings["metadata_ms"]=ms(tick);
+#ifdef SSS_LIGHT
+    auto result=std::move(base);
+#else
     auto result=format=="jpeg_hdr"?hdr(raw.get(),styled.get(),effective,base):base;
+#endif
     fs::remove(scratch);
     if(fs::file_size(source)!=bytes||fs::last_write_time(source)!=modified)throw std::runtime_error("Source changed during export");
     fs::path file=folder/(source.stem().string()+".jpg");writeBytes(file,result);
     fs::create_directory(folder/".photolab");fs::path side=folder/".photolab"/(file.filename().string()+".photolab.json");
     json receipt={{"source",source.filename().string()},{"selected_format",format},{"selected_bytes",result.size()},{"width",w},{"height",h},{"export_ms",ms(start)},{"raw_bytes",bytes}};
     if(!metering.is_null())receipt["auto_exposure"]=metering;
+    receipt["stage_ms"]=timings;
     writeJSON(side,{{"photo_lab_sidecar_version",1},{"source_file",source.filename().string()},{"source_path",source.string()},{"output_file",file.filename().string()},{"pipeline_preset",preset},{"export_result",receipt}});
     json report={{"file",file.string()},{"sidecar",side.string()},{"folder",folder.string()},{"sizes",{{format,result.size()}}},{"development_ms",development},{"export_ms",ms(start)},{"original_bytes",bytes},{"target_width",w},{"target_height",h},{"engine","sss-linux-cpu"}};
     if(!metering.is_null())report["auto_exposure"]=metering;
+    report["stage_ms"]=timings;
+#ifdef SSS_LIGHT
+    report["engine"]="sss-light-cpu";
+#endif
     return report;
 }
 int main(int argc,char** argv){
@@ -218,7 +255,13 @@ int main(int argc,char** argv){
         fs::path presetPath,out;std::vector<fs::path> sources;int threads=4,jobs=1;bool continueOnError=false;
         for(int i=1;i<argc;i++){
             std::string a=argv[i];
-            if(a=="--help"){std::cout<<"Usage: sss-cli --preset JSON --source RAW [RAW ...] --out NEW_DIRECTORY [--threads 1-16] [--jobs 1-12] [--continue-on-error]\nLinux pilot: CR2/CR3, JPEG SDR/Ultra HDR, identity crop only.\n";return 0;}
+            if(a=="--help"){
+#ifdef SSS_LIGHT
+                std::cout<<"Usage: sss-light-cli --preset JSON --source RAW [RAW ...] --out NEW_DIRECTORY [--threads 1-16] [--jobs 1-12] [--continue-on-error]\nLinux pilot / macOS CPU: CR2/CR3, SDR JPEG only, identity crop.\n";
+#else
+                std::cout<<"Usage: sss-cli --preset JSON --source RAW [RAW ...] --out NEW_DIRECTORY [--threads 1-16] [--jobs 1-12] [--continue-on-error]\nLinux pilot: CR2/CR3, JPEG SDR/Ultra HDR, identity crop only.\n";
+#endif
+                return 0;}
             if(a=="--preset"||a=="--out"||a=="--threads"||a=="--jobs"){if(++i==argc)throw std::runtime_error("Missing argument");if(a=="--preset")presetPath=argv[i];else if(a=="--out")out=argv[i];else if(a=="--threads")threads=std::stoi(argv[i]);else jobs=std::stoi(argv[i]);}
             else if(a=="--continue-on-error")continueOnError=true;
             else if(a=="--source"){while(i+1<argc&&std::string(argv[i+1]).rfind("--",0)!=0)sources.emplace_back(argv[++i]);}
