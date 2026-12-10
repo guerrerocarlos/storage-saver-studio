@@ -2494,6 +2494,7 @@ struct ContentView: View {
     @State private var editorPanelDragWidth:Double?
     @FocusState private var exportFocused:Bool
     @State private var initialExportFocusApplied=false
+    @State private var showAdvancedHEIC=false
     private var filmstripHeight:CGFloat {CGFloat(FilmstripSizing.clamped(storedFilmstripHeight))}
     enum SidebarMode:Hashable {case curves,hdr,edit,hidden}
     @State private var sidebarMode:SidebarMode = .edit
@@ -2911,6 +2912,12 @@ struct ContentView: View {
                                 }
                             }.labelsHidden().frame(width:145).controlSize(.small).pointingCursor()
                              .help("Choose 8-bit or 10-bit SDR, Adaptive HDR, or 10-bit PQ HDR. HDR bit depth is determined by its encoder.")
+                            if m.advanced.outputSelection=="heic_sdr" {
+                                Toggle("ADV.",isOn:$showAdvancedHEIC)
+                                    .toggleStyle(.button).controlSize(.small).focusEffectDisabled().pointingCursor()
+                                    .help(showAdvancedHEIC ? "Hide advanced HEIC encoder settings":"Show advanced HEIC encoder settings")
+                                    .accessibilityLabel("Advanced HEIC settings")
+                            }
                         }
                 }.fixedSize(horizontal:true,vertical:false).focusEffectDisabled()
     }
@@ -3054,9 +3061,12 @@ struct ContentView: View {
                     }
                 }
             }
-            if m.advanced.outputSelection=="heic_sdr" {codecSettingsRow}
+            if m.advanced.outputSelection=="heic_sdr" && showAdvancedHEIC {codecSettingsRow}
         }.padding(.leading,92).padding(.trailing,15).padding(.vertical,5).background(Color(white:0.065))
-         .onChange(of:m.advanced.outputSelection){_,_ in updateOutputNavigation()}
+         .onChange(of:m.advanced.outputSelection){_,selection in
+             if selection != "heic_sdr" {showAdvancedHEIC=false}
+             updateOutputNavigation()
+         }
     }
     // Use a dedicated blank region for window dragging, never the editor controls.
     private func toolbarDragSpace(minLength:CGFloat)->some View {
