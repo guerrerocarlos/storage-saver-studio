@@ -257,7 +257,7 @@ final class Model: ObservableObject {
             }
             DispatchQueue.main.async {
                 guard self.queueRawFiles([pair.raw]),
-                      let owner=self.filmstrip.entries.first(where:{$0.source==pair.raw.standardizedFileURL})?.id else{return}
+                      let owner=self.filmstrip.entries.first(where:{$0.source==pair.raw.standardizedFileURL && $0.virtualCopy==nil})?.id else{return}
                 self.setReference(PhotoReference(source:pair.processed,visible:true),for:owner)
             }
         }
@@ -2466,7 +2466,9 @@ struct ContentView: View {
         }.fixedSize()
     }
     var codecSettingsRow:some View {
-        HStack(spacing:10) {
+        let tuOptions:[(title:String,value:Int)]=[("Default",0),("1",1),("2",2),("3",3),("4",4)]
+        let complexityOptions:[(title:String,value:Int)]=[("Default",-1)]+stride(from:0,through:100,by:10).map{(String($0),$0)}
+        return HStack(spacing:10) {
             if m.advanced.outputSelection=="heic_sdr" {
                 EncoderPopup(fullName:"Preset",detail:"Encoding speed versus compression efficiency. Slower presets spend more time optimizing the image.",
                              options:["ultrafast","superfast","veryfast","faster","fast","medium","slow","slower","veryslow","placebo"].map{($0,$0)},
@@ -2476,13 +2478,13 @@ struct ContentView: View {
                              options:["psnr","ssim","grain","fastdecode"].map{($0,$0)},
                              selection:Binding(get:{m.advanced.heicTune ?? "ssim"},set:{m.advanced.heicTune=$0}))
                     .frame(width:100)
-                EncoderPopup(fullName:"TU intra depth",detail:"Maximum intra transform-unit subdivision depth. Default follows the encoder preset; larger values permit more subdivisions.",
-                             options:[("Default",0)]+(1...4).map{(String($0),$0)},
-                             selection:Binding(get:{m.advanced.heicTU ?? 0},set:{m.advanced.heicTU=$0==0 ? nil:$0}))
+                EncoderPopup<Int>(fullName:"TU intra depth",detail:"Maximum intra transform-unit subdivision depth. Default follows the encoder preset; larger values permit more subdivisions.",
+                             options:tuOptions,
+                             selection:Binding<Int>(get:{m.advanced.heicTU ?? 0},set:{m.advanced.heicTU=$0==0 ? nil:$0}))
                     .frame(width:85)
-                EncoderPopup(fullName:"Complexity",detail:"Encoder complexity override (0–100). Default leaves the encoder's preset unchanged.",
-                             options:[("Default",-1)]+stride(from:0,through:100,by:10).map{(String($0),$0)},
-                             selection:Binding(get:{m.advanced.heicComplexity ?? -1},set:{m.advanced.heicComplexity=$0<0 ? nil:$0}))
+                EncoderPopup<Int>(fullName:"Complexity",detail:"Encoder complexity override (0–100). Default leaves the encoder's preset unchanged.",
+                             options:complexityOptions,
+                             selection:Binding<Int>(get:{m.advanced.heicComplexity ?? -1},set:{m.advanced.heicComplexity=$0<0 ? nil:$0}))
                     .frame(width:85)
                 EncoderCheckbox(title:"Lossless codec",fullName:"Lossless HEVC",detail:"Lossless codec mode; RGB conversion and chroma subsampling may still lose information.",
                                 isOn:Binding(get:{m.advanced.heicLossless ?? false},set:{m.advanced.heicLossless=$0}))
