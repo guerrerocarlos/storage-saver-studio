@@ -33,6 +33,10 @@ import Darwin
         precondition(abs(NativePipeline.exposureEV(median:0.01585,peak:0.08727,target:0.036)-1.18)<0.02)
         precondition(NativePipeline.exposureEV(median:0.045,peak:0.95,target:0.18)<0.1)
         precondition(abs(NativePipeline.exposureEV(median:0.02203704,peak:0.8125478,target:0.0325,highlightCeiling:1.2)-0.56)<0.01)
+        let rawOptions:[String:Any]=["raw_ev":1.5,"wb":"auto","raw_preserve":0.4]
+        let neutralOptions=NativePipeline.meterRawOptions(rawOptions,rawStage:true)
+        precondition(neutralOptions["raw_ev"] as? Double==0 && neutralOptions["wb"] as? String=="auto" && neutralOptions["raw_preserve"] as? Double==0.4)
+        precondition(NativePipeline.meterRawOptions(rawOptions,rawStage:false)["raw_ev"] as? Double==1.5)
         print("RAW auto exposure metering verified")
         print("Generating synthetic native image")
         let raw=try NativePixels(pl_test_image(320,240))
@@ -356,6 +360,16 @@ import Darwin
             let second=try worker.request(["op":"preview","path":path,"advanced":options,"settings":edited])
             precondition(second["image"] is Data && second["development_cached"] as? Bool==true)
             precondition(first["image"] as? Data != second["image"] as? Data)
+            var changedRAW=options
+            var rawOptions=options["raw_options"] as! [String:Any];rawOptions["raw_ev"]=0.56;changedRAW["raw_options"]=rawOptions
+            let rawStage=try worker.request(["op":"preview","path":path,"advanced":changedRAW,"settings":settings])
+            precondition(rawStage["development_cached"] as? Bool==false)
+            let estimate=try worker.request(["op":"auto_exposure","path":path,"advanced":changedRAW,"raw_stage":true])
+            let initial=try worker.request(["op":"auto_exposure","path":path,"advanced":options,"raw_stage":true])
+            precondition(estimate["ev"] as? Double==initial["ev"] as? Double,"RAW metering must ignore an existing RAW exposure")
+            print("Creative exposure reused development; RAW exposure required fresh RAW development (\(rawStage["development_ms"] ?? "?") ms)")
+            // Restore the neutral cache for the remaining existing tests.
+            _=try worker.request(["op":"preview","path":path,"advanced":options,"settings":settings])
             var crop=CropSettings()
             crop.setRect(CGRect(x:0.15,y:0.15,width:0.3,height:0.55))
             var croppedOptions=options;croppedOptions["crop"]=crop.dictionary

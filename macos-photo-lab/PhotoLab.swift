@@ -1448,20 +1448,23 @@ final class Model: ObservableObject {
         return stored.isFinite && stored >= 0.8 && stored <= 1.5 ? stored : 1.2
     }() {didSet {UserDefaults.standard.set(autoExposureHighlightCeiling,forKey:"autoExposureHighlightCeiling")}}
     @Published private(set) var exposureMeterMessage:String?
+    @Published private(set) var rawExposureMeterMessage:String?
     @Published private(set) var isMeteringExposure=false
     var canMeterExposure:Bool {
         ready && !busy && !exporting && !isMeteringExposure && filmstrip.selectedIDs.count==1 &&
         sourceURL.map{!NativePipeline.isJPEGSource($0)} == true
     }
-    func meterExposure() {
+    func meterExposure(rawStage:Bool=false) {
         guard canMeterExposure,let url=sourceURL,let id=filmstrip.selectedID else{return}
         let settings=advanced.dictionary,previous=controls.exposure
         let previousAdvanced=advanced,target=autoExposureTarget,ceiling=autoExposureHighlightCeiling
-        isMeteringExposure=true;exposureMeterMessage="Measuring RAW…"
+        isMeteringExposure=true
+        if rawStage {rawExposureMeterMessage="Measuring neutral RAW…"}
+        else {exposureMeterMessage="Measuring RAW…"}
         previewQueue.async {
             do {
                 if self.previewWorker==nil {self.previewWorker=try Worker()}
-                let result=try self.previewWorker!.request(["op":"auto_exposure","path":url.path,"advanced":settings,"target":target,"highlight_ceiling":ceiling])
+                let result=try self.previewWorker!.request(["op":"auto_exposure","path":url.path,"advanced":settings,"target":target,"highlight_ceiling":ceiling,"raw_stage":rawStage])
                 guard let ev=result["ev"] as? Double,let median=result["median"] as? Double,let peak=result["peak"] as? Double else {
                     throw NSError(domain:"PhotoLab.Exposure",code:1,userInfo:[NSLocalizedDescriptionKey:"Invalid RAW exposure meter"])
                 }
@@ -1471,16 +1474,23 @@ final class Model: ObservableObject {
                     // while measuring. Auto Exposure never broadcasts to a group.
                     guard self.filmstrip.selectedID==id,self.sourceURL==url,
                           self.filmstrip.selectedIDs.count==1,self.advanced==previousAdvanced,
-                          self.controls.exposure==previous,self.autoExposureTarget==target,self.autoExposureHighlightCeiling==ceiling else {self.exposureMeterMessage=nil;return}
+                          self.controls.exposure==previous,self.autoExposureTarget==target,self.autoExposureHighlightCeiling==ceiling else {
+                        if rawStage {self.rawExposureMeterMessage=nil}else{self.exposureMeterMessage=nil}
+                        return
+                    }
                     self.historyBoundary()
-                    self.controls.exposure=ev
+                    if rawStage {self.advanced.rawEV=ev}else{self.controls.exposure=ev}
                     self.historyBoundary()
-                    self.exposureMeterMessage=String(format:"Auto %+.2f EV · median %.1f%% · bright P99 %.1f%%",ev,median*100,peak*100)
+                    let message=String(format:"Auto %+.2f EV · median %.1f%% · bright P99 %.1f%%",ev,median*100,peak*100)
+                    if rawStage {self.rawExposureMeterMessage=message}else{self.exposureMeterMessage=message}
                 }
             } catch {
                 DispatchQueue.main.async {
                     self.isMeteringExposure=false
-                    if self.filmstrip.selectedID==id {self.exposureMeterMessage="Cannot meter RAW: "+error.localizedDescription}
+                    if self.filmstrip.selectedID==id {
+                        let message="Cannot meter RAW: "+error.localizedDescription
+                        if rawStage {self.rawExposureMeterMessage=message}else{self.exposureMeterMessage=message}
+                    }
                 }
             }
         }
@@ -2727,6 +2737,11 @@ struct ContentView: View {
                 }.focusEffectDisabled()
                 Toggle("Auto brightness",isOn:$m.advanced.autoBright).focusEffectDisabled()
                 Knob(title:"RAW exposure",value:$m.advanced.rawEV,range:-2...3,multiplier:1,suffix:" EV")
+                Button {m.meterExposure(rawStage:true)} label:{Label("RAW Auto Exposure",systemImage:"wand.and.stars")}
+                    .controlSize(.small).focusEffectDisabled().disabled(!m.canMeterExposure)
+                    .help("Meter with RAW exposure reset to zero and apply the calibrated absolute correction during RAW development. Creative Exposure is not changed.")
+                if let message=m.rawExposureMeterMessage {Text(message).font(.caption2).foregroundStyle(.secondary)}
+                Text("Uses the Auto Exposure target and highlight ceiling above. For comparison, set creative Exposure to zero to avoid applying both corrections.").font(.caption2).foregroundStyle(.secondary)
                 Knob(title:"Preserve highlights",value:$m.advanced.rawPreserve,range:0...1)
                 Knob(title:"Maximum adjustment",value:$m.advanced.rawMaximum,range:0...1,defaultValue:0.75)
                 Knob(title:"Wavelet noise threshold",value:$m.advanced.noise,range:0...1000,multiplier:1,suffix:"")

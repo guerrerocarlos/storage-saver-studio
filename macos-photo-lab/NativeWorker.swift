@@ -88,6 +88,11 @@ enum NativePipeline {
         let (w,h)=fit(cw,ch,boxWidth:edge,boxHeight:edge)
         return try full.cropped(crop,width:w,height:h)
     }
+    static func meterRawOptions(_ options:[String:Any],rawStage:Bool)->[String:Any] {
+        var result=options
+        if rawStage {result["raw_ev"]=0.0}
+        return result
+    }
     static func autoExposure(_ pixels:NativePixels,target:Double=0.18,highlightCeiling:Double=0.98)throws->(ev:Double,median:Double,peak:Double) {
         var ev=0.0,median=0.0,peak=0.0
         guard pl_auto_exposure(pixels.pointer,&ev,&median,&peak)==1 else{throw bridgeFailure()}
@@ -564,7 +569,9 @@ final class Worker {
             return r
         case "auto_exposure":
             guard let url=url,!NativePipeline.isJPEGSource(url) else{throw nativeFailure("Select a RAW photo")}
-            let options=dictionary(advanced,"raw_options")
+            // RAW exposure is an absolute development setting, not an
+            // additive correction to a previously exposed RAW.
+            let options=NativePipeline.meterRawOptions(dictionary(advanced,"raw_options"),rawStage:q["raw_stage"] as? Bool ?? false)
             let pixels:NativePixels
             if source==url,sampleCrop.isIdentity,rawKey == (try jsonData(options)),let cached=raw {pixels=cached}
             else {pixels=try NativePipeline.develop(url,options:options,edge:768).0}
