@@ -74,6 +74,25 @@ import Darwin
         let advanced:[String:Any]=["baseline_profile":"default","output_selection":"jpeg_hdr","export_options":["jpeg_quality":50,"heic_quality":50,"heic_bit_depth":10,"heic_chroma":"420"],"hdr_options":["scene_scale":4,"headroom":4,"threshold":0.3,"transition":0.2]]
         let preset=NativePipeline.preset(settings:["hdr":1],advanced:advanced,baseline:baseline)
         let styled=try raw.styled(preset,stage:0).styled(preset,stage:1)
+        // Curve bypass must affect actual native pixels, not only the UI.
+        var customCurves=AdvancedSettings.defaults
+        customCurves.defaultToneIn=[0,0.5,1];customCurves.defaultToneOut=[0,0.25,1]
+        customCurves.defaultCoefficients=Array(repeating:[0.05,0.02,-0.02],count:13)
+        func curvePixels(_ a:AdvancedSettings)throws->Data {
+            let p=NativePipeline.preset(settings:Controls().dictionary,advanced:a.dictionary,baseline:baseline)
+            let image=try raw.styled(p,stage:0).styled(p,stage:1)
+            return try NativePipeline.data(pl_rgb8(image.pointer,0))
+        }
+        let curveOn=try curvePixels(customCurves)
+        customCurves.areCurvesEnabled=false
+        let curveOff=try curvePixels(customCurves)
+        let noCurves=try curvePixels(.defaults)
+        precondition(curveOn != curveOff && curveOff==noCurves,"Bypass must remove both curve effects")
+        customCurves.areCurvesEnabled=true
+        let restoredCurves=try curvePixels(customCurves)
+        precondition(restoredCurves==curveOn,"Re-enabling curves must reproduce the original edited pixels")
+        print("Native curve bypass and exact re-enable verified")
+
         if ProcessInfo.processInfo.environment["SSS_DISABLE_METAL"]==nil,MTLCreateSystemDefaultDevice() != nil {
             precondition(pl_metal_available() != 0,"Metal shaders must compile on a supported Mac")
             var rich=preset

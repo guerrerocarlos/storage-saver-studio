@@ -146,6 +146,11 @@ struct AdvancedSettings: Codable, Equatable {
     var toneIn: [Double]? = nil, toneOut: [Double]? = nil, coefficients: [[Double]]? = nil
     // Optional fields decode older saved Advanced settings without losing them.
     var baselineProfile: String? = nil
+    var curvesEnabled: Bool? = nil
+    var areCurvesEnabled:Bool {
+        get {curvesEnabled ?? true}
+        set {curvesEnabled=newValue ? nil:false}
+    }
     var defaultToneIn: [Double]? = nil, defaultToneOut: [Double]? = nil, defaultCoefficients: [[Double]]? = nil
     var toneBezier:[[Double]]?=nil,defaultToneBezier:[[Double]]?=nil
     var activeBezier:[[Double]]? {isDefault ? defaultToneBezier:toneBezier}
@@ -244,7 +249,7 @@ struct AdvancedSettings: Codable, Equatable {
         toneBezier=nil;defaultToneBezier=nil
     }
     func curvesMatch(_ other:AdvancedSettings)->Bool {
-        activeProfile==other.activeProfile && activeToneIn==other.activeToneIn && activeToneOut==other.activeToneOut &&
+        areCurvesEnabled==other.areCurvesEnabled && activeProfile==other.activeProfile && activeToneIn==other.activeToneIn && activeToneOut==other.activeToneOut &&
         activeCoefficients==other.activeCoefficients && activeBezier==other.activeBezier &&
         (neighborInfluence ?? 0)==(other.neighborInfluence ?? 0)
     }
@@ -265,11 +270,12 @@ struct AdvancedSettings: Codable, Equatable {
     var renderIdentity:AdvancedSettings {
         var a=self;a.formatFavorites=nil;a.outputFavorites=nil;a.outputSlot=nil;a.neighborInfluence=nil
         a.crop=cropSelection.isIdentity ? nil:cropSelection
+        a.areCurvesEnabled=areCurvesEnabled
         return a
     }
     var dictionary:[String:Any] {
         var d:[String:Any]=[
-            "output_selection":outputSelection,"baseline_profile":activeProfile,"tone_strength":toneStrength,"color_strength":colorStrength,"residual_limit":residualLimit,
+            "output_selection":outputSelection,"baseline_profile":activeProfile,"tone_strength":areCurvesEnabled ? toneStrength:Double(0),"color_strength":areCurvesEnabled ? colorStrength:Double(0),"residual_limit":residualLimit,
             "raw_options":["wb":wb,"demosaic":demosaic,"highlight_mode":highlightMode,"fbdd":fbdd,"noise":noise,"median":Int(median.rounded()),"raw_ev":rawEV,"raw_preserve":rawPreserve,"raw_maximum":rawMaximum,"ca_red":caRed,"ca_blue":caBlue,"auto_bright":autoBright],
             "hdr_options":["headroom":headroom,"scene_scale":sceneScale,"threshold":threshold,"transition":transition,"map_scale":Int(mapScale.rounded()),"map_quality":Int(mapQuality.rounded()),"map_gamma":mapGamma,"multi_channel":multiChannel ? 1:0,"encoder_preset":encoderPreset,"display_nits":displayNits],
             "hue_adjustments":["saturation":hueSaturation,"luminance":hueLuminance,"shift":hueShift],
@@ -323,6 +329,7 @@ extension AdvancedSettings {
                 } else {self[keyPath:path]=new}
             }
         }
+        if before.areCurvesEnabled != after.areCurvesEnabled {areCurvesEnabled=after.areCurvesEnabled}
         // Curve changes apply the same active curve/matrix, not a mix of
         // coefficients from unrelated baselines.
         if before.activeProfile != after.activeProfile || before.activeToneIn != after.activeToneIn ||

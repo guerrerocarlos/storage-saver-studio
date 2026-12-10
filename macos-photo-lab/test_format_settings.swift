@@ -77,6 +77,30 @@ import Foundation
         precondition(!edited.editMatches(neutral) && edited.curvesMatch(neutral))
         var curves=neutral;curves.defaultToneIn=[0,1];curves.defaultToneOut=[0,0.9]
         precondition(curves.editMatches(neutral) && !curves.curvesMatch(neutral))
+        // The switch bypasses both curve strengths without discarding the
+        // saved points, coefficients or unrelated creative/codec settings.
+        curves.defaultCoefficients=Array(repeating:[0.1,0.0,0.0],count:13)
+        curves.toneStrength=0.8;curves.colorStrength=0.7
+        let enabledCurves=curves
+        precondition(curves.areCurvesEnabled && curves.dictionary["tone_strength"] as? Double==0.8)
+        curves.areCurvesEnabled=false
+        precondition(!curves.curvesMatch(enabledCurves) && curves.editMatches(enabledCurves))
+        precondition(curves.dictionary["tone_strength"] as? Double==0 && curves.dictionary["color_strength"] as? Double==0)
+        precondition(curves.activeToneOut==enabledCurves.activeToneOut && curves.activeCoefficients==enabledCurves.activeCoefficients)
+        precondition(curves.renderIdentity != enabledCurves.renderIdentity)
+        var copied=try JSONDecoder().decode(AdvancedSettings.self,from:JSONEncoder().encode(curves))
+        precondition(!copied.areCurvesEnabled)
+        copied.areCurvesEnabled=true
+        precondition(copied==enabledCurves && copied.dictionary["color_strength"] as? Double==0.7)
+        var independent=AdvancedSettings.defaults;independent.defaultToneOut=[0,0.5];independent.sharpen=0.3
+        independent.applyChanges(from:enabledCurves,to:curves,hdrStrength:1)
+        precondition(!independent.areCurvesEnabled && independent.defaultToneOut==[0,0.5] && independent.sharpen==0.3)
+        independent.applyChanges(from:curves,to:enabledCurves,hdrStrength:1)
+        precondition(independent.areCurvesEnabled && independent.defaultToneOut==[0,0.5])
+        let legacyCurves=try JSONDecoder().decode(AdvancedSettings.self,from:JSONEncoder().encode(AdvancedSettings.defaults))
+        precondition(legacyCurves.areCurvesEnabled)
+        curves=enabledCurves;curves.toneStrength=1;curves.colorStrength=1
+        print("Curve bypass, independent multi-photo toggle, and lossless persistence verified")
         var light=Controls();light.hdr=1.5;precondition(light.editMatches(Controls()))
         light.exposure=0.1;precondition(!light.editMatches(Controls()))
         let base=AdvancedSettings.defaults

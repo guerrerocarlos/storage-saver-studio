@@ -2914,7 +2914,7 @@ struct ContentView: View {
     }
     func curvesPanel(_ learned:LearnedBaseline)->some View {
         let original=learned.forProfile(defaultProfile:m.advanced.isDefault)
-        return BaselineEditor(original:original,advanced:m.advanced,tab:$curvesTab,logarithmic:$curvesLogarithmic,rgbChannel:$curvesRGBChannel,influence:Binding(get:{m.advanced.neighborInfluence ?? 0},set:{m.advanced.neighborInfluence=$0}),onApply:{updated in
+        return BaselineEditor(original:original,advanced:m.advanced,enabled:$m.advanced.areCurvesEnabled,tab:$curvesTab,logarithmic:$curvesLogarithmic,rgbChannel:$curvesRGBChannel,influence:Binding(get:{m.advanced.neighborInfluence ?? 0},set:{m.advanced.neighborInfluence=$0}),onApply:{updated in
             var next=m.advanced
             guard updated.activeProfile==next.activeProfile else{return}
             if next.isDefault {
@@ -3636,6 +3636,7 @@ struct BaselineEditor: View {
     let onApply:(AdvancedSettings)->Void
     @EnvironmentObject var navigation:SliderNavigation
     @Binding var influence:Double
+    @Binding var enabled:Bool
     @Binding var tab:Int
     @Binding var logarithmic:Bool
     @Binding var rgbChannel:Int
@@ -3645,9 +3646,9 @@ struct BaselineEditor: View {
     @State private var hovering=false
     @State private var dragging=false
     struct PointID: Equatable,Hashable { let row:Int;let channel:Int }
-    init(original:LearnedBaseline,advanced:AdvancedSettings,tab:Binding<Int>,logarithmic:Binding<Bool>,rgbChannel:Binding<Int>,influence:Binding<Double>,onApply:@escaping(AdvancedSettings)->Void) {
+    init(original:LearnedBaseline,advanced:AdvancedSettings,enabled:Binding<Bool>,tab:Binding<Int>,logarithmic:Binding<Bool>,rgbChannel:Binding<Int>,influence:Binding<Double>,onApply:@escaping(AdvancedSettings)->Void) {
         self.original=original
-        self.onApply=onApply;_influence=influence;_tab=tab;_logarithmic=logarithmic;_rgbChannel=rgbChannel
+        self.onApply=onApply;_influence=influence;_enabled=enabled;_tab=tab;_logarithmic=logarithmic;_rgbChannel=rgbChannel
         var a=advanced
         a.toneIn=a.activeToneIn ?? original.toneIn
         a.toneOut=a.activeToneOut ?? original.toneOut
@@ -3734,10 +3735,6 @@ struct BaselineEditor: View {
             } else {draft.toneOut![i]=originalValue(draft.toneIn![i])}
         } else {draft.coefficients![id.row][id.channel]=original.coefficients[id.row][id.channel]}
     }
-    private var graphCount:some View {
-        Text(tab==0 ? "\(draft.toneIn!.count) points":"39 coeffs")
-            .font(.caption.monospacedDigit()).foregroundStyle(.secondary).lineLimit(1).fixedSize()
-    }
     private var modelPicker:some View {
         Picker("Model",selection:$tab) {
             Text("Luminance").tag(0);Text("RGB").tag(1)
@@ -3745,8 +3742,10 @@ struct BaselineEditor: View {
     }
     private var header:some View {
         HStack(spacing:6) {
+            Toggle("Enable Curves",isOn:$enabled)
+                .labelsHidden().toggleStyle(.switch).controlSize(.small).focusEffectDisabled().pointingCursor()
+                .help("Enable or bypass the luminance curve and RGB coefficients without losing their values.")
             modelPicker.frame(maxWidth:155)
-            graphCount
             Spacer(minLength:2)
             Button("Reset All") {
                 selected=nil;hovering=false;dragging=false;navigation.graphHovering=false
