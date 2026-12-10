@@ -219,7 +219,7 @@ No saved preset is automatically assigned to SS-PHOTO production.
 
 ## Advanced pipeline controls
 
-The **Edit** panel exposes distinct processing stages; values are not Luminar's proprietary internal settings. The baseline curve and RGB coefficients remain available in **Curves**.
+The **Edit** panel exposes distinct processing stages; values are not Luminar's proprietary internal settings. The baseline curve and RGB coefficients remain available in **Curves**. Hover any adjustment slider or its title for a concise technical explanation, including the HDR, color ranges, RAW development and curve controls. Crop straightening and auxiliary-map sliders also explain their effects. The obsolete Export test card is removed.
 
 - **Baseline:** Learned Manual Look starts with 56 input/output luminance
   knots and 39 RGB coefficients. Default (Reset All) is the identity curve
@@ -234,8 +234,8 @@ The **Edit** panel exposes distinct processing stages; values are not Luminar's 
   recovery, FBDD noise reduction, wavelet threshold, median passes,
   exposure/preserve highlights, maximum adjustment threshold, automatic
   brightness, and red/blue chromatic aberration scaling. RAW settings
-  re-develop the original, so allow several seconds. Some algorithms depend
-  on the installed LibRaw build and may report unsupported options.
+  re-develop the original, so allow several seconds. The white balance, demosaic, highlight recovery and FBDD selectors share a single compact unlabeled row; hover to identify each control and read its explanation. Some algorithms depend
+  on the installed LibRaw build and may report unsupported options. See the [LibRaw processing parameters](https://www.libraw.org/docs/API-datastruct-eng.html) for technical detail.
 - **Color ranges:** 12 OKLab hue sectors with interpolated saturation,
   luminance and rotation; **Detail:** sharpening and smoothing, defaults off.
 - **HDR:** brightness strength, headroom cap, RAW scene scale, highlight

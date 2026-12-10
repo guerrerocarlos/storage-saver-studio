@@ -11,6 +11,57 @@ enum SettingsFolderNaming {
     }
 }
 
+/// Help describes the actual native processing stages, not similarly named
+/// controls in other editors. Shared by the slider label and native thumb.
+enum AdjustmentHelp {
+    static let descriptions:[String:String]=[
+        "Exposure":"Multiplies linear RGB after RAW development. +1 EV doubles light and −1 EV halves it; independent of RAW exposure.",
+        "Contrast":"Changes the slope around middle gray (18% linear luminance). Positive values deepen dark tones and brighten light tones; negative values flatten them.",
+        "Highlights":"Applies an exposure offset weighted toward bright pixels. Negative values darken bright areas; this does not recover clipped sensor data.",
+        "Shadows":"Applies an exposure offset weighted toward dark pixels. Positive values lift shadows and can reveal noise.",
+        "Saturation":"Increases OKLab chroma to make colors more intense, while protecting nearly neutral colors.",
+        "Vibrance":"Boosts OKLab chroma preferentially in less saturated colors; strongly saturated colors receive less of the boost.",
+        "Warmth offset":"Adjusts the red/blue balance of developed RGB. Positive is warmer (more red), negative is cooler (more blue).",
+        "Tint offset":"Adjusts the green channel relative to red and blue. Positive moves toward magenta; negative toward green.",
+        "Highlight boost":"Scales the extra HDR light above the edited SDR base. For calibrated HDR JPEGs, 1 preserves the original gain-map strength.",
+        "Maximum headroom":"Caps generated HDR gain and linear channel values relative to SDR white. 4× is two stops above SDR white; imported calibrated gain maps use their own gain.",
+        "RAW scene scale":"Multiplies developed source luminance to estimate scene brightness for generated HDR. Higher values can increase HDR gain; not used for calibrated source gain maps.",
+        "Highlight threshold":"Scene luminance at which generated HDR gain starts. Lower values let more midtones receive extra brightness; calibrated source gain maps bypass this threshold.",
+        "Transition width":"Width of the smooth ramp from no HDR boost to full weighting, in scene-luminance units. Larger values soften the onset of generated HDR.",
+        "Target display peak":"Peak luminance in nits passed to the Ultra HDR encoder as display-capacity guidance. This does not change your actual screen brightness.",
+        "Gain map downsample":"Divides the gain map's width and height by this factor. Larger factors reduce file size but lose fine HDR detail; 1× keeps full map resolution.",
+        "Gain map quality":"JPEG quality of the auxiliary HDR gain map, not the SDR base. Higher values better preserve local HDR gain at a larger file size.",
+        "Gain map gamma":"Controls the nonlinear encoding of gain values, redistributing quantization precision between small and large gains. 1 uses linear encoding in the normalized log-gain domain.",
+        "RAW exposure":"LibRaw exposure compensation before demosaicing. +1 EV doubles sensor-domain exposure scaling; distinct from the later creative Exposure slider.",
+        "Preserve highlights":"LibRaw protection of highlights when RAW exposure is increased. 0 disables preservation; 100% gives the strongest protection. It cannot restore lost sensor data.",
+        "Maximum adjustment":"LibRaw's threshold for accepting a measured sensor white level instead of the nominal maximum. Default 75%; 0 disables this correction. It helps avoid false highlight colors.",
+        "Wavelet noise threshold":"LibRaw wavelet denoising threshold. Higher values suppress more fine-scale noise but can remove texture; 0 disables this operation.",
+        "Median filter passes":"Number of LibRaw median-filter passes used to reduce color artifacts. More passes can smooth fine detail; 0 disables filtering.",
+        "Red CA scale":"Rescales the red channel relative to green to correct lateral chromatic aberration (color fringes). 1000‰ is unchanged; adjust in small steps.",
+        "Blue CA scale":"Rescales the blue channel relative to green to correct lateral chromatic aberration (color fringes). 1000‰ is unchanged; adjust in small steps.",
+        "Hue saturation":"Scales OKLab chroma in the selected hue sector with smooth interpolation between sectors. −100% removes chroma in that range; 0 is unchanged.",
+        "Hue luminance":"Offsets OKLab perceptual lightness for the selected hue sector. Positive values lighten that color range; negative values darken it.",
+        "Hue rotation":"Rotates the selected hue sector around the OKLab chroma plane in degrees. Adjacent ranges blend smoothly; neutral colors are protected.",
+        "Sharpen":"Adds a local high-frequency detail signal to edges. Higher values increase perceived sharpness but can amplify noise or halos.",
+        "Smoothing":"Subtracts local high-frequency detail, softening fine texture and noise. The net detail strength is Sharpen minus Smoothing.",
+        "Neighbor influence":"Distributes a luminance curve point's movement to adjacent knots. 0 moves only the selected point; larger values spread the change. RGB points and other sliders are independent."
+    ]
+    static func text(_ title:String)->String {descriptions[title] ?? title}
+}
+
+/// Keep the actual LibRaw option values independent of their compact labels.
+enum RAWDevelopmentChoices {
+    static let whiteBalance:[(title:String,value:String)]=[("As Shot","camera"),("Auto","auto"),("Daylight","daylight")]
+    static let demosaic:[(title:String,value:Int)]=[("Default",-1),("Linear",0),("VNG",1),("PPG",2),("AHD",3),("DCB",4),("Mod. AHD",5),("AFD",6),("VCD",7),("VCD+AHD",8),("LMMSE",9),("AMaZE",10),("DHT",11),("AAHD",12)]
+    static let recovery:[(title:String,value:Int)]=[("Clip",0),("Ignore",1),("Blend",2),("Rebuild",5)]
+    static let denoise:[(title:String,value:Int)]=[("Off",0),("Light",1),("Full",2)]
+    static let whiteBalanceHelp="Selects RAW channel multipliers before color conversion: camera-recorded, scene-average automatic, or daylight default."
+    static let demosaicHelp="Interpolates missing RGB samples from the sensor mosaic. Algorithms trade speed, edge detail, noise and artifacts. Default lets LibRaw choose; unsupported methods may fall back to AHD."
+    static let recoveryHelp="Handles saturated RAW channels: clip, leave values unclipped, blend near saturation, or attempt reconstruction from available channel information."
+    static let denoiseHelp="FBDD is LibRaw's fast Bayer-domain denoising before interpolation. Light or Full can reduce noise and color artifacts at the cost of detail."
+    static let autoBrightnessHelp="Lets LibRaw increase brightness based on the developed image histogram. Off preserves the normal RAW scaling without histogram-based brightening."
+}
+
 struct Controls: Equatable, Codable {
     var saturation = 0.0, vibrance = 0.0, exposure = 0.0, contrast = 0.0
     var highlights = 0.0, shadows = 0.0, warmth = 0.0, tint = 0.0, hdr = 1.0

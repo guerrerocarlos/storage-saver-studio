@@ -143,6 +143,7 @@ struct CropEditorView:View {
             Slider(value:$crop.angle,in:-45...45,onEditingChanged:{rotating=$0})
                 .frame(width:145).focusEffectDisabled().pointingCursor()
                 .accessibilityLabel("Straighten angle")
+                .help("Rotate the crop by up to 45 degrees to level a horizon. The crop scales to avoid blank corners; the original file is unchanged.")
             Text(String(format:"%+.1f°",crop.angle)).font(.caption.monospacedDigit()).frame(width:52,alignment:.trailing)
             Toggle("Grid",isOn:$grid).toggleStyle(.switch).controlSize(.small).focusEffectDisabled().pointingCursor()
         }.fixedSize()

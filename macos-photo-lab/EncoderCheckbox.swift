@@ -57,6 +57,7 @@ struct EncoderPopup<Value:Equatable>:NSViewRepresentable {
     let detail:String
     let options:[(title:String,value:Value)]
     @Binding var selection:Value
+    var compact=false
 
     func makeCoordinator()->EncoderPopupAction {let action=EncoderPopupAction();bind(action);return action}
     private func bind(_ action:EncoderPopupAction) {
@@ -68,8 +69,8 @@ struct EncoderPopup<Value:Equatable>:NSViewRepresentable {
     }
     func makeNativeButton(target:AnyObject?,action:Selector?)->NSPopUpButton {
         let button=PointingPopup(frame:.zero,pullsDown:false)
-        button.controlSize = .small
-        button.font=NSFont.systemFont(ofSize:NSFont.smallSystemFontSize)
+        button.controlSize = compact ? .mini:.small
+        button.font=NSFont.systemFont(ofSize:NSFont.systemFontSize(for:button.controlSize))
         button.focusRingType = .none
         button.toolTip=fullName+" — "+detail
         button.setAccessibilityLabel(fullName)
@@ -88,6 +89,30 @@ struct EncoderPopup<Value:Equatable>:NSViewRepresentable {
         if button.indexOfSelectedItem != index {button.selectItem(at:index)}
     }
     func sizeThatFits(_ proposal:ProposedViewSize,nsView:NSPopUpButton,context:Context)->CGSize? {
-        nsView.fittingSize
+        let ideal=nsView.fittingSize
+        // Explicit SwiftUI widths must constrain the native view as well;
+        // otherwise wide menu items overlap neighboring compact popups.
+        return CGSize(width:proposal.width ?? ideal.width,height:ideal.height)
+    }
+}
+
+/// Four compact native menus fit the minimum 340-point editor sidebar.
+struct RAWDevelopmentPopupRow:View {
+    @Binding var advanced:AdvancedSettings
+    var body:some View {
+        HStack(spacing:4) {
+            EncoderPopup(fullName:"White balance",detail:RAWDevelopmentChoices.whiteBalanceHelp,
+                         options:RAWDevelopmentChoices.whiteBalance,selection:$advanced.wb,compact:true)
+                .frame(width:72)
+            EncoderPopup(fullName:"Demosaic",detail:RAWDevelopmentChoices.demosaicHelp,
+                         options:RAWDevelopmentChoices.demosaic,selection:$advanced.demosaic,compact:true)
+                .frame(width:86)
+            EncoderPopup(fullName:"Highlight recovery",detail:RAWDevelopmentChoices.recoveryHelp,
+                         options:RAWDevelopmentChoices.recovery,selection:$advanced.highlightMode,compact:true)
+                .frame(width:72)
+            EncoderPopup(fullName:"FBDD denoise",detail:RAWDevelopmentChoices.denoiseHelp,
+                         options:RAWDevelopmentChoices.denoise,selection:$advanced.fbdd,compact:true)
+                .frame(width:54)
+        }.frame(maxWidth:.infinity,alignment:.leading)
     }
 }

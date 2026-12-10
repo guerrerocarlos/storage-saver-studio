@@ -2282,6 +2282,8 @@ struct ContinuousSlider: NSViewRepresentable {
     func makeNSView(context:Context)->SelectableNSSlider {
         let slider=SelectableNSSlider(value:value,minValue:range.lowerBound,maxValue:range.upperBound,target:context.coordinator,action:#selector(Coordinator.changed(_:)))
         slider.isContinuous=true;slider.controlSize = .small;slider.focusRingType = .none;slider.setPalette(for:title,hueSector:hueSector);slider.didSelect=onSelect
+        slider.toolTip=AdjustmentHelp.text(title)
+        slider.setAccessibilityHelp(AdjustmentHelp.text(title))
         slider.didFinishTracking = {[weak coordinator=context.coordinator] in coordinator?.finish()}
         navigation.nativeRegions.register(title,view:slider)
         return slider
@@ -2294,6 +2296,8 @@ struct ContinuousSlider: NSViewRepresentable {
         navigation.nativeRegions.register(title,view:slider)
         slider.didSelect=onSelect
         slider.setPalette(for:title,hueSector:hueSector)
+        let help=AdjustmentHelp.text(title)
+        if slider.toolTip != help {slider.toolTip=help;slider.setAccessibilityHelp(help)}
         if slider.minValue != range.lowerBound {slider.minValue=range.lowerBound}
         if slider.maxValue != range.upperBound {slider.maxValue=range.upperBound}
         // Never let a delayed SwiftUI reconciliation snap a live thumb back.
@@ -2364,6 +2368,7 @@ struct Knob: View {
                 Text(title)
                     .font(.system(size:13,weight:.regular))
                     .foregroundStyle(navigation.selected==title ? navigation.selectionColor:Color.secondary)
+                    .help(AdjustmentHelp.text(title))
                 Spacer()
                 Button { navigation.select(title);value=defaultValue } label: {
                     Image(systemName:"arrow.counterclockwise").font(.system(size:10,weight:.medium))
@@ -2379,6 +2384,7 @@ struct Knob: View {
                     .onSubmit {commit();editing=false}
                     .onChange(of:editing){_,active in if active {navigation.select(title);draft=formatted} else {commit()}}
                     .accessibilityLabel(title+" value")
+                    .help(AdjustmentHelp.text(title))
                 if !suffix.isEmpty {Text(suffix).font(.caption2).foregroundStyle(.secondary)}
             }
             ContinuousSlider(value:$value,range:range,title:title,hueSector:hueSector,navigation:navigation,onSelect:{navigation.selectForClick(title)},onAdjust:{navigation.adjust(title,to:$0)},liveEdit:liveEdit,onDragReadout:{next in
@@ -3010,7 +3016,9 @@ struct ContentView: View {
                     Picker("Ultra HDR preset",selection:$m.advanced.encoderPreset) {
                         Text("Realtime").tag(0);Text("Best quality").tag(1)
                     }.focusEffectDisabled().pointingCursor()
+                        .help("Choose faster Ultra HDR encoding or the higher-quality encoder preset.")
                     Toggle("RGB gain map",isOn:$m.advanced.multiChannel).focusEffectDisabled().pointingCursor()
+                        .help("Store separate gain values for RGB instead of a single luminance gain. Can better preserve HDR color at a larger file size.")
                     Knob(title:"Target display peak",value:$m.advanced.displayNits,liveEdit:.advanced(\.displayNits),range:203...10000,multiplier:1,suffix:" nits",defaultValue:812)
                     Knob(title:"Gain map downsample",value:$m.advanced.mapScale,liveEdit:.advanced(\.mapScale),range:1...128,multiplier:1,suffix:"×",defaultValue:4)
                     Knob(title:"Gain map quality",value:$m.advanced.mapQuality,liveEdit:.advanced(\.mapQuality),range:0...100,multiplier:1,suffix:"",defaultValue:85)
@@ -3019,12 +3027,14 @@ struct ContentView: View {
                 section("CONTENT BOOST","sun.max") {
                     HStack {
                         Toggle("Min content boost",isOn:Binding(get:{m.advanced.minContentBoost != nil},set:{m.advanced.minContentBoost=$0 ? 1:nil})).focusEffectDisabled().pointingCursor()
+                            .help("Override the minimum content boost used when encoding gain-map values. Off allows the encoder to choose from the image.")
                         if m.advanced.minContentBoost != nil {
                             TextField("Min content boost",value:Binding(get:{m.advanced.minContentBoost ?? 1},set:{m.advanced.minContentBoost=max(0.001,$0)}),format:.number.precision(.fractionLength(0...3))).frame(width:65)
                         }
                     }
                     HStack {
                         Toggle("Max content boost",isOn:Binding(get:{m.advanced.maxContentBoost != nil},set:{m.advanced.maxContentBoost=$0 ? 4:nil})).focusEffectDisabled().pointingCursor()
+                            .help("Override the maximum content boost used when encoding gain-map values. Off allows the encoder to choose from the image.")
                         if m.advanced.maxContentBoost != nil {
                             TextField("Max content boost",value:Binding(get:{m.advanced.maxContentBoost ?? 4},set:{m.advanced.maxContentBoost=max(0.001,$0)}),format:.number.precision(.fractionLength(0...3))).frame(width:65)
                         }
@@ -3084,20 +3094,9 @@ struct ContentView: View {
         Group {
             if !m.sourceIsJPEG {section("RAW DEVELOPMENT", "camera.aperture") {
                 Text("RAW changes re-develop the original (several seconds).").font(.caption).foregroundStyle(.secondary)
-                Picker("White balance",selection:$m.advanced.wb) {
-                    Text("As Shot").tag("camera");Text("Auto").tag("auto");Text("Daylight").tag("daylight")
-                }.focusEffectDisabled().pointingCursor()
-                Picker("Demosaic",selection:$m.advanced.demosaic) {
-                    Text("LibRaw default").tag(-1)
-                    ForEach(Array(["Linear","VNG","PPG","AHD","DCB","Modified AHD","AFD","VCD","VCD + AHD","LMMSE","AMaZE","DHT","AAHD"].enumerated()),id:\.offset) { i,name in Text(name).tag(i) }
-                }.focusEffectDisabled().pointingCursor()
-                Picker("Highlight recovery",selection:$m.advanced.highlightMode) {
-                    Text("Clip").tag(0);Text("Ignore").tag(1);Text("Blend").tag(2);Text("Reconstruct").tag(5)
-                }.focusEffectDisabled().pointingCursor()
-                Picker("FBDD denoise",selection:$m.advanced.fbdd) {
-                    Text("Off").tag(0);Text("Light").tag(1);Text("Full").tag(2)
-                }.focusEffectDisabled().pointingCursor()
+                RAWDevelopmentPopupRow(advanced:$m.advanced)
                 Toggle("Auto brightness",isOn:$m.advanced.autoBright).focusEffectDisabled().pointingCursor()
+                    .help(RAWDevelopmentChoices.autoBrightnessHelp)
                 Knob(title:"RAW exposure",value:$m.advanced.rawEV,liveEdit:.advanced(\.rawEV),range:-2...3,multiplier:1,suffix:" EV")
                 Knob(title:"Preserve highlights",value:$m.advanced.rawPreserve,liveEdit:.advanced(\.rawPreserve),range:0...1)
                 Knob(title:"Maximum adjustment",value:$m.advanced.rawMaximum,liveEdit:.advanced(\.rawMaximum),range:0...1,defaultValue:0.75)
@@ -3128,9 +3127,7 @@ struct ContentView: View {
                 Knob(title:"Sharpen",value:$m.advanced.sharpen,liveEdit:.advanced(\.sharpen),range:0...2)
                 Knob(title:"Smoothing",value:$m.advanced.smooth,liveEdit:.advanced(\.smooth),range:0...1)
             }
-            section("EXPORT · TEST ONLY", "square.and.arrow.down") {
-                Text("Choose JPEG or HEIC, resolution, quality and chroma in the top bar; edit HDR with the HDR sidebar button. Preview uses the actual selected encoder at 1440px.").font(.caption).foregroundStyle(.secondary)
-            }
+
         }
     }
     @State private var rawDropTargeted=false
@@ -3544,7 +3541,7 @@ struct BaselineEditor: View {
     }
     private var influenceSlider:some View {
         Knob(title:"Neighbor influence",value:$influence,range:0...1)
-            .help("Spread movement into adjacent luminance curve points only")
+
     }
     private var inputScalePicker:some View {
         Picker("Input scale",selection:$logarithmic){

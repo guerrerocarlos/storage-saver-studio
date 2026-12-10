@@ -40,7 +40,7 @@ else
   run crop_canvas CropGeometry.swift CropEditor.swift
   run native_preview_view PreviewZoom.swift ComparisonShortcut.swift
   run selectable_slider SelectableSlider.swift PreviewDebouncer.swift PreviewZoom.swift ComparisonShortcut.swift
-  run encoder_checkbox EncoderCheckbox.swift
+  run encoder_checkbox EncoderCheckbox.swift PhotoSettings.swift CropGeometry.swift CurveMath.swift
   run slider_hit_regions SliderHitRegions.swift
   run native_filmstrip NativeFilmstrip.swift FilmstripSession.swift EditHistory.swift VirtualPhotoCopy.swift PreviewDebouncer.swift SliderHitRegions.swift
 fi

@@ -1,6 +1,20 @@
 import Foundation
 @main struct FormatSettingsTests {
     static func main() throws {
+        // All visible adjustment sliders have substantive help, and compact
+        // RAW-development labels preserve the existing typed option values.
+        let visibleSliders=["Exposure","Contrast","Highlights","Shadows","Saturation","Vibrance","Warmth offset","Tint offset",
+                            "Highlight boost","Maximum headroom","RAW scene scale","Highlight threshold","Transition width",
+                            "Target display peak","Gain map downsample","Gain map quality","Gain map gamma","RAW exposure",
+                            "Preserve highlights","Maximum adjustment","Wavelet noise threshold","Median filter passes","Red CA scale","Blue CA scale",
+                            "Hue saturation","Hue luminance","Hue rotation","Sharpen","Smoothing","Neighbor influence"]
+        precondition(Set(visibleSliders)==Set(AdjustmentHelp.descriptions.keys))
+        precondition(visibleSliders.allSatisfy{AdjustmentHelp.text($0).count>40})
+        precondition(RAWDevelopmentChoices.whiteBalance.map(\.value)==["camera","auto","daylight"])
+        precondition(RAWDevelopmentChoices.demosaic.map(\.value)==Array(-1...12))
+        precondition(RAWDevelopmentChoices.recovery.map(\.value)==[0,1,2,5])
+        precondition(RAWDevelopmentChoices.denoise.map(\.value)==[0,1,2])
+        print("Technical adjustment help and compact RAW selector option values verified")
         // Draft movement changes only a private snapshot; final commit can
         // apply one property without overwriting unrelated edits.
         var committed=Controls(),advanced=AdvancedSettings.defaults

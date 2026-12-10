@@ -27,6 +27,27 @@ import SwiftUI
         precondition(menu.toolTip=="TU intra depth — Maximum subdivision depth" && menu.titleOfSelectedItem=="Default")
         menu.selectItem(at:2);popupAction.changed(menu)
         precondition(depth==2 && menu.titleOfSelectedItem=="2")
+        var raw=AdvancedSettings.defaults
+        raw.wb="daylight";raw.demosaic=8;raw.highlightMode=5;raw.fbdd=1
+        let window=NSWindow(contentRect:NSRect(x:0,y:0,width:340,height:100),styleMask:[.titled],backing:.buffered,defer:false)
+        let row=RAWDevelopmentPopupRow(advanced:Binding(get:{raw},set:{raw=$0})).padding(22)
+        window.contentView=NSHostingView(rootView:row)
+        window.contentView?.layoutSubtreeIfNeeded()
+        func popups(_ view:NSView)->[NSPopUpButton] {
+            (view as? NSPopUpButton).map{[$0]} ?? view.subviews.flatMap(popups)
+        }
+        let rawMenus=popups(window.contentView!)
+        precondition(rawMenus.count==4)
+        let frames=rawMenus.map{$0.convert($0.bounds,to:window.contentView)}.sorted{$0.minX<$1.minX}
+        precondition(frames.first!.minX>=22 && frames.last!.maxX<=318)
+        precondition(zip(frames,frames.dropFirst()).allSatisfy{$0.maxX<=$1.minX},"Native popups must not overlap")
+        precondition(Set(rawMenus.compactMap{$0.titleOfSelectedItem})==Set(["Daylight","VCD+AHD","Rebuild","Light"]))
+        precondition(rawMenus.allSatisfy{($0.toolTip?.count ?? 0)>50})
+        let whiteBalance=rawMenus.first{$0.toolTip?.hasPrefix("White balance —")==true}!
+        whiteBalance.selectItem(at:1)
+        _=whiteBalance.sendAction(whiteBalance.action,to:whiteBalance.target)
+        precondition(raw.wb=="auto" && raw.demosaic==8 && raw.highlightMode==5 && raw.fbdd==1)
+        print("Four compact RAW menus fit the minimum sidebar without overlap, expose help and preserve typed bindings")
         print("Native encoder checkbox and label-free pop-up tooltips, compact sizing and bound actions verified")
     }
 }
