@@ -1,4 +1,5 @@
 import CoreGraphics
+import CoreText
 import Foundation
 import SwiftUI
 
@@ -121,36 +122,208 @@ struct ScopeAnalysis:@unchecked Sendable {
     let sampleCount:Int
 }
 
-/// Keep recent results across sidebar-mode changes and comparison holds.
-@MainActor final class ScopeStore:ObservableObject {
-    @Published private(set) var cache:[UUID:ScopeAnalysis]=[:]
-    @Published private(set) var failedID:UUID?
-    @Published private(set) var latest:ScopeAnalysis?
-    @Published private(set) var dragInput:ScopeInput?
-    func setDragInput(_ input:ScopeInput?) {if dragInput != input {dragInput=input}}
-    private var recent:[UUID]=[]
-    func load(_ input:ScopeInput?) async {
-        guard let input=input,!Task.isCancelled else{return}
-        if let cached=cache[input.id] {
-            latest=cached
-            failedID=nil
-            recent.removeAll{$0==input.id};recent.append(input.id)
-            return
-        }
-        let task=Task.detached(priority:.utility){ScopeAccumulator.calculate(data:input.data,bitmap:input.image)}
-        let result=await withTaskCancellationHandler(operation:{await task.value},onCancel:{task.cancel()})
-        guard !Task.isCancelled else{return}
-        guard let result=result else{failedID=input.id;return}
-        failedID=nil
-        cache[input.id]=result
-        latest=result
-        recent.removeAll{$0==input.id};recent.append(input.id)
-        while recent.count>3 {cache.removeValue(forKey:recent.removeFirst())}
+/// A bounded, quantized logical size keeps resizing inexpensive. The
+/// renderer uses a 2× bitmap; the view only composites that immutable image.
+struct ScopePlotSize:Equatable {
+    let width:Int
+    let height:Int
+    init(_ size:CGSize) {
+        func dimension(_ value:Double)->Int {max(32,min(800,Int((value/8).rounded())*8))}
+        width=dimension(size.width);height=dimension(size.height)
     }
-    /// Keep the previous plot until the requested preview's analysis is ready.
-    func displayed(input:ScopeInput?,hasPhoto:Bool)->ScopeAnalysis? {
-        guard hasPhoto else{return nil}
-        return input.flatMap{cache[$0.id]} ?? latest
+}
+struct ScopePlotConfiguration:Equatable {
+    let input:ScopeInput?
+    let mode:PhotoScopeMode
+    let size:ScopePlotSize
+    let hasPhoto:Bool
+    let isComparing:Bool
+}
+struct ScopePlotKey:Equatable {
+    let inputID:UUID
+    let mode:PhotoScopeMode
+    let size:ScopePlotSize
+}
+struct ScopePlotRequest:Equatable {
+    let input:ScopeInput
+    let mode:PhotoScopeMode
+    let size:ScopePlotSize
+    var key:ScopePlotKey {.init(inputID:input.id,mode:mode,size:size)}
+}
+struct ScopePlotFrame {
+    let key:ScopePlotKey
+    let image:CGImage
+}
+
+/// All curve construction, grid geometry, font shaping and bitmap drawing
+/// happens on the scope queue. No Canvas or SwiftUI Path work on the UI thread.
+enum ScopeRasterRenderer {
+    static func render(_ analysis:ScopeAnalysis,mode:PhotoScopeMode,size:ScopePlotSize)->CGImage? {
+        dispatchPrecondition(condition:.notOnQueue(.main))
+        guard mode != .none,let space=CGColorSpace(name:CGColorSpace.sRGB),
+              let ctx=CGContext(data:nil,width:size.width*2,height:size.height*2,bitsPerComponent:8,
+                bytesPerRow:size.width*8,space:space,bitmapInfo:CGImageAlphaInfo.premultipliedLast.rawValue) else{return nil}
+        ctx.scaleBy(x:2,y:2)
+        let w=Double(size.width),h=Double(size.height)
+        func color(_ r:Double,_ g:Double,_ b:Double,_ a:Double=1)->CGColor {
+            CGColor(red:r,green:g,blue:b,alpha:a)
+        }
+        func line(_ a:CGPoint,_ b:CGPoint,alpha:Double=0.17) {
+            ctx.setStrokeColor(color(1,1,1,alpha));ctx.setLineWidth(1)
+            ctx.move(to:a);ctx.addLine(to:b);ctx.strokePath()
+        }
+        func label(_ text:String,_ point:CGPoint,tint:CGColor=color(0.66,0.66,0.66),align:Double=0.5) {
+            let font=CTFontCreateWithName("Helvetica" as CFString,10,nil)
+            let attributed=NSAttributedString(string:text,attributes:[
+                NSAttributedString.Key(kCTFontAttributeName as String):font,
+                NSAttributedString.Key(kCTForegroundColorAttributeName as String):tint])
+            let textLine=CTLineCreateWithAttributedString(attributed)
+            let width=CTLineGetTypographicBounds(textLine,nil,nil,nil)
+            ctx.textMatrix = .identity
+            ctx.textPosition=CGPoint(x:point.x-width*align,y:point.y-3.5)
+            CTLineDraw(textLine,ctx)
+        }
+        switch mode {
+        case .none:return nil
+        case .histogram:
+            let frame=CGRect(x:7,y:16,width:max(1,w-14),height:max(1,h-22))
+            for i in 0...4 {
+                let x=frame.minX+frame.width*Double(i)/4
+                line(CGPoint(x:x,y:frame.minY),CGPoint(x:x,y:frame.maxY),alpha:0.13)
+            }
+            label("0",CGPoint(x:frame.minX,y:8),align:0)
+            label("255",CGPoint(x:frame.maxX,y:8),align:1)
+            let peak=max(1,analysis.histogram.reduce(0){max($0,$1.max() ?? 0)})
+            let colors:[(Double,Double,Double)]=[(1,1,1),(1,0.34,0.34),(0.34,0.94,0.45),(0.36,0.58,1)]
+            for (channel,bins) in analysis.histogram.enumerated().reversed() {
+                let curve=CGMutablePath()
+                for (i,count) in bins.enumerated() {
+                    let p=CGPoint(x:frame.minX+frame.width*Double(i)/Double(max(1,bins.count-1)),
+                                  y:frame.minY+frame.height*sqrt(Double(count)/Double(peak)))
+                    if i==0 {curve.move(to:p)} else {curve.addLine(to:p)}
+                }
+                let fill=curve.mutableCopy()!
+                fill.addLine(to:CGPoint(x:frame.maxX,y:frame.minY));fill.addLine(to:CGPoint(x:frame.minX,y:frame.minY));fill.closeSubpath()
+                let c=colors[channel]
+                ctx.addPath(fill);ctx.setFillColor(color(c.0,c.1,c.2,channel==0 ? 0.10:0.17));ctx.fillPath()
+                ctx.addPath(curve);ctx.setStrokeColor(color(c.0,c.1,c.2,0.88));ctx.setLineWidth(0.8);ctx.strokePath()
+            }
+        case .waveform,.rgbParade:
+            let frame=CGRect(x:27,y:15,width:max(1,w-34),height:max(1,h-24))
+            for i in 0...4 {
+                let y=frame.minY+frame.height*Double(i)/4
+                line(CGPoint(x:frame.minX,y:y),CGPoint(x:frame.maxX,y:y))
+                label("\(i*25)",CGPoint(x:frame.minX-4,y:y),align:1)
+            }
+            ctx.interpolationQuality = .none
+            ctx.draw(mode == .rgbParade ? analysis.rgbParade:analysis.waveform,in:frame)
+            if mode == .rgbParade {
+                let colors=[color(1,0.32,0.32),color(0.3,0.95,0.45),color(0.36,0.58,1)]
+                for i in 0..<3 {
+                    let x=frame.minX+frame.width*(Double(i)+0.5)/3
+                    label(["R","G","B"][i],CGPoint(x:x,y:7),tint:colors[i])
+                    if i>0 {
+                        let edge=frame.minX+frame.width*Double(i)/3
+                        line(CGPoint(x:edge,y:frame.minY),CGPoint(x:edge,y:frame.maxY),alpha:0.22)
+                    }
+                }
+            }
+        case .vectorscope:
+            let side=max(1,min(w,h)-24)
+            let frame=CGRect(x:(w-side)/2,y:(h-side)/2,width:side,height:side)
+            let center=CGPoint(x:frame.midX,y:frame.midY),scale=side/(2*VectorscopeHistogram.extent)
+            func point(_ cb:Double,_ cr:Double)->CGPoint {CGPoint(x:center.x+cb*scale,y:center.y+cr*scale)}
+            for level in [0.15,0.30,0.45,0.60] {
+                let radius=level*scale
+                ctx.setStrokeColor(color(1,1,1,level==0.60 ? 0.25:0.11));ctx.setLineWidth(1)
+                ctx.strokeEllipse(in:CGRect(x:center.x-radius,y:center.y-radius,width:radius*2,height:radius*2))
+            }
+            ctx.setLineDash(phase:0,lengths:[3,4])
+            line(point(-0.60,0),point(0.60,0),alpha:0.2)
+            line(point(0,-0.60),point(0,0.60),alpha:0.2)
+            ctx.setLineDash(phase:0,lengths:[])
+            ctx.interpolationQuality = .none;ctx.draw(analysis.vectorscope,in:frame)
+            let targets:[(String,Double,Double,Double)]=[("R",1,0,0),("Y",1,1,0),("G",0,1,0),("C",0,1,1),("B",0,0,1),("M",1,0,1)]
+            for (name,r,g,b) in targets {
+                let chroma=VectorscopeHistogram.chroma(red:r,green:g,blue:b)
+                let p=point(chroma.x*0.75,chroma.y*0.75)
+                let tint=color(r*0.8+0.2,g*0.8+0.2,b*0.8+0.2)
+                ctx.setStrokeColor(tint);ctx.setLineWidth(1);ctx.stroke(CGRect(x:p.x-3,y:p.y-3,width:6,height:6))
+                label(name,point(chroma.x*0.98,chroma.y*0.98),tint:tint)
+            }
+            ctx.setFillColor(color(1,1,1,0.7));ctx.fillEllipse(in:CGRect(x:center.x-1.5,y:center.y-1.5,width:3,height:3))
+        }
+        return ctx.makeImage()
+    }
+}
+
+/// The serial worker owns all analysis and raster caches. Only one job
+/// runs at a time, with the latest pending request replacing older ones.
+final class ScopeRasterWorker:@unchecked Sendable {
+    private var cache:[UUID:ScopeAnalysis]=[:]
+    private var recent:[UUID]=[]
+    func render(_ request:ScopePlotRequest)->ScopePlotFrame? {
+        dispatchPrecondition(condition:.notOnQueue(.main))
+        guard let analysis=cache[request.input.id] ?? ScopeAccumulator.calculate(data:request.input.data,bitmap:request.input.image) else{return nil}
+        cache[request.input.id]=analysis
+        recent.removeAll{$0==request.input.id};recent.append(request.input.id)
+        while recent.count>3 {cache.removeValue(forKey:recent.removeFirst())}
+        guard let bitmap=ScopeRasterRenderer.render(analysis,mode:request.mode,size:request.size) else{return nil}
+        return ScopePlotFrame(key:request.key,image:bitmap)
+    }
+}
+
+@MainActor final class ScopeStore:ObservableObject {
+    @Published private(set) var frame:ScopePlotFrame?
+    @Published private(set) var failedID:UUID?
+    private let queue=DispatchQueue(label:"PhotoLab.scope-raster",qos:.utility)
+    private let worker=ScopeRasterWorker()
+    private var configuration:ScopePlotConfiguration?
+    private(set) var dragInput:ScopeInput?
+    private var requested:ScopePlotRequest?
+    private var inFlight:ScopePlotRequest?
+    private var pending:ScopePlotRequest?
+    private(set) var submittedCount=0
+    var isWorking:Bool {inFlight != nil}
+    func configure(_ next:ScopePlotConfiguration) {
+        guard configuration != next else{return}
+        configuration=next;schedule()
+    }
+    func setDragInput(_ input:ScopeInput?) {
+        guard dragInput != input else{return}
+        dragInput=input;schedule()
+    }
+    func deactivate() {configuration=nil;requested=nil;pending=nil}
+    private func schedule() {
+        guard let config=configuration,config.hasPhoto,config.mode != .none,
+              let input=config.isComparing ? config.input:(dragInput ?? config.input) else {
+            requested=nil;pending=nil;return
+        }
+        let next=ScopePlotRequest(input:input,mode:config.mode,size:config.size)
+        guard requested != next else{return}
+        requested=next
+        if frame?.key == next.key {pending=nil;return}
+        if inFlight == next {pending=nil;return}
+        pending=next;start()
+    }
+    private func start() {
+        guard inFlight==nil,let job=pending else{return}
+        pending=nil;inFlight=job;submittedCount+=1
+        let worker=self.worker
+        queue.async { [weak self] in
+            let result=worker.render(job)
+            DispatchQueue.main.async { [weak self] in
+                guard let self else{return}
+                self.inFlight=nil
+                // Keep the old plot during updates. Intermediate completed
+                // live frames can be displayed; never show another mode.
+                if let wanted=self.requested,wanted.mode==job.mode,self.frame?.key != wanted.key {
+                    if let result {self.frame=result;if self.failedID != nil {self.failedID=nil}}
+                    else if wanted==job {self.failedID=job.input.id}
+                }
+                self.start()
+            }
+        }
     }
 }
 
@@ -160,114 +333,26 @@ struct PhotoScopePlot:View {
     let hasPhoto:Bool
     @ObservedObject var store:ScopeStore
     var isComparing=false
-    private var effectiveInput:ScopeInput? {isComparing ? input:(store.dragInput ?? input)}
-    private var analysis:ScopeAnalysis? {store.displayed(input:effectiveInput,hasPhoto:hasPhoto)}
-    private let targets:[(label:String,r:Double,g:Double,b:Double)]=[
-        ("R",1,0,0),("Y",1,1,0),("G",0,1,0),("C",0,1,1),("B",0,0,1),("M",1,0,1)
-    ]
-
     var body:some View {
         VStack(spacing:3) {
-            ZStack {
-                RoundedRectangle(cornerRadius:6).fill(Color(white:0.035))
-                Canvas {ctx,size in
-                    switch mode {
-                    case .none:break
-                    case .histogram:drawHistogram(ctx,size)
-                    case .waveform:drawWaveform(ctx,size,parade:false)
-                    case .rgbParade:drawWaveform(ctx,size,parade:true)
-                    case .vectorscope:drawVectorscope(ctx,size)
+            GeometryReader {geo in
+                let config=ScopePlotConfiguration(input:input,mode:mode,size:ScopePlotSize(geo.size),hasPhoto:hasPhoto,isComparing:isComparing)
+                ZStack {
+                    RoundedRectangle(cornerRadius:6).fill(Color(white:0.035))
+                    if hasPhoto,let frame=store.frame,frame.key.mode==mode {
+                        Image(decorative:frame.image,scale:2).resizable()
+                            .accessibilityLabel(mode.rawValue+" scope")
+                    } else if !hasPhoto || store.failedID==input?.id && input != nil {
+                        Text(!hasPhoto ? "Drop a photo to view scopes":"Scope unavailable")
+                            .font(.caption).foregroundStyle(.secondary)
+                            .padding(6).background(Color(white:0.105),in:Capsule())
                     }
-                }.accessibilityLabel(mode.rawValue+" scope")
-                if !hasPhoto || (analysis==nil && effectiveInput != nil && effectiveInput?.id==store.failedID) {
-                    Text(!hasPhoto ? "Drop a photo to view scopes":"Scope unavailable")
-                        .font(.caption).foregroundStyle(.secondary)
-                        .padding(6).background(Color(white:0.105),in:Capsule())
                 }
+                .onChange(of:config,initial:true){_,next in store.configure(next)}
             }
             Text(mode.detail).font(.caption2).foregroundStyle(.secondary)
                 .lineLimit(1).minimumScaleFactor(0.7)
         }
-        .task(id:effectiveInput?.id) {await store.load(effectiveInput)}
-    }
-
-    private func drawHistogram(_ ctx:GraphicsContext,_ size:CGSize) {
-        let frame=CGRect(x:7,y:6,width:max(1,size.width-14),height:max(1,size.height-22))
-        for i in 0...4 {
-            let x=frame.minX+frame.width*Double(i)/4
-            var line=Path();line.move(to:CGPoint(x:x,y:frame.minY));line.addLine(to:CGPoint(x:x,y:frame.maxY))
-            ctx.stroke(line,with:.color(.white.opacity(0.13)),lineWidth:1)
-        }
-        ctx.draw(Text("0").font(.caption2.monospacedDigit()).foregroundStyle(.secondary),at:CGPoint(x:frame.minX,y:frame.maxY+8),anchor:.leading)
-        ctx.draw(Text("255").font(.caption2.monospacedDigit()).foregroundStyle(.secondary),at:CGPoint(x:frame.maxX,y:frame.maxY+8),anchor:.trailing)
-        guard let analysis=analysis else{return}
-        let peak=max(1,analysis.histogram.flatMap{$0}.max() ?? 1)
-        let colors:[Color]=[.white,Color(red:1,green:0.34,blue:0.34),Color(red:0.34,green:0.94,blue:0.45),Color(red:0.36,green:0.58,blue:1)]
-        for (channel,bins) in analysis.histogram.enumerated().reversed() {
-            var line=Path()
-            for (i,count) in bins.enumerated() {
-                let p=CGPoint(x:frame.minX+frame.width*Double(i)/Double(max(1,bins.count-1)),
-                              y:frame.maxY-frame.height*sqrt(Double(count)/Double(peak)))
-                if i==0 {line.move(to:p)} else {line.addLine(to:p)}
-            }
-            var fill=line;fill.addLine(to:CGPoint(x:frame.maxX,y:frame.maxY));fill.addLine(to:CGPoint(x:frame.minX,y:frame.maxY));fill.closeSubpath()
-            ctx.fill(fill,with:.color(colors[channel].opacity(channel==0 ? 0.10:0.17)))
-            ctx.stroke(line,with:.color(colors[channel].opacity(0.88)),lineWidth:0.8)
-        }
-    }
-
-    private func drawWaveform(_ ctx:GraphicsContext,_ size:CGSize,parade:Bool) {
-        let frame=CGRect(x:27,y:9,width:max(1,size.width-34),height:max(1,size.height-24))
-        for i in 0...4 {
-            let y=frame.maxY-frame.height*Double(i)/4
-            var line=Path();line.move(to:CGPoint(x:frame.minX,y:y));line.addLine(to:CGPoint(x:frame.maxX,y:y))
-            ctx.stroke(line,with:.color(.white.opacity(0.17)),lineWidth:1)
-            ctx.draw(Text("\(i*25)").font(.caption2.monospacedDigit()).foregroundStyle(.secondary),
-                     at:CGPoint(x:frame.minX-4,y:y),anchor:.trailing)
-        }
-        if let image=parade ? analysis?.rgbParade:analysis?.waveform {
-            ctx.draw(Image(decorative:image,scale:1).interpolation(.none),in:frame)
-        }
-        if parade {
-            let colors:[Color]=[.red,.green,.blue]
-            for i in 0..<3 {
-                let x=frame.minX+frame.width*(Double(i)+0.5)/3
-                ctx.draw(Text(["R","G","B"][i]).font(.caption2.weight(.semibold)).foregroundStyle(colors[i]),
-                         at:CGPoint(x:x,y:frame.maxY+8))
-                if i>0 {
-                    let edge=frame.minX+frame.width*Double(i)/3
-                    var line=Path();line.move(to:CGPoint(x:edge,y:frame.minY));line.addLine(to:CGPoint(x:edge,y:frame.maxY))
-                    ctx.stroke(line,with:.color(.white.opacity(0.22)),lineWidth:1)
-                }
-            }
-        }
-    }
-
-    private func drawVectorscope(_ ctx:GraphicsContext,_ size:CGSize) {
-        let side=max(1,min(size.width,size.height)-24)
-        let frame=CGRect(x:(size.width-side)/2,y:(size.height-side)/2,width:side,height:side)
-        let center=CGPoint(x:frame.midX,y:frame.midY),scale=side/(2*VectorscopeHistogram.extent)
-        func point(_ cb:Double,_ cr:Double)->CGPoint {CGPoint(x:center.x+cb*scale,y:center.y-cr*scale)}
-        for level in [0.15,0.30,0.45,0.60] {
-            let radius=level*scale
-            ctx.stroke(Path(ellipseIn:CGRect(x:center.x-radius,y:center.y-radius,width:radius*2,height:radius*2)),
-                       with:.color(.white.opacity(level==0.60 ? 0.25:0.11)),lineWidth:1)
-        }
-        var axes=Path()
-        axes.move(to:point(-0.60,0));axes.addLine(to:point(0.60,0))
-        axes.move(to:point(0,-0.60));axes.addLine(to:point(0,0.60))
-        ctx.stroke(axes,with:.color(.white.opacity(0.20)),style:StrokeStyle(lineWidth:1,dash:[3,4]))
-        if let image=analysis?.vectorscope {
-            ctx.draw(Image(decorative:image,scale:1).interpolation(.none),in:frame)
-        }
-        for target in targets {
-            let chroma=VectorscopeHistogram.chroma(red:target.r,green:target.g,blue:target.b)
-            let p=point(chroma.x*0.75,chroma.y*0.75)
-            let color=Color(red:target.r*0.8+0.2,green:target.g*0.8+0.2,blue:target.b*0.8+0.2)
-            ctx.stroke(Path(CGRect(x:p.x-3,y:p.y-3,width:6,height:6)),with:.color(color.opacity(0.85)),lineWidth:1)
-            let label=point(chroma.x*0.98,chroma.y*0.98)
-            ctx.draw(Text(target.label).font(.caption2.weight(.semibold)).foregroundStyle(color),at:label)
-        }
-        ctx.fill(Path(ellipseIn:CGRect(x:center.x-1.5,y:center.y-1.5,width:3,height:3)),with:.color(.white.opacity(0.7)))
+        .onDisappear {store.deactivate()}
     }
 }

@@ -54,28 +54,56 @@ import UniformTypeIdentifiers
         precondition(ScopeAccumulator.calculate(data:Data())==nil)
         let store=ScopeStore()
         let first=ScopeInput(id:UUID(),data:png as Data)
-        let next=ScopeInput(id:UUID(),data:Data())
-        store.setDragInput(first);precondition(store.dragInput==first)
-        store.setDragInput(nil);precondition(store.dragInput==nil)
-        precondition(store.displayed(input:first,hasPhoto:true)==nil)
-        await store.load(first)
-        precondition(store.displayed(input:next,hasPhoto:true)?.sampleCount==32)
-        precondition(store.displayed(input:nil,hasPhoto:true)?.sampleCount==32)
-        await store.load(next)
-        precondition(store.displayed(input:next,hasPhoto:true)?.sampleCount==32)
-        precondition(store.displayed(input:nil,hasPhoto:false)==nil)
-        ctx.setFillColor(red:0,green:1,blue:0,alpha:1);ctx.fill(CGRect(x:0,y:0,width:8,height:4))
-        let greenPNG=NSMutableData()
-        let greenDestination=CGImageDestinationCreateWithData(greenPNG,UTType.png.identifier as CFString,1,nil)!
-        CGImageDestinationAddImage(greenDestination,ctx.makeImage()!,nil)
-        precondition(CGImageDestinationFinalize(greenDestination))
-        let updated=ScopeInput(id:UUID(),data:greenPNG as Data)
-        precondition(store.displayed(input:updated,hasPhoto:true)?.histogram[1][255]==16)
-        await store.load(updated)
-        precondition(store.displayed(input:updated,hasPhoto:true)?.histogram[2][255]==32)
-        precondition(store.displayed(input:nil,hasPhoto:true)?.histogram[2][255]==32)
-        await store.load(first)
-        precondition(store.displayed(input:nil,hasPhoto:true)?.histogram[1][255]==16)
-        print("Histogram, spatial luma waveform, RGB parade, vectorscope, shared image decode, pinned panel sizing and uninterrupted scope updates verified")
+        let invalid=ScopeInput(id:UUID(),data:Data())
+        let size=ScopePlotSize(CGSize(width:340,height:160))
+        func config(_ input:ScopeInput?,_ mode:PhotoScopeMode = .histogram,comparing:Bool=false)->ScopePlotConfiguration {
+            .init(input:input,mode:mode,size:size,hasPhoto:input != nil,isComparing:comparing)
+        }
+        func idle() async {
+            let deadline=Date().addingTimeInterval(5)
+            while store.isWorking && Date()<deadline {try? await Task.sleep(nanoseconds:2_000_000)}
+            precondition(!store.isWorking)
+        }
+        store.configure(config(first))
+        await idle()
+        precondition(store.frame?.key.inputID==first.id && store.frame?.image.width==size.width*2)
+        let firstFrame=store.frame?.image
+        store.configure(config(invalid))
+        precondition(store.frame?.image===firstFrame,"Keep old bitmap during an update")
+        await idle()
+        precondition(store.failedID==invalid.id && store.frame?.image===firstFrame)
+        for mode in [PhotoScopeMode.waveform,.rgbParade,.vectorscope,.histogram] {
+            store.configure(config(first,mode))
+            await idle()
+            precondition(store.frame?.key.mode==mode && store.frame?.image.height==size.height*2)
+        }
+        // Rapid slider frames must never enqueue one worker operation per frame.
+        let before=store.submittedCount
+        let realBitmap=ctx.makeImage()!
+        var final=first
+        for _ in 0..<100 {
+            final=ScopeInput(id:UUID(),data:Data(),image:realBitmap)
+            store.setDragInput(final)
+        }
+        precondition(store.submittedCount==before+1 && store.isWorking)
+        await idle()
+        precondition(store.submittedCount==before+2 && store.frame?.key.inputID==final.id)
+        // Returning to the cached base while work is in flight must not
+        // allow the obsolete result to replace the restored plot.
+        store.setDragInput(nil);await idle()
+        precondition(store.frame?.key.inputID==first.id)
+        store.setDragInput(final)
+        store.setDragInput(nil)
+        await idle()
+        precondition(store.frame?.key.inputID==first.id)
+        store.setDragInput(final)
+        store.configure(config(first,comparing:true))
+        await idle()
+        precondition(store.frame?.key.inputID==first.id)
+        store.deactivate()
+        let inactiveCount=store.submittedCount
+        store.setDragInput(ScopeInput(id:UUID(),data:Data(),image:realBitmap))
+        precondition(store.submittedCount==inactiveCount)
+        print("All four scope bitmaps are built off-main; single-flight coalescing, latest frame, comparison, failed-input fallback and inactive scopes verified")
     }
 }
