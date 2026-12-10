@@ -75,17 +75,17 @@ import QuartzCore
         canvas.beginDrag(at:pointer(0),shiftHeld:false)
         precondition(canvas.layer!.sublayers![5..<21].allSatisfy{!$0.isHidden})
         for i in 1...120 {canvas.dragTo(pointer(Double(i)/4),shiftHeld:false)}
-        precondition(abs(canvas.currentCrop.angle-30)<1e-8 && canvas.currentCrop.rect==beforeRotation.rect)
+        precondition(abs(canvas.currentCrop.angle+30)<1e-8 && canvas.currentCrop.rect==beforeRotation.rect)
         precondition(photo.affineTransform() != oldTransform)
         precondition(commits.count==oldCommits && session.currentCrop==canvas.currentCrop)
         RunLoop.current.run(until:Date().addingTimeInterval(0.09))
         precondition(session.live.crop==canvas.currentCrop)
         canvas.configure(image:image,sourceSize:image.size,crop:beforeRotation,grid:true,rotating:false)
-        precondition(abs(canvas.currentCrop.angle-30)<1e-8)
+        precondition(abs(canvas.currentCrop.angle+30)<1e-8)
         canvas.dragTo(pointer(70),shiftHeld:true)
-        precondition(canvas.currentCrop.angle==45 && canvas.currentCrop.rect==beforeRotation.rect)
+        precondition(canvas.currentCrop.angle == -45 && canvas.currentCrop.rect==beforeRotation.rect)
         canvas.dragTo(pointer(65),shiftHeld:false)
-        precondition(abs(canvas.currentCrop.angle-40)<1e-8)
+        precondition(abs(canvas.currentCrop.angle+40)<1e-8)
         canvas.endDrag()
         precondition(commits.count==oldCommits+1 && commits.last==canvas.currentCrop && session.draft==canvas.currentCrop)
         precondition(publications.count-oldPublications<12 && freeChanges==oldFreeChanges)
@@ -108,7 +108,7 @@ import QuartzCore
         eventCanvas.mouseDown(with:event(.leftMouseDown,marginStart))
         eventCanvas.mouseDragged(with:event(.leftMouseDragged,marginEnd))
         eventCanvas.mouseUp(with:event(.leftMouseUp,marginEnd))
-        precondition(abs(eventCanvas.currentCrop.angle-15)<1e-8 && eventCanvas.currentCrop.rect==CropSettings.identity.rect)
+        precondition(abs(eventCanvas.currentCrop.angle+15)<1e-8 && eventCanvas.currentCrop.rect==CropSettings.identity.rect)
         // Rasterize the native layer tree: the corner must stay black even
         // when the transformed photo extends beyond the fitted viewport.
         let ctx=CGContext(data:nil,width:800,height:500,bitsPerComponent:8,bytesPerRow:3200,
