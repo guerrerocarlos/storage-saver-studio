@@ -34,19 +34,22 @@ import AppKit
         precondition(PhotoNavigationKeys.direction(keyCode:124,modifiers:[.command,.option,.numericPad])==1)
         precondition(PhotoNavigationKeys.direction(keyCode:123,modifiers:.option)==nil)
         precondition(PhotoNavigationKeys.direction(keyCode:124,modifiers:[.command,.shift])==nil)
-        let next=NSImage(size:image.size)
+        let next=NSImage(size:CGSize(width:800,height:1200),flipped:false){r in
+            NSColor.blue.setFill();r.fill();return true
+        }
         let nextSource=UUID()
         view.update(image:next,hdr:false,reference:next,source:nextSource)
         precondition(view.displayImage===next)
-        if !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {precondition(view.transitionImage===comparison)}
-        let live=NSImage(size:image.size)
+        precondition(view.subviews.compactMap{$0 as? NSImageView}.count==1,"Never retain an outgoing landscape overlay")
+        precondition(view.imageFrame.height>view.imageFrame.width,"New portrait geometry is installed immediately")
+        let live=NSImage(size:next.size)
         view.update(image:live,hdr:false,reference:next,source:nextSource)
         precondition(view.displayImage===live,"Same-photo live frames stay immediate")
-        let limit=Date().addingTimeInterval(0.45)
-        while Date()<limit && view.transitionImage != nil {_=RunLoop.main.run(mode:.default,before:limit)}
-        precondition(view.transitionImage==nil,"Source transition releases old preview")
+        view.update(image:image,hdr:true,reference:image,source:source)
+        precondition(view.displayImage===image && view.imageFrame.width>view.imageFrame.height)
+        precondition(view.subviews.compactMap{$0 as? NSImageView}.count==1,"Rapid reverse switch must not retain a portrait overlay")
         controller.detach(view)
         precondition(controller.view==nil)
-        print("Native preview clipping, fit, comparison synchronization and controller lifecycle verified")
+        print("Native preview clipping, fit, comparison synchronization, single-image portrait/landscape transitions and controller lifecycle verified")
     }
 }

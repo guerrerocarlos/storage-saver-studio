@@ -75,9 +75,6 @@ final class PreviewZoomController {
 
 final class ZoomablePreviewView:NSView {
     private let display=NSImageView()
-    private var outgoing:NSImageView?
-    private var transitionCleanup:Timer?
-    var transitionImage:NSImage? {outgoing?.image}
     private var geometry=PreviewZoomGeometry()
     private var pixels=CGSize.zero
     private var source:UUID?
@@ -103,37 +100,16 @@ final class ZoomablePreviewView:NSView {
     override func hitTest(_ point:NSPoint)->NSView? {super.hitTest(point)==nil ? nil:self}
     func update(image:NSImage,hdr:Bool,reference:NSImage,source:UUID?) {
         let sourceChanged=self.source != source
+        let fadeIn=sourceChanged && self.source != nil && source != nil &&
+            display.image != nil && display.image !== image &&
+            !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion && window != nil
         if sourceChanged {
-            // A source transition alone gets a short crossfade. Slider
-            // frames, Space/Eye, zoom and HDR toggles remain immediate.
-            clearOutgoing()
-            if self.source != nil,source != nil,let previous=display.image,previous !== image,
-               !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion,window != nil {
-                let fading=NSImageView(frame:display.frame)
-                fading.image=previous;fading.imageScaling = .scaleAxesIndependently
-                fading.preferredImageDynamicRange=display.preferredImageDynamicRange
-                fading.setAccessibilityElement(false)
-                addSubview(fading,positioned:.above,relativeTo:display)
-                outgoing=fading
-                NSAnimationContext.runAnimationGroup({context in
-                    context.duration=0.18
-                    context.timingFunction=CAMediaTimingFunction(name:.easeInEaseOut)
-                    fading.animator().alphaValue=0
-                },completionHandler:{[weak self,weak fading] in
-                    guard let fading=fading else{return}
-                    if self?.outgoing===fading {self?.clearOutgoing()}
-                    else {fading.removeFromSuperview()}
-                })
-                // Core Animation completion may be delayed when the window
-                // is occluded or its run loop is busy. Never retain an old
-                // image indefinitely or allow it to cover a new preview.
-                let cleanup=Timer(timeInterval:0.30,repeats:false){[weak self,weak fading] _ in
-                    if let fading=fading,self?.outgoing===fading {self?.clearOutgoing()}
-                }
-                transitionCleanup=cleanup
-                RunLoop.main.add(cleanup,forMode:.common)
-                RunLoop.main.add(cleanup,forMode:.eventTracking)
-            }
+            // Remove the old raster before installing a different photo.
+            // There is only one image view: no outgoing overlay can cover
+            // the edges of a portrait/landscape transition.
+            display.layer?.removeAllAnimations()
+            display.alphaValue=fadeIn ? 0:1
+            display.image=nil
             self.source=source;geometry.select(.fit)
         }
         let sizeChanged=sizingReference !== reference
@@ -146,19 +122,28 @@ final class ZoomablePreviewView:NSView {
         if hdr {
             if display.preferredImageDynamicRange != .high {display.preferredImageDynamicRange = .high}
         } else if display.preferredImageDynamicRange != .standard {display.preferredImageDynamicRange = .standard}
-        if display.image !== image {display.image=image}
+        if display.image !== image {
+            if !sourceChanged {
+                // Adjustment frames and comparison changes are immediate.
+                display.layer?.removeAllAnimations();display.alphaValue=1
+            }
+            display.image=image
+        }
         if sourceChanged || sizeChanged {refresh()}
-    }
-    private func clearOutgoing() {
-        transitionCleanup?.invalidate();transitionCleanup=nil
-        outgoing?.removeFromSuperview();outgoing=nil
+        if fadeIn {
+            NSAnimationContext.runAnimationGroup {context in
+                context.duration=0.15
+                context.timingFunction=CAMediaTimingFunction(name:.easeOut)
+                display.animator().alphaValue=1
+            }
+        }
     }
     func select(_ preset:PreviewZoomGeometry.Preset) {geometry.select(preset);refresh()}
     override func layout() {super.layout();refresh()}
     override func viewDidChangeBackingProperties() {super.viewDidChangeBackingProperties();refresh()}
     override func viewDidMoveToWindow() {super.viewDidMoveToWindow();refresh()}
     override func viewWillMove(toWindow newWindow:NSWindow?) {
-        if newWindow==nil {clearOutgoing();controller?.detach(self)}
+        if newWindow==nil {display.layer?.removeAllAnimations();display.alphaValue=1;controller?.detach(self)}
         super.viewWillMove(toWindow:newWindow)
     }
     private func refresh() {
