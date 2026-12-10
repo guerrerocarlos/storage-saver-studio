@@ -101,6 +101,12 @@ final class Model: ObservableObject {
     private var backgroundJobs:[UUID:ThumbnailJob]=[:]
     private var backgroundOrder:[UUID]=[]
     private var backgroundRendering=false
+    private var filmstripScrolling=false
+    func setFilmstripScrolling(_ active:Bool) {
+        guard filmstripScrolling != active else{return}
+        filmstripScrolling=active
+        if !active {startBackgroundPreview()}
+    }
     private var backgroundReady=false
     private let backgroundDebouncer=PreviewDebouncer()
 
@@ -133,7 +139,7 @@ final class Model: ObservableObject {
         // A new live-load revision invalidates any background response.
     }
     private func startBackgroundPreview() {
-        guard backgroundReady && !backgroundRendering && !exporting && !cropEditing && sliderDraft==nil else{return}
+        guard backgroundReady && !backgroundRendering && !exporting && !cropEditing && sliderDraft==nil && !filmstripScrolling else{return}
         while !backgroundOrder.isEmpty {
             let id=backgroundOrder.removeFirst()
             guard let job=backgroundJobs.removeValue(forKey:id),id != filmstrip.selectedID else{continue}
@@ -612,7 +618,7 @@ final class Model: ObservableObject {
         selectFilmstrip(id,range:range)
     }
     func selectFilmstrip(_ id:UUID,preserveSelection:Bool=false,range:Bool=false) {
-        finishSliderDraft()
+        flushScrollAdjustment?();finishSliderDraft()
         guard let entry=filmstrip.entries.first(where:{$0.id==id}) else{return}
         if !FileManager.default.fileExists(atPath:entry.source.path) {removeCarouselPhotos([id]);return}
         if !preserveSelection {
@@ -670,7 +676,8 @@ final class Model: ObservableObject {
         if !editTouched && (!controls.editMatches(before.controls) || !advanced.editMatches(before.advanced)) {editTouched=true}
         if !curvesTouched && !advanced.curvesMatch(before.advanced) {curvesTouched=true}
     }
-    func historyBoundary() {finishSliderDraft();history.boundary()}
+    var flushScrollAdjustment:(()->Void)?
+    func historyBoundary() {flushScrollAdjustment?();finishSliderDraft();history.boundary()}
     private func recordEdit(_ before:EditState) {
         guard historyEnabled && !applyingHistory,before != editState else{return}
         carouselRedo.removeAll();pendingCarouselRedo=false
@@ -722,10 +729,11 @@ final class Model: ObservableObject {
     }
     func installHistoryMonitor() {
         guard historyMonitor==nil else{return}
-        historyMonitor=NSEvent.addLocalMonitorForEvents(matching:[.keyDown,.leftMouseDown,.scrollWheel]) { [weak self] event in
+        historyMonitor=NSEvent.addLocalMonitorForEvents(matching:[.keyDown,.leftMouseDown]) { [weak self] event in
             guard let self=self,NSApp.modalWindow==nil,NSApp.keyWindow?.attachedSheet==nil,NSApp.keyWindow?.sheetParent==nil else{return event}
-            if event.type == .leftMouseDown || (event.type == .scrollWheel && event.phase == .began) {self.historyBoundary();return event}
+            if event.type == .leftMouseDown {self.historyBoundary();return event}
             if event.type == .keyDown {
+                self.flushScrollAdjustment?()
                 let modifiers=event.modifierFlags.intersection([.command,.shift,.option,.control])
                 if modifiers.isEmpty,let key=event.charactersIgnoringModifiers?.lowercased(),
                    ["p","x"].contains(key),!self.filmstrip.selectedIDs.isEmpty {
@@ -979,7 +987,7 @@ final class Model: ObservableObject {
         DispatchQueue.main.async {self?.error="Cannot remember carousel: "+error.localizedDescription}
     })
     private let settingsSnapshotDebouncer=PreviewDebouncer()
-    func flushSettings(){finishSliderDraft();persistSettings();settingsWriter.flush()}
+    func flushSettings(){flushScrollAdjustment?();finishSliderDraft();persistSettings();settingsWriter.flush()}
     private func filmstripSnapshot()->PersistedFilmstrip {
         let records=filmstrip.entries.map {entry in
             let thumbnail=filmstripThumbnails[entry.id]
@@ -1772,7 +1780,7 @@ final class Model: ObservableObject {
         return true
     }
     func export(chooseDestination:Bool=false,all:Bool=false) {
-        finishSliderDraft()
+        flushScrollAdjustment?();finishSliderDraft()
         guard ready && !exporting && !cropEditing else{return}
         let items=filmstrip.exportItems(activeState:editState,all:all)
         guard !items.isEmpty else{return}
@@ -1863,7 +1871,24 @@ final class Model: ObservableObject {
 }
 
 final class SliderNavigation:ObservableObject {
-    struct Entry { let get:()->Double;let set:(Double)->Void;let range:ClosedRange<Double>;let step:Double }
+    struct Entry {
+        let get:()->Double
+        let set:(Double)->Void
+        let range:ClosedRange<Double>
+        let step:Double
+        let field:SliderDraftField?
+        let readout:((Double)->Void)?
+    }
+    private struct ScrollSession {
+        let name:String
+        let owner:UUID?
+        let entry:Entry
+        var accumulator:HorizontalSliderAccumulator
+    }
+    private var scrollSession:ScrollSession?
+    private let scrollUpdates=SliderInputCoalescer()
+    private let scrollIdle=PreviewDebouncer()
+
     @Published var selected:String?
     @Published var scrollTarget:String?
     var outputNames:[String]=[]
@@ -1876,6 +1901,7 @@ final class SliderNavigation:ObservableObject {
     var selectionColor:Color {Color(white:0.72)}
     private var entries:[String:Entry]=[:]
     let nativeRegions=SliderHitRegions()
+    let testSliderRegions=SliderHitRegions()
     let rowRegions=SliderHitRegions()
     let filmstripRegions=SliderHitRegions()
     let previewRegions=SliderHitRegions()
@@ -1884,8 +1910,39 @@ final class SliderNavigation:ObservableObject {
     private let expert=["Tone curve strength","RGB transform strength","RGB residual limit","RAW exposure","Preserve highlights","Maximum adjustment","Wavelet noise threshold","Median filter passes","Red CA scale","Blue CA scale","Hue saturation","Hue luminance","Hue rotation","Sharpen","Smoothing"]
     var order:[String] {(adjustmentsVisible ? basic+expert:[])+outputNames+(graphInfluenceVisible ? ["Neighbor influence"]:[])}
     var selectedValue:Double? {selected.flatMap{entries[$0]?.get()}}
-    func register(_ name:String,value:Binding<Double>,range:ClosedRange<Double>,step:Double) {
-        entries[name]=Entry(get:{value.wrappedValue},set:{value.wrappedValue=$0},range:range,step:step)
+    func register(_ name:String,value:Binding<Double>,range:ClosedRange<Double>,step:Double,field:SliderDraftField?=nil,readout:((Double)->Void)?=nil) {
+        entries[name]=Entry(get:{value.wrappedValue},set:{value.wrappedValue=$0},range:range,step:step,field:field,readout:readout ?? entries[name]?.readout)
+    }
+    func finishScroll() {
+        scrollIdle.cancel()
+        guard let session=scrollSession else{return}
+        // Flush while the original owner and field are still valid.
+        if session.owner==dragOwner?() {scrollUpdates.flush()}
+        else {scrollUpdates.cancel()}
+        scrollSession=nil
+        (nativeRegions.view(session.name) as? SelectableNSSlider)?.endScrollTracking()
+        guard session.owner==dragOwner?() else{return}
+        if session.entry.field != nil,updateDraft != nil {finishDraft?()}
+        else if abs(session.entry.get()-session.accumulator.value)>1e-12 {session.entry.set(session.accumulator.value)}
+    }
+    private func advanceScroll(name:String,entry:Entry,delta:Double) {
+        if scrollSession?.name != name || scrollSession?.owner != dragOwner?() {
+            finishScroll()
+            scrollSession=ScrollSession(name:name,owner:dragOwner?(),entry:entry,
+                accumulator:HorizontalSliderAccumulator(value:entry.get(),range:entry.range))
+        }
+        guard var session=scrollSession else{return}
+        let previous=session.accumulator.value
+        let next=session.accumulator.advance(delta)
+        scrollSession=session
+        scrollIdle.schedule(delay:0.14){[weak self] in self?.finishScroll()}
+        guard abs(next-previous)>1e-12 else{return}
+        (nativeRegions.view(name) as? SelectableNSSlider)?.showScrollValue(next)
+        scrollUpdates.submitDeferred(next){[weak self] value in
+            guard let self=self,let active=self.scrollSession,active.owner==self.dragOwner?() else{return}
+            if let field=active.entry.field {self.updateDraft?(field,value)}
+            active.entry.readout?(value)
+        }
     }
     func adjust(_ name:String,to requested:Double) {
         guard let entry=entries[name] else{return}
@@ -1908,6 +1965,7 @@ final class SliderNavigation:ObservableObject {
             ?? rowRegions.hit(window:window,point:point,orderedNames:order)
     }
     func repairSelection() {
+        if let session=scrollSession,!order.contains(session.name) {finishScroll()}
         if let current=selected,order.contains(current){return}
         selected=order.first
     }
@@ -1922,8 +1980,9 @@ final class SliderNavigation:ObservableObject {
         guard monitor==nil else{return}
         monitor=NSEvent.addLocalMonitorForEvents(matching:[.scrollWheel,.keyDown]){[weak self] event in
             guard let self=self,NSApp.modalWindow==nil,NSApp.keyWindow?.attachedSheet==nil,NSApp.keyWindow?.sheetParent==nil else{return event}
-            if self.presentationActive {return event}
+            if self.presentationActive {self.finishScroll();return event}
             if event.type == .keyDown {
+                self.finishScroll()
                 guard event.modifierFlags.intersection([.command,.control,.option]).isEmpty else{return event}
                 if let responder=NSApp.keyWindow?.firstResponder as? NSTextView,responder.isEditable{return event}
                 if (event.keyCode==123 || event.keyCode==124), let name=self.selected, let entry=self.entries[name] {
@@ -1940,26 +1999,58 @@ final class SliderNavigation:ObservableObject {
             }
             if let window=event.window ?? NSApp.keyWindow,
                (self.filmstripRegions.hit(window:window,point:window.mouseLocationOutsideOfEventStream,orderedNames:["Filmstrip"]) != nil ||
-                self.previewRegions.hit(window:window,point:window.mouseLocationOutsideOfEventStream,orderedNames:["Preview"]) != nil) {return event}
+                self.previewRegions.hit(window:window,point:window.mouseLocationOutsideOfEventStream,orderedNames:["Preview"]) != nil) {
+                self.finishScroll();return event
+            }
+            if let window=event.window ?? NSApp.keyWindow,
+               self.testSliderRegions.hit(window:window,point:window.mouseLocationOutsideOfEventStream,orderedNames:["Test slider"]) != nil,
+               let test=self.testSliderRegions.view("Test slider") as? SelectableNSSlider {
+                self.finishScroll()
+                if event.hasPreciseScrollingDeltas,abs(event.scrollingDeltaX)>abs(event.scrollingDeltaY)*1.2,event.momentumPhase==[] {
+                    var value=HorizontalSliderAccumulator(value:test.doubleValue,range:test.minValue...test.maxValue)
+                    test.showScrollValue(value.advance(Double(event.scrollingDeltaX)));test.endScrollTracking()
+                    return nil
+                }
+                if event.momentumPhase != [] && abs(event.scrollingDeltaX)>abs(event.scrollingDeltaY)*1.2 {return nil}
+                return event
+            }
+            // Phase-end packets often carry zero deltas. Finish before
+            // filtering by direction; ignore momentum for adjustments only.
+            if event.phase.contains(.ended) || event.phase.contains(.cancelled) || event.momentumPhase != [] {
+                if self.scrollSession != nil {
+                    if event.momentumPhase == [],event.scrollingDeltaX != 0,let session=self.scrollSession {
+                        self.advanceScroll(name:session.name,entry:session.entry,delta:Double(event.scrollingDeltaX))
+                    }
+                    self.finishScroll();return nil
+                }
+                if event.momentumPhase != [] && abs(event.scrollingDeltaX)>abs(event.scrollingDeltaY)*1.2 {return nil}
+                return event
+            }
+            if event.phase.contains(.began) {self.finishScroll()}
+            if let session=self.scrollSession,event.hasPreciseScrollingDeltas {
+                // Keep the initially targeted slider through diagonal
+                // movement instead of changing targets mid-gesture.
+                self.advanceScroll(name:session.name,entry:session.entry,delta:Double(event.scrollingDeltaX));return nil
+            }
             guard event.hasPreciseScrollingDeltas,abs(event.scrollingDeltaX)>abs(event.scrollingDeltaY)*1.2 else{return event}
-            if event.momentumPhase != [] {return nil}
             if let hovered=self.hoveredSlider(event) {self.select(hovered)}
             guard let name=self.selected,self.order.contains(name),let entry=self.entries[name] else{return event}
-            let width=entry.range.upperBound-entry.range.lowerBound
-            let value=entry.get()+Double(event.scrollingDeltaX)*width/550
-            self.adjust(name,to:value)
+            self.advanceScroll(name:name,entry:entry,delta:Double(event.scrollingDeltaX))
             return nil
         }
     }
     var graphHovering=false
-    func remove(){if let m=monitor{NSEvent.removeMonitor(m);monitor=nil}}
+    func remove(){finishScroll();if let m=monitor{NSEvent.removeMonitor(m);monitor=nil}}
 }
 
 /// Deliberately leave the value entirely in AppKit: no SwiftUI state,
 /// navigation selection, settings, preview, or encoding side effects.
 private struct UnboundTestSlider:NSViewRepresentable {
-    func makeNSView(context:Context)->SelectableNSSlider {.unboundTestSlider()}
-    func updateNSView(_ slider:SelectableNSSlider,context:Context) {}
+    let regions:SliderHitRegions
+    func makeNSView(context:Context)->SelectableNSSlider {
+        let slider=SelectableNSSlider.unboundTestSlider();regions.register("Test slider",view:slider);return slider
+    }
+    func updateNSView(_ slider:SelectableNSSlider,context:Context) {regions.register("Test slider",view:slider)}
 }
 
 struct ContinuousSlider: NSViewRepresentable {
@@ -2026,7 +2117,7 @@ struct ContinuousSlider: NSViewRepresentable {
         if slider.minValue != range.lowerBound {slider.minValue=range.lowerBound}
         if slider.maxValue != range.upperBound {slider.maxValue=range.upperBound}
         // Never let a delayed SwiftUI reconciliation snap a live thumb back.
-        if !slider.isTrackingEdit,abs(slider.doubleValue-value)>1e-10 {slider.doubleValue=value}
+        if !slider.isTrackingEdit,!slider.isScrollTracking,abs(slider.doubleValue-value)>1e-10 {slider.doubleValue=value}
     }
     static func dismantleNSView(_ slider:SelectableNSSlider,coordinator:Coordinator) {
         coordinator.updates.cancel()
@@ -2073,6 +2164,11 @@ struct Knob: View {
     var wholeUnits:Bool {title != "Auto Exposure target" && (multiplier != 1 || ["JPEG quality","HEIC quality","Target display peak","Gain map downsample","Gain map quality","Median filter passes","Wavelet noise threshold"].contains(title))}
     var step:Double {(wholeUnits ? 1:0.01)/multiplier}
     var formatted:String {String(format:wholeUnits ? "%.0f":"%.2f",value*multiplier)}
+    private func registerNavigation() {
+        navigation.register(title,value:$value,range:range,step:step,field:liveEdit,readout:{next in
+            if !editing {let text=String(format:wholeUnits ? "%.0f":"%.2f",next*multiplier);if draft != text {draft=text}}
+        })
+    }
     func commit() {
         let raw=draft.trimmingCharacters(in:.whitespacesAndNewlines).replacingOccurrences(of:",",with:".")
         if draft != formatted,let number=Double(raw),number.isFinite {navigation.adjust(title,to:number/multiplier)}
@@ -2109,102 +2205,9 @@ struct Knob: View {
         .background(navigation.selected==title ? navigation.selectionColor.opacity(0.10):Color.clear,in:RoundedRectangle(cornerRadius:6))
         .background(SliderRowRegion(title:title,registry:navigation.rowRegions).allowsHitTesting(false))
         .id(title)
-        .onAppear {navigation.register(title,value:$value,range:range,step:step);draft=formatted}
-        .onChange(of:value){_,_ in navigation.register(title,value:$value,range:range,step:step);if !editing {draft=formatted}}
-    }
-}
-private struct FilmstripCell:View,Equatable {
-    let entry:FilmstripSession<Model.EditState>.Entry
-    let thumbnails:Model.FilmstripThumbnail
-    let selected:Bool
-    let active:Bool
-    let thumbnailHeight:CGFloat
-    let onSelect:()->Void
-    @State private var hovering=false
-    static func ==(lhs:Self,rhs:Self)->Bool {
-        lhs.entry.id==rhs.entry.id && lhs.entry.source==rhs.entry.source && lhs.entry.virtualCopy==rhs.entry.virtualCopy && lhs.entry.disposition==rhs.entry.disposition &&
-        lhs.selected==rhs.selected && lhs.active==rhs.active && lhs.thumbnailHeight==rhs.thumbnailHeight &&
-        lhs.thumbnails.original===rhs.thumbnails.original && lhs.thumbnails.preview===rhs.thumbnails.preview &&
-        lhs.thumbnails.exported===rhs.thumbnails.exported && lhs.thumbnails.exportedURL==rhs.thumbnails.exportedURL &&
-        lhs.thumbnails.renderState.visiblePhase==rhs.thumbnails.renderState.visiblePhase
-    }
-    private var normal:NSImage? {thumbnails.preview ?? thumbnails.exported ?? thumbnails.original}
-    private var shown:NSImage? {hovering ? thumbnails.original ?? normal:normal}
-    private var imageWidth:CGFloat {
-        let size=(thumbnails.original ?? normal)?.size ?? NSSize(width:3,height:2)
-        return max(32,min(thumbnailHeight*3,thumbnailHeight*size.width/max(1,size.height)))
-    }
-    private var markDescription:String {entry.disposition == .unmarked ? "":", "+entry.disposition.label}
-    private var markBadge:some View {
-        Image(systemName:entry.disposition == .picked ? "heart.fill":"xmark")
-            .font(.system(size:max(9,min(16,thumbnailHeight*0.10)),weight:.semibold))
-            .foregroundStyle(Color.white)
-            .shadow(color:.black.opacity(0.55),radius:1,x:0,y:1)
-            .accessibilityHidden(true)
-    }
-    private var thumbnailView:some View {
-        ZStack {
-            Color.black
-            Group {
-                if let shown=shown {
-                    Image(nsImage:shown).resizable().scaledToFit()
-                } else {
-                    Image(systemName:"photo.on.rectangle.angled").font(.system(size:28)).foregroundStyle(.secondary)
-                }
-            }.opacity(entry.disposition == .rejected ? 0.5:1)
-        }.frame(width:imageWidth,height:thumbnailHeight)
-         .overlay(alignment:.bottomTrailing) {
-            if entry.disposition != .unmarked {markBadge.padding(6)}
-         }
-         .clipped()
-    }
-    private var captionView:some View {
-        HStack(spacing:4) {
-            if thumbnails.renderState.visiblePhase != .original {
-                let phase=thumbnails.renderState.visiblePhase
-                Circle().fill(phase == .complete ? Color.green : (phase == .rendering ? Color.red:Color.gray))
-                    .frame(width:7,height:7)
-                    .accessibilityLabel(phase == .complete ? "Rendered" : (phase == .rendering ? "Rendering":"Pending render"))
-            }
-            Text(entry.displayName).lineLimit(1).truncationMode(.middle)
-        }.font(.caption2).foregroundStyle(selected ? .primary:.secondary)
-         .frame(width:imageWidth)
-    }
-    private var accessibleTitle:String {
-        var text=entry.displayName
-        text += thumbnails.exportedURL != nil ? ", exported":", queued"
-        switch thumbnails.renderState.visiblePhase {
-        case .rendering:text += ", rendering"
-        case .pending:text += ", pending render"
-        default:if thumbnails.rendered {text += ", rendered"}
-        }
-        text += markDescription
-        if selected {text += ", selected"}
-        if active {text += ", active"}
-        return text
-    }
-    private var tooltip:String {
-        let kind=thumbnails.exportedURL != nil ? " — Exported":" — Queued"
-        return entry.displayName+kind+markDescription+"; hover for original · P: Pick · X: Reject · ⌘ double-click: Show original in Finder"
-    }
-    private func revealOriginal() {
-        NSWorkspace.shared.activateFileViewerSelecting([entry.source])
-    }
-    var body:some View {
-        Button(action:onSelect) {
-            VStack(spacing:4) {
-                thumbnailView
-                captionView
-            }.padding(.horizontal,4).padding(.vertical,6)
-             .background(selected ? Color(white:active ? 0.26:0.19):Color(white:0.115))
-        }.buttonStyle(.plain).focusEffectDisabled()
-         .highPriorityGesture(TapGesture(count:2).modifiers(.command).onEnded {
-             revealOriginal()
-         })
-         .onHover{hovering=$0}
-         .help(tooltip)
-         .accessibilityLabel(accessibleTitle)
-         .accessibilityAction(named:Text("Show original in Finder")) {revealOriginal()}
+        .onAppear {registerNavigation();draft=formatted}
+        .onChange(of:value){_,_ in registerNavigation();if !editing {draft=formatted}}
+        .onChange(of:liveEdit){_,_ in registerNavigation()}
     }
 }
 struct ContentView: View {
@@ -2326,13 +2329,14 @@ struct ContentView: View {
                  guard let referencePhoto=referencePhoto,let m=m else{return false}
                  return referencePhoto.activeOwner==m.filmstrip.selectedID && referencePhoto.photo != nil && !m.cropEditing && (m.imageFullscreen || !referencePhoto.isVisible)
              })
+             m.flushScrollAdjustment={[weak navigation] in navigation?.finishScroll()}
              navigation.dragOwner={[weak m] in m?.filmstrip.selectedID}
              navigation.updateDraft={[weak m] field,value in m?.updateSliderDraft(field,value:value)}
              navigation.finishDraft={[weak m] in m?.finishSliderDraft()}
              m.onDragScope={[weak scopeStore] input in scopeStore?.setDragInput(input)}
              m.installHistoryMonitor();navigation.install();updateOutputNavigation()
          }
-         .onDisappear { m.finishSliderDraft();m.onDragScope=nil;m.cropApplyAction=nil;m.removeSpaceMonitor();m.removeHistoryMonitor();navigation.remove() }
+         .onDisappear { navigation.finishScroll();m.flushScrollAdjustment=nil;m.finishSliderDraft();m.onDragScope=nil;m.cropApplyAction=nil;m.removeSpaceMonitor();m.removeHistoryMonitor();navigation.remove() }
          .alert("Storage Saver Studio",isPresented:Binding(get:{m.error != nil},set:{if !$0 {m.error=nil}})) { Button("OK"){m.error=nil} } message:{Text(m.error ?? "")}
     }
     func selectSidebar(_ mode:SidebarMode) {
@@ -2391,28 +2395,20 @@ struct ContentView: View {
          .help("Drag vertically to resize thumbnails (50–256 pixels)")
     }
     var filmstripPanel:some View {
-        ScrollViewReader {proxy in
-            ScrollView(.horizontal,showsIndicators:false) {
-                LazyHStack(spacing:8) {
-                    ForEach(m.filmstrip.entries) {entry in
-                        FilmstripCell(entry:entry,thumbnails:m.filmstripThumbnails[entry.id] ?? Model.FilmstripThumbnail(),
-                            selected:m.filmstrip.selectedIDs.contains(entry.id),active:m.filmstrip.selectedID==entry.id,thumbnailHeight:filmstripHeight,onSelect:{m.selectFilmstripFromUser(entry.id,range:NSEvent.modifierFlags.contains(.shift))})
-                            .equatable().id(entry.id)
-                    }
-                    if m.filmstrip.entries.isEmpty {
-                        Text("Drop RAW or JPEG photos here").font(.caption).foregroundStyle(.secondary)
-                            .frame(height:filmstripHeight).padding(.horizontal,12)
-                    }
-                }.padding(.horizontal,10).padding(.vertical,8)
-            }.onChange(of:m.filmstrip.selectedID){_,id in
-                if let id=id {withAnimation(.easeOut(duration:0.2)){proxy.scrollTo(id,anchor:.center)}}
-            }
-        }.frame(height:filmstripHeight+44)
+        NativeFilmstrip(items:m.filmstrip.entries.map {entry in
+            let thumbnail=m.filmstripThumbnails[entry.id] ?? Model.FilmstripThumbnail()
+            return FilmstripPresentationItem(id:entry.id,source:entry.source,name:entry.displayName,
+                original:thumbnail.original,preview:thumbnail.preview ?? thumbnail.exported,exported:thumbnail.exportedURL != nil,
+                phase:thumbnail.renderState.visiblePhase,rendered:thumbnail.rendered,disposition:entry.disposition,
+                selected:m.filmstrip.selectedIDs.contains(entry.id),active:m.filmstrip.selectedID==entry.id)
+        },height:filmstripHeight,activeID:m.filmstrip.selectedID,
+        onSelect:{id,range in m.selectFilmstripFromUser(id,range:range)},
+        onScrollActivity:{active in m.setFilmstripScrolling(active)},
+        onDrop:handleFileDrop,onDropTargeted:{filmstripDropTargeted=$0},regions:navigation.filmstripRegions)
+        .equatable().frame(height:filmstripHeight+44)
          .frame(maxWidth:.infinity,alignment:.leading)
          .background(Color(white:0.065))
-         .background(SliderRowRegion(title:"Filmstrip",registry:navigation.filmstripRegions).allowsHitTesting(false))
          .overlay {Rectangle().strokeBorder(filmstripDropTargeted ? Color.white:Color.clear,lineWidth:2).allowsHitTesting(false)}
-         .dropDestination(for:URL.self) {urls,_ in handleFileDrop(urls)} isTargeted:{filmstripDropTargeted=$0}
          .accessibilityIdentifier("PhotoFilmstrip")
     }
     var previewArea:some View {
@@ -2551,7 +2547,7 @@ struct ContentView: View {
                         }.frame(height:ScopePanelLayout.headerHeight)
                         VStack(alignment:.leading,spacing:ScopePanelLayout.sectionSpacing) {
                             section("TEST SLIDER · NO PROCESSING", "speedometer") {
-                                UnboundTestSlider().frame(height:18)
+                                UnboundTestSlider(regions:navigation.testSliderRegions).frame(height:18)
                                     .help("Native slider only. No adjustments, rendering, encoding or settings updates.")
                             }
                             section("LIGHT · RELATIVE OFFSETS", "sun.max") {
@@ -2955,9 +2951,9 @@ struct ContentView: View {
                 Text("12 interpolated OKLab hue sectors. Zero is unchanged.").font(.caption).foregroundStyle(.secondary)
                 hueSectorPicker
                 .onChange(of:hueSector){_,v in
-                    navigation.register("Hue saturation",value:$m.advanced.hueSaturation[v],range:-1...2,step:0.01)
-                    navigation.register("Hue luminance",value:$m.advanced.hueLuminance[v],range:-0.25...0.25,step:0.01)
-                    navigation.register("Hue rotation",value:$m.advanced.hueShift[v],range:-60...60,step:0.01)
+                    navigation.register("Hue saturation",value:$m.advanced.hueSaturation[v],range:-1...2,step:0.01,field:.advanced(\.hueSaturation[v]))
+                    navigation.register("Hue luminance",value:$m.advanced.hueLuminance[v],range:-0.25...0.25,step:0.01,field:.advanced(\.hueLuminance[v]))
+                    navigation.register("Hue rotation",value:$m.advanced.hueShift[v],range:-60...60,step:0.01,field:.advanced(\.hueShift[v]))
                 }
                 Knob(title:"Hue saturation",value:$m.advanced.hueSaturation[hueSector],liveEdit:.advanced(\.hueSaturation[hueSector]),range:-1...2,hueSector:hueSector)
                 Knob(title:"Hue luminance",value:$m.advanced.hueLuminance[hueSector],liveEdit:.advanced(\.hueLuminance[hueSector]),range:-0.25...0.25,hueSector:hueSector)

@@ -166,6 +166,14 @@ final class SelectableNSSlider:NSSlider {
     var didSelect:(()->Bool)?
     var didFinishTracking:(()->Void)?
     private(set) var isTrackingEdit=false
+    private(set) var isScrollTracking=false
+    /// Trackpad adjustment moves only the AppKit value; no target/action.
+    func showScrollValue(_ value:Double) {
+        isScrollTracking=true
+        doubleValue=value
+    }
+    func endScrollTracking() {isScrollTracking=false}
+
     private var selectionDragStart:NSPoint?
     private var dragOffset:CGFloat=0
     private var selectionDragActive=false
@@ -225,4 +233,16 @@ final class SelectableNSSlider:NSSlider {
         didFinishTracking?()
     }
 
+}
+
+/// Accumulate trackpad deltas against the transient value rather than the
+/// committed editor value (which stays unchanged until the gesture ends).
+struct HorizontalSliderAccumulator {
+    private(set) var value:Double
+    let range:ClosedRange<Double>
+    init(value:Double,range:ClosedRange<Double>) {self.value=value;self.range=range}
+    mutating func advance(_ delta:Double)->Double {
+        value=max(range.lowerBound,min(range.upperBound,value+delta*(range.upperBound-range.lowerBound)/550))
+        return value
+    }
 }

@@ -10,6 +10,8 @@ final class SliderHitRegions {
     }
     private var regions:[String:Reference]=[:]
 
+    func view(_ name:String)->NSView? {regions[name]?.view}
+
     func register(_ name:String,view:NSView) {
         if regions[name]?.view !== view {regions[name]=Reference(view)}
     }

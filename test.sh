@@ -42,4 +42,5 @@ else
   run selectable_slider SelectableSlider.swift PreviewDebouncer.swift PreviewZoom.swift
   run encoder_checkbox EncoderCheckbox.swift
   run slider_hit_regions SliderHitRegions.swift
+  run native_filmstrip NativeFilmstrip.swift FilmstripSession.swift EditHistory.swift VirtualPhotoCopy.swift PreviewDebouncer.swift SliderHitRegions.swift
 fi
