@@ -133,8 +133,7 @@ The native close, minimize and zoom/full-screen buttons share the top toolbar, w
    **Format** remembers independent JPEG and HEIC configurations: resolution,
    quality, HDR variant, mapping and encoding settings. Choose JPEG (SDR or Ultra HDR) or HEIC
    (8-bit or 10-bit SDR, adaptive HDR or 10-bit PQ HDR) using its format/bit-depth dropdown. Quality (Q10–Q100 in tens) is shown when adjustable, and chroma is shown only for JPEG and SDR HEIC. JPEG-only Opt. and Prog. are hidden in HEIC. HDR HEIC uses the bit depth and chroma of the selected Apple encoder variant.
-   The HDR segment beside Save swaps the sidebar to HDR settings; its internal
-   Enable HDR switch controls HDR output independently of panel visibility.
+   The HDR segment beside Save swaps the sidebar to HDR settings; the unlabeled switch next to its HDR Settings heading controls HDR output independently of panel visibility.
    The compact toolbar is ordered Format, Resolution, Tools, HDR Display, panel selector, Save, without separate headings; JPEG/HEIC is a pill selector matching the panel selector; actual custom output dimensions are available in the resolution tooltip. The medium split-action Save pill receives startup keyboard focus; its embedded chevron opens save options. For SDR HEIC, the **gear icon** beside the bit-depth selector toggles the advanced codec row, which starts collapsed. Closing it leaves encoder settings unchanged; switching to JPEG or HDR HEIC collapses it. The label-free codec row uses native explanatory hover tooltips for each selector and a lossless checkbox. It
    exposes actual encoder controls: SDR HEIC (x265) supports all ten
    speed presets, psnr/ssim/grain/fastdecode tuning, optional TU intra depth

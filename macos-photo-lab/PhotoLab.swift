@@ -3182,10 +3182,11 @@ struct ContentView: View {
         VStack(alignment:.leading,spacing:18) {
             HStack(spacing:8) {
                 Text("HDR SETTINGS").font(.caption2.weight(.semibold)).foregroundStyle(.secondary)
-                Spacer()
                 Toggle("Enable HDR",isOn:Binding(get:{m.advanced.outputIsHDR},set:{enabled in
                     m.setOutputVariant(m.advanced.outputFamily=="JPEG" ? (enabled ? "jpeg_hdr":"jpeg_sdr"):(enabled ? "heic_adaptive":"heic_sdr"))
-                })).toggleStyle(.switch).controlSize(.small).focusEffectDisabled().pointingCursor()
+                })).labelsHidden().toggleStyle(.switch).controlSize(.small).focusEffectDisabled().pointingCursor()
+                    .help("Enable or disable HDR output for the current format.")
+                Spacer()
                 Button("Reset All") {m.resetHDR()}
                     .controlSize(.small).focusEffectDisabled().pointingCursor()
                     .help("Reset HDR mapping and gain-map settings for the current output family; keep edits, output format and HDR enable state.")
@@ -3241,7 +3242,7 @@ struct ContentView: View {
                     }
                 }
             } else {
-                Text("Enable HDR to reveal the HDR mapping and gain-map encoding controls.").font(.caption).foregroundStyle(.secondary)
+                Text("Turn on the switch above to reveal HDR mapping and gain-map encoding controls.").font(.caption).foregroundStyle(.secondary)
             }
         }
     }
