@@ -4,9 +4,9 @@ Native macOS RAW and JPEG editor, photo compressor and JPEG / HEIC HDR experimen
 
 **Sharing and metering:** Cmd+C / Cmd+V transfer photo settings as complete native clipboard data and compact JSON containing only changes from neutral defaults; Shift+Cmd+V merges only those changes; `sss-cli --meter RAW [target_fraction] [highlight_ceiling]` reports RAW exposure statistics without exporting. See [Auto Exposure](macos-photo-lab/README.md#experimental-auto-exposure). A pipeline preset containing `"auto_exposure":{"raw":false,"creative":true,"target":0.2,"highlightCeiling":1.5}` meters the already-developed RAW once and applies per-photo creative EV; RAW development options (including Auto brightness) are independent and the receipt records the measured EV. For a mixed RAW/JPEG batch with an SDR output preset, `--preserve-jpeg-sdr` retains JPEG base appearance without generating or preserving HDR gain maps; RAW inputs use the supplied preset.
 
-## Experimental SSS Light CLI
+## SSS Light CLI (SDR RAW batch renderer)
 
-A portable CPU-only SDR RAW→JPEG pilot with LibRaw stage timing and identity-baseline skipping. Build via `./linux-sss/build-light.sh /path/to/sss-light-cli`. See the [LibRaw audit and first benchmarks](docs/SSS_LIGHT.md). It is not a production replacement.
+A portable CPU-only CR2/CR3→SDR JPEG renderer with bounded in-memory RAW input, fused linear/OKLab processing for the neutral baseline, reusable ExifTool metadata workers, and stage-level timing. Build via `./linux-sss/build-light.sh /path/to/sss-light-cli`. See the [LibRaw audit and benchmarks](docs/SSS_LIGHT.md). The full Studio app and HDR path remain independent; production adoption requires a separately pinned and verified cutover.
 
 ## Experimental Auto Exposure
 

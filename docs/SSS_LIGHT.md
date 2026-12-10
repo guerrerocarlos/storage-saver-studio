@@ -1,6 +1,6 @@
 # SSS Light: LibRaw audit and SDR-only CPU pilot
 
-The production Mac and Beelink renderers call exactly the same high-level LibRaw C++ API. On Mac the rest of the pipeline uses native Swift/Objective-C++ and Metal; Beelink uses portable C++/OpenMP. The production adaptive Q80 recipe develops RAW only once:
+The production Mac and Beelink renderers call exactly the same high-level LibRaw C++ API. On Mac the rest of the pipeline uses native Swift/Objective-C++ and Metal; Beelink uses portable C++/OpenMP. The production adaptive Q80 recipe develops RAW only once (bilinear demosaicing after the owner's later approval; earlier tests used the default):
 
 1. `LibRaw::open_file`: container recognition, camera and sensor metadata, geometry/crop/orientation, color matrices and black/white calibration.
 2. Configure camera WB, output color 1 (linear sRGB working primaries), gamma 1/1, 16-bit output, auto brightness enabled, highlight mode 2, default demosaic (-1), maximum adjustment threshold 0.75. No RAW EV correction, chromatic aberration multiplier 1/1, no FBDD/median/wavelet denoise. LibRaw internally selects camera-specific decoding and demosaic path; default is not a universal fixed demosaic algorithm.
@@ -59,3 +59,38 @@ Built and ran on Beelink x86-64/WSL with four hash-verified Canon CR3 inputs usi
 | Exact repeat | 5910 | 184 | 1587 |
 
 Reverse-order repeat wall times 17.63 s LUT / 11.85 s exact. Concurrent load and storage/metadata timing varied greatly; no reliable total throughput gain yet. Creative stage was faster in both LUT comparisons. Default exact Light pixels matched the reference on all four inputs; interpolated LUT YUV PSNR 82.17–84.61 dB versus exact Light, not identical. No LUT deployment to production. Mac and Beelink CLI guard tests passed. Next controlled benchmark should use quiet hardware, a stratified set of RAWs including CR2/CR3, batch throughput and peak RAM, compare EXIF and source integrity, and test SIMD/vectorized color transfer, native capture metadata and reduced intermediate buffers. Do not infer throughput from noisy per-photo stage times.
+
+## Completed SDR Light CLI: buffered RAW, fused color and persistent metadata
+
+The dedicated Light target is now built and installed on macOS and Linux/WSL. It retains full-resolution LibRaw sensor decode and the approved bilinear profile; fit geometry, exposure metering, source signature and selected capture metadata are not weakened. No image upscaling, HDR, HEIC or JPEG input; generic nonidentity tone/hue/detail recipes remain supported using the exact path. Defaults:
+
+- Bounded RAW preload into memory (up to 256 MiB per input) and `LibRaw::open_buffer`, avoiding expensive random reads over WSL NTFS; `--input-file` restores direct file I/O. Larger files use the direct path. Linux memory guard adds the buffer allowance to each active job.
+- `--kernel fused`: validate identity tone/zero matrix, then combine the two gamma/linear round trips, creative exposure and OKLab in place. Use a bounded 32,768-interval luminance gain table, exact low-light calculation, and 16,384-interval sRGB output transfer. Fall back to exact when the recipe is not eligible. `--kernel exact` selects the original mathematical path. This is not a bit-exact approximation to the old creative kernel.
+- Release LibRaw before allocating the floating raster; release the input buffer as soon as decoding finishes. Avoid the intermediate tone raster when fused.
+- `--metadata-process persistent`: independent long-lived ExifTool per C++ worker thread; exact same capture-tag list and explicit per-execute status check. No stale maker notes or source geometry. Timeout and per-file error handling; `--metadata-process per-file` restores individual process startup. No redundant JPEG read and write after metadata; rename the private encoded scratch only after successful metadata and source verification. Preserve independent publication/verification in the coordinator.
+
+```sh
+sss-light-cli --preset ADAPTIVE_SDR_PRESET.json --source PHOTO.CR3 --out NEW_DIRECTORY --jobs 2 --threads 3
+sss-light-cli --preset ADAPTIVE_SDR_PRESET.json --source PHOTO.CR3 --out REFERENCE_DIR --kernel exact --metadata-process per-file --input-file
+```
+
+Receipt records actual kernel, metadata mode, input-buffer use, exposure measurement and stage durations. The preload stage is a subset of RAW open time. Normal output is a Q80 SDR JPEG and sidecar for the owner-approved profile; unapproved HDR/HEIC requests fail.
+
+### Benchmarks, 2026-12-10
+
+12 hash-verified RAW inputs (4 CR2, 8 CR3, varied capture folders/bytes/brightness), same production bilinear preset, 6 jobs × 2 threads on i9-13900HK WSL. First controlled ABBA comparison temporarily drained photo workers; final NVMe hash verification still occupied the NTFS SSD. Existing pinned full CPU took 20.69 / 21.26 s; fused Light with persistent metadata **without buffering** 18.62 / 18.92 s. Mean wall 20.98→18.77 s (10.5% lower); peak process RSS 1.88–2.52 GiB vs 1.33–1.40 GiB. All 48 candidates independently decoded, verified geometry, ICC, source/candidate SHA-256 transport, Q80 SDR/no gain-map, exact exposure meters and capture metadata (zero tag repairs). Fused vs full RGB PSNR 68.96–84.83 dB; sparse maximum component difference 19/255 on one CR2, not bit-identical; repeats deterministic.
+
+On Pro13, same four RAWs (two CR2 and two CR3) at 2×3, native Mac full 4.82 s vs fused nonbuffered CPU Light 2.80 s (42% lower wall time), same creative EV, independent validation, RGB PSNR 65.26–74.47 dB. Small sample, not an annual throughput guarantee.
+
+A separate low-priority ABBA four-photo test with production and final verification active localized the NTFS bottleneck: direct input 15.54 and 19.82 s; buffered input 6.74 and 6.57 s, mean wall 17.68→6.66 s (2.66× throughput). RAW unpack average 4.66–5.97 s/photo fell to 0.284–0.287 s, with ~0.125 s preload. All four decoded images were byte-identical among both buffered and unbuffered repetitions and the independently verified fused candidates. Concurrent workload varies, so use the separate final 12-image head-to-head for production expectations.
+
+### Final buffered head-to-head (after NVMe verification completed)
+
+Same 12 RAWs, same pinned production reference and bilinear preset, 6 jobs × 2 threads, photo workers drained and subsequently resumed. Final default buffered/fused/persistent Light binary:
+
+| Engine | Repeat 1 | Repeat 2 | Mean wall | Render throughput |
+|---|---:|---:|---:|---:|
+| Production full CPU SSS | 19.82 s | 20.60 s | 20.21 s | 0.594 photos/s |
+| Final SSS Light | 8.07 s | 8.68 s | 8.375 s | 1.433 photos/s |
+
+**2.41× render throughput, 58.6% lower batch time.** Peak process RSS 2.30–2.32 GiB reference versus 3.35–3.60 GiB Light, within 24 GiB WSL budget; faster decoding allows more simultaneous development, so do not claim lower peak RAM for the final buffered run. Mean Light stage times: RAW open including preload 153 ms, RAW unpack 305 ms, LibRaw process 703 ms, bitmap/float conversion 495 ms, resize 513 ms, creative 606 ms, JPEG 142 ms, metadata 787 ms (overlapping concurrent per-image durations, not wall-clock sum across workers). All 48 outputs again independently verified: exact creative exposure measurement, matching dimensions and ICC presence, SDR/no gain map, zero capture repairs, input/transport SHA-256, same 68.96–84.83 dB RGB PSNR and deterministic repeats. Buffered and direct fused images decoded exactly equal on the independent four-photo pilot. CLI guard tests and full CPU guard build passed. The final binaries are installed as `~/.local/bin/sss-light-cli` on both Pro13 and Beelink WSL; the existing production engines remain pinned/unmodified. These are renderer-only timings; network upload/download, independent publication validation and SSD write-back remain additional end-to-end costs.

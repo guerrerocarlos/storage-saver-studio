@@ -34,6 +34,6 @@ Higher-concurrency Beelink pilot (12 logical WSL CPUs, 24 GB configured WSL RAM)
 
 Adaptive SDR RAW recipes can include `"auto_exposure":{"raw":false,"creative":true,"target":0.2,"highlightCeiling":1.5}`. With `raw_options.auto_bright=true`, LibRaw automatically brightens the RAW, then the creative meter samples that same developed raster once at 768px. No second development. JSON receipt records measured median, P99, EV, metering milliseconds and one development.
 
-### SSS Light (experimental)
+### SSS Light (SDR batch renderer)
 
-Build the SDR-only target with `./linux-sss/build-light.sh OUTPUT_BINARY` on Linux or macOS; no libultrahdr dependency. The unchanged full CPU target retains HDR. Both print stage-level timings. See [LibRaw audit, dependencies, tests and measurements](../docs/SSS_LIGHT.md).
+Build the SDR-only target with `./linux-sss/build-light.sh OUTPUT_BINARY` on Linux or macOS; no libultrahdr dependency. Defaults: fused neutral-baseline creative kernel (exact fallback for unsupported profiles), persistent per-worker ExifTool, bounded input buffer up to 256 MiB. Select `--kernel exact`, `--metadata-process per-file` or `--input-file` for reference/fallback behavior. The full CPU target retains HDR. Both print stage-level timings. See [LibRaw audit, dependencies, tests and measurements](../docs/SSS_LIGHT.md).

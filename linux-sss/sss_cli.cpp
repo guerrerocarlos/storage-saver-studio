@@ -25,6 +25,11 @@
 #include <setjmp.h>
 #include <sys/wait.h>
 #include <unistd.h>
+#include <fcntl.h>
+#include <poll.h>
+#include <signal.h>
+#include <cerrno>
+#include <mutex>
 #include <omp.h>
 #include <libraw/libraw.h>
 #include <jpeglib.h>
@@ -56,6 +61,7 @@ static float linearExact(float x){return x<=.04045f?x/12.92f:powf((x+.055f)/1.05
 // Opt-in benchmark: bounded, linearly interpolated sRGB transfer tables.
 // No change to default Light or production behavior.
 static const bool fastTransfer=std::getenv("SSS_LIGHT_FAST_TRANSFER")!=nullptr;
+static bool fusedKernel=true, persistentMetadata=true, bufferRaw=true;
 struct TransferTables {
     static constexpr int n=16384;
     std::array<float,n+1> gamma,linear;
@@ -82,7 +88,8 @@ static float linear(float x){
 }
 static RGB gam(RGB v){return {gamma(v.r),gamma(v.g),gamma(v.b)};}
 static RGB lin(RGB v){return {linear(v.r),linear(v.g),linear(v.b)};}
-static RGB lab(RGB v){v=lin(v);float l=cbrtf(.4122214708f*v.r+.5363325363f*v.g+.0514459929f*v.b),m=cbrtf(.2119034982f*v.r+.6806995451f*v.g+.1073969566f*v.b),s=cbrtf(.0883024619f*v.r+.2817188376f*v.g+.6299787005f*v.b);return {.2104542553f*l+.7936177850f*m-.0040720468f*s,1.9779984951f*l-2.4285922050f*m+.4505937099f*s,.0259040371f*l+.7827717662f*m-.8086757660f*s};}
+static RGB labLinear(RGB v){float l=cbrtf(.4122214708f*v.r+.5363325363f*v.g+.0514459929f*v.b),m=cbrtf(.2119034982f*v.r+.6806995451f*v.g+.1073969566f*v.b),s=cbrtf(.0883024619f*v.r+.2817188376f*v.g+.6299787005f*v.b);return {.2104542553f*l+.7936177850f*m-.0040720468f*s,1.9779984951f*l-2.4285922050f*m+.4505937099f*s,.0259040371f*l+.7827717662f*m-.8086757660f*s};}
+static RGB lab(RGB v){return labLinear(lin(v));}
 static RGB unlab(RGB v){float l=v.r+.3963377774f*v.g+.2158037573f*v.b,m=v.r-.1055613458f*v.g-.0638541728f*v.b,s=v.r-.0894841775f*v.g-1.2914855480f*v.b;l=l*l*l;m=m*m*m;s=s*s*s;return gam({4.0767416621f*l-3.3077115913f*m+.2309699292f*s,-1.2684380046f*l+2.6097574011f*m-.3413193965f*s,-.0041960863f*l-.7034186147f*m+1.7076147010f*s});}
 static float interp(const std::vector<double>& a,const std::vector<double>& b,double x){if(x<=a.front())return b.front();if(x>=a.back())return b.back();auto it=std::upper_bound(a.begin(),a.end(),x);size_t i=it-a.begin()-1;return b[i]+(b[i+1]-b[i])*(x-a[i])/(a[i+1]-a[i]);}
 static float hueValue(const std::vector<float>& v,float angle){if(v.empty())return 0;float pos=(angle<0?angle+2*M_PI:angle)*v.size()/(2*M_PI);int i=int(pos)%v.size();float f=pos-floorf(pos);return v[i]*(1-f)+v[(i+1)%v.size()]*f;}
@@ -123,12 +130,32 @@ static json meterExposure(const PLImage *full,double target,double ceiling){
 }
 static PLImage *develop(const char *path,const json& d,json& timings){
         auto tick=Clock::now();
-        auto rawOwner=std::make_unique<LibRaw>();auto &raw=*rawOwner;checkRaw(raw.open_file(path));auto &p=raw.imgdata.params;
+#ifdef SSS_LIGHT
+        std::vector<uint8_t> input;
+#endif
+        auto rawOwner=std::make_unique<LibRaw>();auto &raw=*rawOwner;
+#ifdef SSS_LIGHT
+        // Read bounded RAWs once from NTFS/remote filesystems, avoiding costly
+        // seek/read calls across WSL's filesystem bridge during decoding.
+        auto sourceSize=fs::file_size(path);
+        if(bufferRaw&&sourceSize>0&&sourceSize<=256ull*1024*1024){
+            auto loadStart=Clock::now();input.resize(size_t(sourceSize));std::ifstream file(path,std::ios::binary);
+            if(!file.read(reinterpret_cast<char*>(input.data()),std::streamsize(input.size())))throw std::runtime_error("RAW prefetch incomplete");
+            timings["raw_preload_ms"]=ms(loadStart);checkRaw(raw.open_buffer(input.data(),input.size()));
+        }else{timings["raw_preload_ms"]=0;checkRaw(raw.open_file(path));}
+#else
+        checkRaw(raw.open_file(path));
+#endif
+        auto &p=raw.imgdata.params;
         std::string wb=d.value("wb",std::string("camera"));p.use_camera_wb=wb=="camera";p.use_auto_wb=wb=="auto";p.output_color=1;p.gamm[0]=1;p.gamm[1]=1;p.output_bps=16;p.no_auto_bright=!num(d,"auto_bright");p.highlight=num(d,"highlight_mode",2);p.fbdd_noiserd=num(d,"fbdd");p.med_passes=num(d,"median");p.threshold=num(d,"noise");p.user_qual=num(d,"demosaic",-1);p.adjust_maximum_thr=num(d,"raw_maximum",.75);p.aber[0]=num(d,"ca_red",1);p.aber[2]=num(d,"ca_blue",1);p.exp_shift=exp2(num(d,"raw_ev"));p.exp_correc=num(d,"raw_ev")!=0;p.exp_preser=num(d,"raw_preserve");
         auto sizes=raw.imgdata.sizes;timings["raw_open_ms"]=ms(tick);tick=Clock::now();checkRaw(raw.unpack());timings["raw_unpack_ms"]=ms(tick);tick=Clock::now();checkRaw(raw.dcraw_process());timings["raw_process_ms"]=ms(tick);tick=Clock::now();int status=0;std::unique_ptr<libraw_processed_image_t,decltype(&LibRaw::dcraw_clear_mem)> bitmap(raw.dcraw_make_mem_image(&status),LibRaw::dcraw_clear_mem);checkRaw(status);
         if(!bitmap||bitmap->type!=LIBRAW_IMAGE_BITMAP||bitmap->colors!=3||bitmap->bits!=16)throw std::runtime_error("Expected 16-bit RGB LibRaw image");
         int w=bitmap->width,h=bitmap->height,x=0,y=0;auto crop=sizes.raw_inset_crops[0];
         if(sizes.flip==0&&crop.cwidth>0&&crop.cheight>0){int cx=int(crop.cleft)-sizes.left_margin,cy=int(crop.ctop)-sizes.top_margin;if(cx>=0&&cy>=0&&cx+crop.cwidth<=w&&cy+crop.cheight<=h){x=cx;y=cy;w=crop.cwidth;h=crop.cheight;}}
+#ifdef SSS_LIGHT
+        rawOwner.reset(); // LibRaw bitmap owns its memory independently.
+        std::vector<uint8_t>().swap(input);
+#endif
         auto src=std::make_unique<PLImage>(w,h);auto q=src.get();auto pixels=reinterpret_cast<const uint16_t*>(bitmap->data);int stride=bitmap->width;
         rows(h,[&](int j){for(int i=0;i<w;i++){auto a=pixels+(size_t(j+y)*stride+i+x)*3;q->pixels[size_t(j)*w+i]={a[0]/65535.f,a[1]/65535.f,a[2]/65535.f};}});
         timings["raw_bitmap_float_ms"]=ms(tick);return src.release();
@@ -149,6 +176,44 @@ static PLImage *style(const PLImage *src,json p,int stage){
             if(detail){auto smooth=std::make_unique<PLImage>(o->w,o->h);auto sm=smooth.get();rows(o->h,[&](int y){for(int x=0;x<o->w;x++){size_t n=size_t(y)*o->w+x;auto v=o->pixels[n],a=o->pixels[size_t(std::max(0,y-1))*o->w+x],b=o->pixels[size_t(std::min(o->h-1,y+1))*o->w+x],c=o->pixels[size_t(y)*o->w+std::max(0,x-1)],d=o->pixels[size_t(y)*o->w+std::min(o->w-1,x+1)];sm->pixels[n]={clip(v.r+detail*(v.r-(a.r+b.r+c.r+d.r+4*v.r)/8)),clip(v.g+detail*(v.g-(a.g+b.g+c.g+d.g+4*v.g)/8)),clip(v.b+detail*(v.b-(a.b+b.b+c.b+d.b+4*v.b)/8))};}});out=std::move(smooth);}
         }return out.release();
 }
+#ifdef SSS_LIGHT
+// For the production identity baseline, fuse the two transfer round-trips
+// with creative light and OKLab. Keep the near-black gate and clipping.
+static bool canFuse(const json& p){
+    auto d=dict(p,"detail_options"),h=dict(p,"hue_adjustments"),l=dict(p,"live_light"),s=dict(p,"slider_approximation");
+    if(num(d,"sharpen")!=0||num(d,"smooth")!=0||any(arr(h.value("saturation",json::array())))||any(arr(h.value("luminance",json::array())))||any(arr(h.value("shift",json::array()))))return false;
+    for(auto k:{"exposure","warmth","tint","shadows","highlights","contrast"})if(!std::isfinite(num(l,k))||fabs(num(l,k))>3)return false;
+    return num(l,"contrast")>-.95&&std::isfinite(num(s,"saturation_response"))&&std::isfinite(num(s,"vibrance_response"));
+}
+static void fusedStyle(PLImage* image,const json& p){
+    auto l=dict(p,"live_light"),s=dict(p,"slider_approximation");
+    float ev=exp2(num(l,"exposure")),wr=exp2(num(l,"warmth")*.45),wg=exp2(-num(l,"tint")*.35),wb=exp2(-num(l,"warmth")*.45);
+    float shadow=num(l,"shadows"),highlight=num(l,"highlights"),contrast=1+num(l,"contrast"),sat=num(s,"saturation_response")*.16,vib=num(s,"vibrance_response")*.26;
+    auto ratio=[&](float y){float x=clip(y),t=y*exp2f(shadow*powf(1-x,3)+highlight*x*x);t=.18f*powf(std::max(t/.18f,1e-7f),contrast);return y>1e-7f?t/y:0.f;};
+    // Luminance mapping depends only on current exposure-adjusted luminance.
+    // Use an exact low-luminance path where derivatives become steep.
+    constexpr int n=32768;constexpr float lo=.002f;
+    float hi=std::max(1.f,lum({ev*wr,ev*wg,ev*wb})),scale=n/(hi-lo);
+    std::vector<float> map(n+1);for(int i=0;i<=n;i++)map[i]=ratio(lo+(hi-lo)*i/n);
+    const auto& gt=transferTables().gamma;
+    auto encode=[&](float x){return sampleTransfer(gt,clip(x));};
+    rows(image->h,[&](int y){for(int x=0;x<image->w;x++){
+        auto& v=image->pixels[size_t(y)*image->w+x];auto a=lum(v)>1e-7f?mul(v,ev):RGB{};
+        a={a.r*wr,a.g*wg,a.b*wb};float y0=lum(a),gain;
+        if(y0<lo||y0>=hi)gain=ratio(y0);
+        else{float u=(y0-lo)*scale;int i=std::min(n-1,int(u));gain=map[i]+(u-i)*(map[i+1]-map[i]);}
+        RGB b={clip(a.r*gain),clip(a.g*gain),clip(a.b*gain)};
+        if(sat||vib){
+            auto z=labLinear(b);float c=sqrtf(z.g*z.g+z.b*z.b),factor=1+clip(c/.018f)*(sat+vib*clip(1-c/.20f));
+            z.g*=factor;z.b*=factor;
+            float q=z.r+.3963377774f*z.g+.2158037573f*z.b,m=z.r-.1055613458f*z.g-.0638541728f*z.b,t=z.r-.0894841775f*z.g-1.2914855480f*z.b;
+            q=q*q*q;m=m*m*m;t=t*t*t;
+            b={4.0767416621f*q-3.3077115913f*m+.2309699292f*t,-1.2684380046f*q+2.6097574011f*m-.3413193965f*t,-.0041960863f*q-.7034186147f*m+1.7076147010f*t};
+        }
+        v={encode(b.r),encode(b.g),encode(b.b)};
+    }});
+}
+#endif
 struct JPEGError{jpeg_error_mgr mgr;jmp_buf jump;char message[JMSG_LENGTH_MAX];};
 static void jpegErr(j_common_ptr c){auto e=(JPEGError*)c->err;(*c->err->format_message)(c,e->message);longjmp(e->jump,1);}
 static std::vector<uint8_t> jpeg(const PLImage *p,const json& ex,const void *icc,size_t iccN,const void *metadata,size_t metadataN){
@@ -193,13 +258,70 @@ static std::vector<uint8_t> srgbProfile(){
     cmsUInt32Number n=0;if(!cmsSaveProfileToMem(profile.get(),nullptr,&n))throw std::runtime_error("Cannot size ICC");
     std::vector<uint8_t> data(n);if(!cmsSaveProfileToMem(profile.get(),data.data(),&n))throw std::runtime_error("Cannot save ICC");return data;
 }
-static void metadata(const fs::path& source,const fs::path& base){
+static std::vector<std::string> metadataArgs(const fs::path& source,const fs::path& base){
     // ExifTool handles RAW capture metadata only; all image work is native.
     std::vector<std::string> args={"exiftool","-q","-q","-overwrite_original","-TagsFromFile",source.string(),"-EXIF:DateTimeOriginal","-EXIF:SubSecTimeOriginal","-EXIF:CreateDate","-EXIF:SubSecTimeDigitized","-EXIF:Make","-EXIF:Model","-EXIF:LensModel","-EXIF:FocalLength","-EXIF:FNumber","-EXIF:ExposureTime","-EXIF:ISO","-EXIF:ExposureCompensation","-GPS:all","-EXIF:Artist","-EXIF:Copyright","-Orientation#=1",base.string()};
+    return args;
+}
+static void metadataOnce(std::vector<std::string> args){
     std::vector<char*> argv;for(auto& a:args)argv.push_back(a.data());argv.push_back(nullptr);
     extern char **environ; pid_t pid=0;
     if(posix_spawnp(&pid,argv[0],nullptr,nullptr,argv.data(),environ)!=0)throw std::runtime_error("ExifTool spawn failed");
     int status=0;if(waitpid(pid,&status,0)!=pid||!WIFEXITED(status)||WEXITSTATUS(status)!=0)throw std::runtime_error("ExifTool metadata copy failed");
+}
+#ifdef SSS_LIGHT
+class ExifSession {
+    int input=-1,output=-1;pid_t child=-1;unsigned serial=0;std::string pending;
+    void send(const std::string& value){
+        size_t off=0;while(off<value.size()){ssize_t n=::write(input,value.data()+off,value.size()-off);if(n<0&&errno==EINTR)continue;if(n<=0)throw std::runtime_error("ExifTool persistent write failed");off+=size_t(n);}
+    }
+public:
+    ExifSession(){
+        static std::mutex spawnLock;std::lock_guard<std::mutex> guard(spawnLock);
+        int in[2]={-1,-1},out[2]={-1,-1};auto cleanup=[&]{for(int fd:{in[0],in[1],out[0],out[1]})if(fd>=0)close(fd);};
+        if(pipe(in)||pipe(out)){cleanup();throw std::runtime_error("ExifTool pipe failed");}
+        for(int fd:{in[0],in[1],out[0],out[1]})if(fcntl(fd,F_SETFD,FD_CLOEXEC)<0){cleanup();throw std::runtime_error("ExifTool pipe flags failed");}
+        posix_spawn_file_actions_t acts;if(posix_spawn_file_actions_init(&acts)){cleanup();throw std::runtime_error("ExifTool actions failed");}
+        posix_spawn_file_actions_adddup2(&acts,in[0],STDIN_FILENO);posix_spawn_file_actions_adddup2(&acts,out[1],STDOUT_FILENO);
+        char name[]="exiftool",stay[]="-stay_open",yes[]="True",at[]="-@",dash[]="-";char* argv[]={name,stay,yes,at,dash,nullptr};
+        extern char **environ;int err=posix_spawnp(&child,name,&acts,nullptr,argv,environ);posix_spawn_file_actions_destroy(&acts);
+        if(err){cleanup();child=-1;throw std::runtime_error("ExifTool persistent spawn failed");}
+        close(in[0]);close(out[1]);input=in[1];output=out[0];
+    }
+    ~ExifSession(){
+        if(input>=0){try{send("-stay_open\nFalse\n");}catch(...){}close(input);}
+        if(output>=0)close(output);
+        if(child>0){int status=0;for(int i=0;i<20;i++){pid_t p=waitpid(child,&status,WNOHANG);if(p==child||p<0){child=-1;break;}usleep(50000);}if(child>0){kill(child,SIGTERM);waitpid(child,&status,0);}}
+    }
+    void apply(const std::vector<std::string>& args){
+        std::string cmd;for(size_t i=1;i<args.size();i++){if(args[i].find_first_of("\r\n")!=std::string::npos)throw std::runtime_error("Unsupported newline in metadata pathname");cmd+=args[i]+"\n";}
+        std::string id=std::to_string(++serial),ready="{ready"+id+"}";
+        cmd+="-echo3\nSSS_STATUS_${status}\n-execute"+id+"\n";send(cmd);
+        bool okay=false,seen=false;auto deadline=Clock::now()+std::chrono::seconds(60);
+        while(Clock::now()<deadline){
+            auto next=pending.find('\n');
+            if(next!=std::string::npos){auto line=pending.substr(0,next);pending.erase(0,next+1);if(!line.empty()&&line.back()=='\r')line.pop_back();
+                if(line.rfind("SSS_STATUS_",0)==0){seen=true;okay=line=="SSS_STATUS_0";}
+                if(line==ready){if(!seen||!okay)throw std::runtime_error("ExifTool persistent metadata copy failed");return;}
+                continue;
+            }
+            pollfd f{output,POLLIN,0};int n=poll(&f,1,1000);if(n<0&&errno==EINTR)continue;if(n<0)break;if(!n)continue;
+            char buf[4096];ssize_t count=read(output,buf,sizeof(buf));if(count<=0)break;pending.append(buf,size_t(count));
+        }
+        throw std::runtime_error("ExifTool persistent response failed or timed out");
+    }
+};
+#endif
+static void metadata(const fs::path& source,const fs::path& base){
+    auto args=metadataArgs(source,base);
+#ifdef SSS_LIGHT
+    if(persistentMetadata&&source.string().find_first_of("\r\n")==std::string::npos&&base.string().find_first_of("\r\n")==std::string::npos){
+        static thread_local std::unique_ptr<ExifSession> session;
+        try{if(!session)session=std::make_unique<ExifSession>();session->apply(args);return;}
+        catch(...){session.reset();throw;}
+    }
+#endif
+    metadataOnce(std::move(args));
 }
 static json exportOne(const fs::path& source,const fs::path& out,const json& preset){
     const auto start=Clock::now();
@@ -233,7 +355,8 @@ static json exportOne(const fs::path& source,const fs::path& out,const json& pre
     double scale=std::min({1.,double(bw)/full->w,double(bh)/full->h});
     int w=even(full->w*scale,std::min(full->w,bw)),h=even(full->h*scale,std::min(full->h,bh));
     auto tick=Clock::now();std::unique_ptr<PLImage> raw(resizeImage(full.get(),w,h));full.reset();timings["resize_ms"]=ms(tick);tick=Clock::now();
-    std::unique_ptr<PLImage> tone;
+    std::unique_ptr<PLImage> tone,styled;
+    std::string selectedKernel="exact";
 #ifdef SSS_LIGHT
     // Identity curves and zero color matrix are common in production. Retain
     // the exact gamma conversion and near-black guard, but skip interpolation
@@ -244,41 +367,49 @@ static json exportOne(const fs::path& source,const fs::path& out,const json& pre
     auto coefficients=effective["color_coefficients"];
     neutral=neutral&&coefficients.is_array()&&coefficients.size()==13;
     for(auto& row:coefficients)neutral=neutral&&row.is_array()&&row.size()==3&&!any(arr(row));
-    if(neutral&&!std::getenv("SSS_LIGHT_REFERENCE_BASELINE")&&std::isfinite(num(effective,"tone_strength",1))&&std::isfinite(num(effective,"color_strength",1))&&num(effective,"residual_limit",.18)>=0){
+    neutral=neutral&&!std::getenv("SSS_LIGHT_REFERENCE_BASELINE")&&std::isfinite(num(effective,"tone_strength",1))&&std::isfinite(num(effective,"color_strength",1))&&num(effective,"residual_limit",.18)>=0;
+    if(neutral&&fusedKernel&&canFuse(effective)){
+        timings["baseline_ms"]=0;fusedStyle(raw.get(),effective);styled=std::move(raw);timings["creative_ms"]=ms(tick);selectedKernel="fused";
+    }else if(neutral){
         tone=std::make_unique<PLImage>(w,h);
         rows(h,[&](int y){for(int x=0;x<w;x++){size_t i=size_t(y)*w+x;auto p=raw->pixels[i];tone->pixels[i]=gam(lum(p)>1e-7f?p:RGB{});}});
     }else tone.reset(style(raw.get(),effective,0));
 #else
     tone.reset(style(raw.get(),effective,0));
 #endif
-    timings["baseline_ms"]=ms(tick);tick=Clock::now();
-    #ifdef SSS_LIGHT
-    raw.reset(); // SDR has no downstream gain-map source.
+    if(!styled){
+        timings["baseline_ms"]=ms(tick);tick=Clock::now();
+#ifdef SSS_LIGHT
+        raw.reset();
 #endif
-    std::unique_ptr<PLImage> styled(style(tone.get(),effective,1));tone.reset();timings["creative_ms"]=ms(tick);
+        styled.reset(style(tone.get(),effective,1));tone.reset();timings["creative_ms"]=ms(tick);
+    }
     auto development=ms(start);
     fs::path folder=out/source.stem();if(!fs::create_directory(folder))throw std::runtime_error("Output stem already exists");
     tick=Clock::now();auto icc=srgbProfile();auto base=jpeg(styled.get(),ex,icc.data(),icc.size(),nullptr,0);timings["jpeg_ms"]=ms(tick);tick=Clock::now();
-    fs::path scratch=folder/".base.jpg";writeBytes(scratch,base);metadata(source,scratch);base=readBytes(scratch);
+    fs::path scratch=folder/".base.jpg";writeBytes(scratch,base);metadata(source,scratch);
     timings["metadata_ms"]=ms(tick);
-#ifdef SSS_LIGHT
-    auto result=std::move(base);
-#else
-    auto result=format=="jpeg_hdr"?hdr(raw.get(),styled.get(),effective,base):base;
-#endif
-    fs::remove(scratch);
     if(fs::file_size(source)!=bytes||fs::last_write_time(source)!=modified)throw std::runtime_error("Source changed during export");
-    fs::path file=folder/(source.stem().string()+".jpg");writeBytes(file,result);
+    fs::path file=folder/(source.stem().string()+".jpg");
+#ifdef SSS_LIGHT
+    fs::rename(scratch,file);auto resultSize=fs::file_size(file);
+#else
+    base=readBytes(scratch);auto result=format=="jpeg_hdr"?hdr(raw.get(),styled.get(),effective,base):base;
+    fs::remove(scratch);if(fs::file_size(source)!=bytes||fs::last_write_time(source)!=modified)throw std::runtime_error("Source changed during export");writeBytes(file,result);auto resultSize=result.size();
+#endif
     fs::create_directory(folder/".photolab");fs::path side=folder/".photolab"/(file.filename().string()+".photolab.json");
-    json receipt={{"source",source.filename().string()},{"selected_format",format},{"selected_bytes",result.size()},{"width",w},{"height",h},{"export_ms",ms(start)},{"raw_bytes",bytes}};
+    json receipt={{"source",source.filename().string()},{"selected_format",format},{"selected_bytes",resultSize},{"width",w},{"height",h},{"export_ms",ms(start)},{"raw_bytes",bytes}};
     if(!metering.is_null())receipt["auto_exposure"]=metering;
     receipt["stage_ms"]=timings;
+#ifdef SSS_LIGHT
+    receipt["kernel"]=selectedKernel;receipt["metadata_mode"]=persistentMetadata?"persistent":"per-file";receipt["input_buffer"]=bufferRaw&&bytes>0&&bytes<=256ull*1024*1024;
+#endif
     writeJSON(side,{{"photo_lab_sidecar_version",1},{"source_file",source.filename().string()},{"source_path",source.string()},{"output_file",file.filename().string()},{"pipeline_preset",preset},{"export_result",receipt}});
-    json report={{"file",file.string()},{"sidecar",side.string()},{"folder",folder.string()},{"sizes",{{format,result.size()}}},{"development_ms",development},{"export_ms",ms(start)},{"original_bytes",bytes},{"target_width",w},{"target_height",h},{"engine","sss-linux-cpu"}};
+    json report={{"file",file.string()},{"sidecar",side.string()},{"folder",folder.string()},{"sizes",{{format,resultSize}}},{"development_ms",development},{"export_ms",ms(start)},{"original_bytes",bytes},{"target_width",w},{"target_height",h},{"engine","sss-linux-cpu"}};
     if(!metering.is_null())report["auto_exposure"]=metering;
     report["stage_ms"]=timings;
 #ifdef SSS_LIGHT
-    report["engine"]="sss-light-cpu";
+    report["engine"]="sss-light-cpu";report["kernel"]=selectedKernel;report["metadata_mode"]=persistentMetadata?"persistent":"per-file";report["input_buffer"]=bufferRaw&&bytes>0&&bytes<=256ull*1024*1024;
 #endif
     return report;
 }
@@ -289,11 +420,20 @@ int main(int argc,char** argv){
             std::string a=argv[i];
             if(a=="--help"){
 #ifdef SSS_LIGHT
-                std::cout<<"Usage: sss-light-cli --preset JSON --source RAW [RAW ...] --out NEW_DIRECTORY [--threads 1-16] [--jobs 1-12] [--continue-on-error]\nLinux pilot / macOS CPU: CR2/CR3, SDR JPEG only, identity crop.\n";
+                std::cout<<"Usage: sss-light-cli --preset JSON --source RAW [RAW ...] --out NEW_DIRECTORY [--threads 1-16] [--jobs 1-12] [--continue-on-error]\nLinux pilot / macOS CPU: CR2/CR3, SDR JPEG only, identity crop. [--kernel exact|fused (default)] [--metadata-process persistent (default)|per-file] [--input-buffer (default)|--input-file]\n";
 #else
                 std::cout<<"Usage: sss-cli --preset JSON --source RAW [RAW ...] --out NEW_DIRECTORY [--threads 1-16] [--jobs 1-12] [--continue-on-error]\nLinux pilot: CR2/CR3, JPEG SDR/Ultra HDR, identity crop only.\n";
 #endif
                 return 0;}
+#ifdef SSS_LIGHT
+            if(a=="--input-buffer"||a=="--input-file"){bufferRaw=a=="--input-buffer";continue;}
+            if(a=="--kernel"||a=="--metadata-process"){
+                if(++i==argc)throw std::runtime_error("Missing argument");std::string value=argv[i];
+                if(a=="--kernel"){if(value!="exact"&&value!="fused")throw std::runtime_error("Invalid kernel");fusedKernel=value=="fused";}
+                else{if(value!="persistent"&&value!="per-file")throw std::runtime_error("Invalid metadata process");persistentMetadata=value=="persistent";}
+                continue;
+            }
+#endif
             if(a=="--preset"||a=="--out"||a=="--threads"||a=="--jobs"){if(++i==argc)throw std::runtime_error("Missing argument");if(a=="--preset")presetPath=argv[i];else if(a=="--out")out=argv[i];else if(a=="--threads")threads=std::stoi(argv[i]);else jobs=std::stoi(argv[i]);}
             else if(a=="--continue-on-error")continueOnError=true;
             else if(a=="--source"){while(i+1<argc&&std::string(argv[i+1]).rfind("--",0)!=0)sources.emplace_back(argv[++i]);}
@@ -311,8 +451,15 @@ int main(int argc,char** argv){
         std::ifstream mem("/proc/meminfo");
         std::string line;uint64_t available=0;
         while(std::getline(mem,line)){if(line.rfind("MemAvailable:",0)==0){available=std::stoull(line.substr(13))*1024;break;}}
-        if(available&&uint64_t(std::min(jobs,int(sources.size())))*1536*1024*1024+2ull*1024*1024*1024>available)
+        uint64_t perJob=1536ull*1024*1024;
+#ifdef SSS_LIGHT
+        if(bufferRaw)perJob+=256ull*1024*1024;
+#endif
+        if(available&&uint64_t(std::min(jobs,int(sources.size())))*perJob+2ull*1024*1024*1024>available)
             throw std::runtime_error("Requested concurrency exceeds available memory budget");
+#ifdef SSS_LIGHT
+        signal(SIGPIPE,SIG_IGN);
+#endif
         omp_set_dynamic(0);omp_set_num_threads(threads);
         if(fs::exists(out)||!fs::create_directories(out))throw std::runtime_error("Output directory already exists");
         if(jobs==1&&!continueOnError){

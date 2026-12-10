@@ -11,4 +11,10 @@ if "$cli" --preset "$tmp/hdr.json" --source "$tmp/input.CR3" --out "$tmp/hdr" --
   echo "HDR unexpectedly accepted" >&2; exit 1
 fi
 grep -q 'only SDR JPEG' "$tmp/stderr"
-echo "Light SDR format guard passed"
+for option in "--kernel" "--metadata-process"; do
+  if "$cli" "$option" invalid --preset "$tmp/hdr.json" --source "$tmp/input.CR3" --out "$tmp/options" --threads 1 >"$tmp/stdout" 2>"$tmp/stderr"; then
+    echo "Invalid option unexpectedly accepted" >&2; exit 1
+  fi
+  test ! -e "$tmp/options"
+done
+echo "Light SDR format and option guards passed"
