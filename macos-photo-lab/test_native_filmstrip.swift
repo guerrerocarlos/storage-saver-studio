@@ -46,11 +46,14 @@ import AppKit
         view.apply(items,height:128,active:id)
         if !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
             precondition(view.centering,"Selection should animate rather than jump")
+            // Simulate the heavy main-thread selection/reconciliation that
+            // previously consumed the whole 200 ms wall-clock animation.
+            Thread.sleep(forTimeInterval:0.38)
             let midDeadline=Date().addingTimeInterval(0.07)
             while Date()<midDeadline {_=RunLoop.main.run(mode:.default,before:midDeadline)}
-            precondition(view.contentView.bounds.minX>origin.x && view.contentView.bounds.minX<39000)
+            precondition(view.centering && view.contentView.bounds.minX>origin.x && view.contentView.bounds.minX<39000, "A late first frame must not jump to the target")
         }
-        let centerDeadline=Date().addingTimeInterval(0.3)
+        let centerDeadline=Date().addingTimeInterval(0.8)
         while Date()<centerDeadline && view.centering {_=RunLoop.main.run(mode:.default,before:centerDeadline)}
         precondition(!view.centering && view.contentView.bounds.minX>30000,"Programmatic selection remains centered")
         let mounted=view.documentView!.subviews.compactMap{$0 as? FilmstripNativeCell}.first{$0.photoID==id}!
@@ -85,6 +88,14 @@ import AppKit
             timestamp:0,windowNumber:window.windowNumber,context:nil,eventNumber:1,clickCount:2,pressure:1)!
         cell.mouseDown(with:click)
         precondition(revealed==[items[200].source] && selection==[id])
+        var clock=FilmstripCenteringClock()
+        let first=clock.advance(now:1)
+        let delayed=clock.advance(now:10)
+        precondition(first>0 && delayed<0.2 && delayed>first)
+        var frames=2
+        while clock.advance(now:10+Double(frames)/30)<1 {frames+=1}
+        precondition(frames>=10)
+        print("Centering clock survives a delayed main run loop, with \(frames) intermediate ticks")
         print("Native filmstrip virtualization, animated centering, edited thumbnail restoration, physical hover, bounded thumbnail raster and Finder reveal verified")
     }
 }

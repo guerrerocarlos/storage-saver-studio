@@ -76,6 +76,7 @@ final class PreviewZoomController {
 final class ZoomablePreviewView:NSView {
     private let display=NSImageView()
     private var outgoing:NSImageView?
+    private var transitionCleanup:Timer?
     var transitionImage:NSImage? {outgoing?.image}
     private var geometry=PreviewZoomGeometry()
     private var pixels=CGSize.zero
@@ -105,7 +106,7 @@ final class ZoomablePreviewView:NSView {
         if sourceChanged {
             // A source transition alone gets a short crossfade. Slider
             // frames, Space/Eye, zoom and HDR toggles remain immediate.
-            outgoing?.removeFromSuperview();outgoing=nil
+            clearOutgoing()
             if self.source != nil,source != nil,let previous=display.image,previous !== image,
                !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion,window != nil {
                 let fading=NSImageView(frame:display.frame)
@@ -120,9 +121,18 @@ final class ZoomablePreviewView:NSView {
                     fading.animator().alphaValue=0
                 },completionHandler:{[weak self,weak fading] in
                     guard let fading=fading else{return}
-                    fading.removeFromSuperview()
-                    if self?.outgoing===fading {self?.outgoing=nil}
+                    if self?.outgoing===fading {self?.clearOutgoing()}
+                    else {fading.removeFromSuperview()}
                 })
+                // Core Animation completion may be delayed when the window
+                // is occluded or its run loop is busy. Never retain an old
+                // image indefinitely or allow it to cover a new preview.
+                let cleanup=Timer(timeInterval:0.30,repeats:false){[weak self,weak fading] _ in
+                    if let fading=fading,self?.outgoing===fading {self?.clearOutgoing()}
+                }
+                transitionCleanup=cleanup
+                RunLoop.main.add(cleanup,forMode:.common)
+                RunLoop.main.add(cleanup,forMode:.eventTracking)
             }
             self.source=source;geometry.select(.fit)
         }
@@ -139,12 +149,16 @@ final class ZoomablePreviewView:NSView {
         if display.image !== image {display.image=image}
         if sourceChanged || sizeChanged {refresh()}
     }
+    private func clearOutgoing() {
+        transitionCleanup?.invalidate();transitionCleanup=nil
+        outgoing?.removeFromSuperview();outgoing=nil
+    }
     func select(_ preset:PreviewZoomGeometry.Preset) {geometry.select(preset);refresh()}
     override func layout() {super.layout();refresh()}
     override func viewDidChangeBackingProperties() {super.viewDidChangeBackingProperties();refresh()}
     override func viewDidMoveToWindow() {super.viewDidMoveToWindow();refresh()}
     override func viewWillMove(toWindow newWindow:NSWindow?) {
-        if newWindow==nil {controller?.detach(self)}
+        if newWindow==nil {clearOutgoing();controller?.detach(self)}
         super.viewWillMove(toWindow:newWindow)
     }
     private func refresh() {

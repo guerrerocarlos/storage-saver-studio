@@ -142,6 +142,20 @@ final class FilmstripNativeCell:NSView {
     }
 }
 
+/// Advance only by time that can actually be represented by visible frames.
+/// A delayed run loop cannot consume the entire centering transition unseen.
+struct FilmstripCenteringClock {
+    static let duration:TimeInterval=0.34
+    private var elapsed:TimeInterval=0
+    private var last:TimeInterval?
+    mutating func advance(now:TimeInterval)->Double {
+        let delta=last.map{max(0,now-$0)} ?? (1.0/60.0)
+        last=now
+        elapsed+=min(1.0/30.0,delta)
+        return min(1,elapsed/Self.duration)
+    }
+}
+
 /// Native NSScrollView keeps the clip origin and momentum entirely outside
 /// SwiftUI. Only cells in or near the visible range are mounted; cached
 /// thumbnails and their fixed geometry are reused while scrolling.
@@ -155,6 +169,7 @@ final class NativeFilmstripView:NSScrollView {
     private var activeID:UUID?
     private var pendingCenter=false
     private var centerAnimation:Timer?
+    private var reportedMotion=false
     private var hoverTracking:NSTrackingArea?
     private weak var hoveredCell:FilmstripNativeCell?
     var hoveredPhotoID:UUID? {hoveredCell?.photoID}
@@ -194,7 +209,7 @@ final class NativeFilmstripView:NSScrollView {
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
         window?.acceptsMouseMovedEvents=true
-        if window==nil {cancelCentering();clearAllHover()}
+        if window==nil {cancelCentering();idle.cancel();scrolling=false;clearAllHover();reportMotion()}
     }
     override func layout() {
         super.layout()
@@ -209,9 +224,10 @@ final class NativeFilmstripView:NSScrollView {
         emptyLabel.frame=NSRect(x:20,y:max(0,(size.height-20)/2),width:200,height:20)
     }
     func apply(_ next:[FilmstripPresentationItem],height newHeight:CGFloat,active nextActive:UUID?) {
-        // During momentum, thumbnail/status updates are coalesced. A true
-        // selection or structural change still takes effect immediately.
-        if scrolling,newHeight==height,nextActive==activeID,next.count==items.count,
+        // During both native momentum and programmatic centering, defer
+        // incoming thumbnails and aspect-ratio changes. A new selection or
+        // structural change still takes effect immediately.
+        if (scrolling || centering),newHeight==height,nextActive==activeID,next.count==items.count,
            zip(next,items).allSatisfy({$0.id==$1.id && $0.selected==$1.selected && $0.active==$1.active}) {
             pending=(next,newHeight,nextActive)
             return
@@ -253,30 +269,52 @@ final class NativeFilmstripView:NSScrollView {
     private func cancelCentering() {
         centerAnimation?.invalidate();centerAnimation=nil
     }
+    private func reportMotion() {
+        let moving=scrolling || centering
+        guard moving != reportedMotion else{return}
+        reportedMotion=moving;onScrollActivity?(moving)
+    }
     private func centerActive() {
         pendingCenter=contentSize.width<=0
-        guard !pendingCenter,let id=activeID,let index=items.firstIndex(where:{$0.id==id}) else{return}
+        guard !pendingCenter,let id=activeID,let index=items.firstIndex(where:{$0.id==id}) else {
+            cancelCentering();reportMotion();return
+        }
         cancelCentering()
+        // Explicit selection takes precedence over residual trackpad
+        // momentum, but a new deliberate swipe can still interrupt it.
+        idle.cancel();scrolling=false
         clearAllHover()
         let target=max(0,min(strip.bounds.width-contentSize.width,frames[index].midX-contentSize.width/2))
         let start=contentView.bounds.minX
         guard abs(target-start)>1,!NSWorkspace.shared.accessibilityDisplayShouldReduceMotion,window != nil else {
-            scrollOrigin(target);return
+            scrollOrigin(target);reportMotion();return
         }
-        // Drive the *actual* clip bounds each frame, rather than just
-        // animating its presentation layer. Virtualized cells remain mounted
-        // at every intermediate position, even for a long jump.
-        let started=ProcessInfo.processInfo.systemUptime,duration=0.20
+        // Selection can temporarily occupy the main run loop (loading the
+        // next image, rebuilding SwiftUI, or updating thumbnails). Starting
+        // from wall-clock time here used to allow the first timer callback to
+        // jump directly to the target. Start on the first delivered tick and
+        // cap elapsed time per tick so there are always visible positions.
+        var clock=FilmstripCenteringClock()
         let timer=Timer(timeInterval:1.0/60.0,repeats:true){[weak self] timer in
             guard let self=self else{timer.invalidate();return}
-            let t=min(1,(ProcessInfo.processInfo.systemUptime-started)/duration)
+            let t=clock.advance(now:ProcessInfo.processInfo.systemUptime)
             let ease=CGFloat(t*t*(3-2*t))
             self.scrollOrigin(start+(target-start)*ease)
-            if t>=1 {self.cancelCentering()}
+            if t>=1 {self.finishCentering()}
         }
         centerAnimation=timer
+        reportMotion()
         RunLoop.main.add(timer,forMode:.common)
         RunLoop.main.add(timer,forMode:.eventTracking)
+    }
+    private func finishCentering() {
+        cancelCentering()
+        if let next=pending {
+            pending=nil;apply(next.items,height:next.height,active:next.active)
+            // Newly received aspect ratios can move the intended center.
+            // Correct from the visible position, never snap to it.
+            centerActive()
+        } else {reportMotion()}
     }
     override func updateTrackingAreas() {
         if let tracking=hoverTracking {removeTrackingArea(tracking)}
@@ -321,7 +359,13 @@ final class NativeFilmstripView:NSScrollView {
             if let current=cells[index] {cell=current}
             else {
                 cell=recycled.popLast() ?? FilmstripNativeCell(frame:.zero)
-                cell.choose={[weak self] id,range in self?.onSelect?(id,range)}
+                cell.choose={[weak self] id,range in
+                    guard let self=self else{return}
+                    // Reselecting the same active photo after browsing the
+                    // strip manually should center it too.
+                    if self.activeID==id {self.centerActive()}
+                    self.onSelect?(id,range)
+                }
                 cell.reveal={[weak self] url in self?.onReveal?(url)}
                 cells[index]=cell;strip.addSubview(cell)
             }
@@ -335,8 +379,8 @@ final class NativeFilmstripView:NSScrollView {
         if !scrolling {
             scrolling=true
             clearAllHover()
-            onScrollActivity?(true)
         }
+        reportMotion()
         idle.schedule(delay:0.16){[weak self] in self?.endScrolling()}
     }
     func endScrolling() {
@@ -347,7 +391,7 @@ final class NativeFilmstripView:NSScrollView {
         // Do not restore hover from the stationary mouse location. Require
         // a new physical mouse movement after scroll or momentum.
         clearAllHover()
-        onScrollActivity?(false)
+        reportMotion()
     }
     private func dropURLs(_ sender:NSDraggingInfo)->[URL] {
         (sender.draggingPasteboard.readObjects(forClasses:[NSURL.self],options:[.urlReadingFileURLsOnly:true]) ?? []).compactMap{$0 as? URL}
@@ -364,6 +408,7 @@ final class NativeFilmstripView:NSScrollView {
         return onDrop?(dropURLs(sender)) ?? false
     }
     override func scrollWheel(with event:NSEvent) {
+        if centering && (event.momentumPhase != [] || (event.scrollingDeltaX==0 && event.scrollingDeltaY==0)) {return}
         beginScrolling()
         super.scrollWheel(with:event)
         if event.momentumPhase.contains(.ended) {endScrolling()}

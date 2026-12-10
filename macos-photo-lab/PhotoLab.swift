@@ -74,6 +74,7 @@ final class Model: ObservableObject {
         return nil
     }
     private var pendingFilmstripSelection:UUID?
+    var filmstripCenterID:UUID? {pendingFilmstripSelection ?? filmstrip.selectedID}
     private let availabilityQueue=DispatchQueue(label:"PhotoLab.source-availability",qos:.utility)
     private var checkingAvailability=false
     private var pendingCarouselRemovals=Set<UUID>()
@@ -2518,7 +2519,7 @@ struct ContentView: View {
                 original:thumbnail.original,preview:thumbnail.preview ?? thumbnail.exported,exported:thumbnail.exportedURL != nil,
                 phase:thumbnail.renderState.visiblePhase,rendered:thumbnail.rendered,disposition:entry.disposition,
                 selected:m.filmstrip.selectedIDs.contains(entry.id),active:m.filmstrip.selectedID==entry.id)
-        },height:filmstripHeight,activeID:m.filmstrip.selectedID,
+        },height:filmstripHeight,activeID:m.filmstripCenterID,
         onSelect:{id,range in m.selectFilmstripFromUser(id,range:range)},
         onScrollActivity:{active in m.setFilmstripScrolling(active)},
         onDrop:handleFileDrop,onDropTargeted:{filmstripDropTargeted=$0},regions:navigation.filmstripRegions)
