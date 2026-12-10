@@ -6,6 +6,7 @@ struct FlatSwitch: View {
     let title: String
     @Binding var isOn: Bool
     @Environment(\.isEnabled) private var isEnabled
+    var compact = false
 
     var body: some View {
         Button {
@@ -19,12 +20,12 @@ struct FlatSwitch: View {
                 .overlay(alignment: isOn ? .trailing : .leading) {
                     Circle()
                         .fill(Color(white: isOn ? 0.95 : 0.72))
-                        .frame(width: 12, height: 12)
+                        .frame(width: compact ? 9 : 12, height: compact ? 9 : 12)
                         .padding(.horizontal, 2)
                 }
-                .frame(width: 30, height: 16)
+                .frame(width: compact ? 24 : 30, height: compact ? 13 : 16)
                 .opacity(isEnabled ? 1 : 0.45)
-                .frame(width: 32, height: 22)
+                .frame(width: compact ? 26 : 32, height: compact ? 16 : 22)
                 .contentShape(Rectangle())
                 .transaction {
                     $0.animation = nil

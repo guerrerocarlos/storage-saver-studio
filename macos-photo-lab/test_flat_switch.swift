@@ -4,12 +4,12 @@ import SwiftUI
 @main struct FlatSwitchTests {
     @MainActor static func main() {
         _ = NSApplication.shared
-        func render(_ state: Bool, enabled: Bool = true) -> NSBitmapImageRep {
-            let renderer = ImageRenderer(content: FlatSwitch(title: "Enable Curves", isOn: .constant(state))
+        func render(_ state: Bool, enabled: Bool = true, compact: Bool = false) -> NSBitmapImageRep {
+            let renderer = ImageRenderer(content: FlatSwitch(title: "Enable Curves", isOn: .constant(state), compact: compact)
                 .disabled(!enabled).background(Color.black))
             renderer.scale = 2
             guard let image = renderer.cgImage else { fatalError("Cannot render flat switch") }
-            precondition(image.width == 64 && image.height == 44)
+            precondition(image.width == (compact ? 52 : 64) && image.height == (compact ? 32 : 44))
             return NSBitmapImageRep(cgImage: image)
         }
         func brightness(_ image: NSBitmapImageRep, x: Int) -> CGFloat {
@@ -19,6 +19,8 @@ import SwiftUI
         precondition(brightness(off, x: 18) > brightness(off, x: 46) + 0.3)
         precondition(brightness(on, x: 46) > brightness(on, x: 18) + 0.3)
         precondition(brightness(disabled, x: 46) < brightness(on, x: 46))
+        _ = render(true, compact: true)
+        _ = render(false, compact: true)
         print("Flat switch compact geometry, matte track, thumb positions and disabled appearance verified")
     }
 }

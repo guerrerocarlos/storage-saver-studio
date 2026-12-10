@@ -75,6 +75,13 @@ import AppKit
         precondition(neutralDecoded==neutral)
         let neutralJSON=try JSONSerialization.jsonObject(with:neutralEncoded) as! [String:Any]
         precondition(neutralJSON.count==1)
+        var disabledEdits=complex
+        disabledEdits.advanced.areAdjustmentsEnabled=false
+        disabledEdits.advanced.setSectionEnabled(.hue,false)
+        disabledEdits.editTouched=true
+        let disabledRoundTrip=try CompactPhotoSettings.decode(CompactPhotoSettings.encode(disabledEdits))
+        precondition(disabledRoundTrip==disabledEdits)
+        precondition(disabledRoundTrip.advanced.hueSaturation[3]==0.2 && !disabledRoundTrip.advanced.sectionEnabled(.hue))
         // Sparse merge keeps every omitted value on the destination, including
         // explicit zero when someone enters it in a hand-written patch.
         var destination=complex

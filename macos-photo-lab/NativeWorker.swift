@@ -381,8 +381,14 @@ enum NativePipeline {
     static func preset(settings:[String:Any],advanced:[String:Any],baseline:[String:Any],renderedSource:Bool=false)->[String:Any] {
         var p=baseline
         p["name"]="photo-lab-custom"
-        p["slider_approximation"]=["saturation_response":number(settings,"saturation",0)/0.16,"vibrance_response":number(settings,"vibrance",0)/0.26]
-        p["live_light"]=Dictionary(uniqueKeysWithValues:["exposure","contrast","highlights","shadows","warmth","tint"].map{($0,number(settings,$0,0))})
+        // Compile the effective section values into the portable recipe;
+        // editor snapshots retain the original values for re-enabling.
+        let lightEnabled=advanced["adjustment_light_enabled"] as? Bool ?? true
+        let colorEnabled=advanced["adjustment_color_enabled"] as? Bool ?? true
+        p["slider_approximation"]=["saturation_response":colorEnabled ? number(settings,"saturation",0)/0.16:0.0,"vibrance_response":colorEnabled ? number(settings,"vibrance",0)/0.26:0.0]
+        p["live_light"]=Dictionary(uniqueKeysWithValues:["exposure","contrast","highlights","shadows","warmth","tint"].map{key in
+            (key,(key=="warmth" || key=="tint" ? colorEnabled:lightEnabled) ? number(settings,key,0):0.0)
+        })
         p["hdr_strength"]=number(settings,"hdr",1)
         if advanced["baseline_profile"] as? String=="default" {
             p["tone_out"]=p["tone_in"];p["color_coefficients"]=Array(repeating:[0.0,0.0,0.0],count:13)

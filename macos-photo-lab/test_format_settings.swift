@@ -101,6 +101,33 @@ import Foundation
         precondition(legacyCurves.areCurvesEnabled)
         curves=enabledCurves;curves.toneStrength=1;curves.colorStrength=1
         print("Curve bypass, independent multi-photo toggle, and lossless persistence verified")
+        var bypass=AdvancedSettings.defaults
+        bypass.rawEV=0.7;bypass.wb="daylight";bypass.hueSaturation[2]=0.4;bypass.sharpen=0.8
+        let allOn=bypass
+        precondition(AdjustmentSection.allCases.allSatisfy{bypass.sectionApplied($0)})
+        bypass.setSectionEnabled(.raw,false)
+        precondition(!bypass.sectionApplied(.raw) && bypass.sectionApplied(.hue))
+        precondition((bypass.dictionary["raw_options"] as? NSDictionary)==(AdvancedSettings.defaults.dictionary["raw_options"] as? NSDictionary))
+        precondition(bypass.rawEV==0.7 && bypass.wb=="daylight")
+        bypass.setSectionEnabled(.hue,false)
+        let previous=bypass
+        bypass.areAdjustmentsEnabled=false
+        precondition(AdjustmentSection.allCases.allSatisfy{!bypass.sectionApplied($0)})
+        precondition(bypass.sectionEnabled(.detail) && !bypass.sectionEnabled(.raw))
+        precondition((bypass.dictionary["detail_options"] as? NSDictionary)==(AdvancedSettings.defaults.dictionary["detail_options"] as? NSDictionary))
+        precondition(bypass.sharpen==0.8 && bypass.hueSaturation[2]==0.4)
+        precondition(!bypass.editMatches(previous) && bypass.curvesMatch(previous) && bypass.renderIdentity != previous.renderIdentity)
+        var persisted=try JSONDecoder().decode(AdvancedSettings.self,from:JSONEncoder().encode(bypass))
+        precondition(persisted==bypass)
+        persisted.areAdjustmentsEnabled=true
+        precondition(persisted==previous)
+        var selected=allOn;selected.setSectionEnabled(.color,false);selected.sharpen=0.5
+        selected.applyChanges(from:previous,to:bypass,hdrStrength:1)
+        precondition(!selected.areAdjustmentsEnabled && !selected.sectionEnabled(.color) && selected.sectionEnabled(.raw) && selected.sharpen==0.5)
+        var detailOff=allOn;detailOff.setSectionEnabled(.detail,false)
+        selected.applyChanges(from:allOn,to:detailOff,hdrStrength:1)
+        precondition(!selected.sectionEnabled(.detail) && !selected.sectionEnabled(.color) && selected.sharpen==0.5)
+        print("Independent Edit switches, retained master state, default RAW fallback and lossless persistence verified")
         var light=Controls();light.hdr=1.5;precondition(light.editMatches(Controls()))
         light.exposure=0.1;precondition(!light.editMatches(Controls()))
         let base=AdvancedSettings.defaults

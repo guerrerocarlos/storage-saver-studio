@@ -2938,19 +2938,22 @@ struct ContentView: View {
                         } else {
                         HStack(spacing:8) {
                             Text("ADJUSTMENTS").font(.caption2.weight(.semibold)).foregroundStyle(.secondary)
+                            FlatSwitch(title:"Enable Adjustments",isOn:$m.advanced.areAdjustmentsEnabled)
+                                .pointingCursor()
+                                .help("Enable or bypass all Edit adjustments without losing their values or individual switches.")
                             Spacer()
                             Button("Reset All") {
                                 m.resetAll();graphRevision+=1
                             }.controlSize(.small).focusEffectDisabled().pointingCursor()
                         }.frame(height:ScopePanelLayout.headerHeight)
                         VStack(alignment:.leading,spacing:ScopePanelLayout.sectionSpacing) {
-                            section("LIGHT · RELATIVE OFFSETS", "sun.max") {
+                            section("LIGHT · RELATIVE OFFSETS", "sun.max",adjustment:.light) {
                                 Knob(title:"Exposure",value:$m.controls.exposure,liveEdit:.controls(\.exposure),range:-2...2,multiplier:1,suffix:" EV")
                                 Knob(title:"Contrast",value:$m.controls.contrast,liveEdit:.controls(\.contrast),range:-0.5...0.5)
                                 Knob(title:"Highlights",value:$m.controls.highlights,liveEdit:.controls(\.highlights),range:-1.5...1.5,multiplier:1,suffix:" EV")
                                 Knob(title:"Shadows",value:$m.controls.shadows,liveEdit:.controls(\.shadows),range:-1.5...1.5,multiplier:1,suffix:" EV")
                             }
-                            section("COLOR", "paintpalette") {
+                            section("COLOR", "paintpalette",adjustment:.color) {
                                 Knob(title:"Saturation",value:$m.controls.saturation,liveEdit:.controls(\.saturation),range:0...0.8,defaultValue:Controls().saturation)
                                 Knob(title:"Vibrance",value:$m.controls.vibrance,liveEdit:.controls(\.vibrance),range:0...1.5,defaultValue:Controls().vibrance)
                                 Knob(title:"Warmth offset",value:$m.controls.warmth,liveEdit:.controls(\.warmth),range:-1...1)
@@ -3312,7 +3315,7 @@ struct ContentView: View {
 
     var advancedControls: some View {
         Group {
-            if !m.sourceIsJPEG {section("RAW DEVELOPMENT", "camera.aperture") {
+            if !m.sourceIsJPEG {section("RAW DEVELOPMENT", "camera.aperture",adjustment:.raw) {
                 Text("RAW changes re-develop the original (several seconds).").font(.caption).foregroundStyle(.secondary)
                 RAWDevelopmentPopupRow(advanced:$m.advanced)
                 Toggle("Auto brightness",isOn:$m.advanced.autoBright).focusEffectDisabled().pointingCursor()
@@ -3326,7 +3329,7 @@ struct ContentView: View {
                 Knob(title:"Blue CA scale",value:$m.advanced.caBlue,liveEdit:.advanced(\.caBlue),range:0.98...1.02,multiplier:1000,suffix:"‰",defaultValue:1)
             }
             }
-            section("INDIVIDUAL COLOR RANGES", "paintpalette") {
+            section("INDIVIDUAL COLOR RANGES", "paintpalette",adjustment:.hue) {
                 Text("12 interpolated OKLab hue sectors. Zero is unchanged.").font(.caption).foregroundStyle(.secondary)
                 hueSectorPicker
                 .onChange(of:hueSector){_,v in
@@ -3343,7 +3346,7 @@ struct ContentView: View {
                     m.advanced.hueShift=Array(repeating:0,count:12)
                 }.controlSize(.small).focusEffectDisabled().pointingCursor()
             }
-            section("DETAIL", "viewfinder") {
+            section("DETAIL", "viewfinder",adjustment:.detail) {
                 Knob(title:"Sharpen",value:$m.advanced.sharpen,liveEdit:.advanced(\.sharpen),range:0...2)
                 Knob(title:"Smoothing",value:$m.advanced.smooth,liveEdit:.advanced(\.smooth),range:0...1)
             }
@@ -3488,10 +3491,24 @@ struct ContentView: View {
             }
         }.frame(maxWidth:.infinity,maxHeight:.infinity)
     }
-    func section<V:View>(_ title:String,_ icon:String,@ViewBuilder content:()->V)->some View {
+    func section<V:View>(_ title:String,_ icon:String,adjustment:AdjustmentSection?=nil,@ViewBuilder content:()->V)->some View {
         VStack(alignment:.leading,spacing:10) {
-            Label(title,systemImage:icon).font(.caption2.weight(.semibold)).foregroundStyle(.primary)
-            content()
+            if let adjustment {
+                HStack(spacing:6) {
+                    Label(title,systemImage:icon).font(.caption2.weight(.semibold)).foregroundStyle(.primary)
+                    FlatSwitch(title:"Enable \(adjustment.name)",isOn:Binding(
+                        get:{m.advanced.sectionEnabled(adjustment)},
+                        set:{m.advanced.setSectionEnabled(adjustment,$0)}),compact:true)
+                        .disabled(!m.advanced.areAdjustmentsEnabled)
+                        .pointingCursor(allowed:m.advanced.areAdjustmentsEnabled)
+                        .help("Enable or bypass \(adjustment.name) without losing its values.")
+                    Spacer(minLength:0)
+                }.frame(minHeight:16)
+                content().opacity(m.advanced.sectionApplied(adjustment) ? 1:0.65)
+            } else {
+                Label(title,systemImage:icon).font(.caption2.weight(.semibold)).foregroundStyle(.primary)
+                content()
+            }
         }.padding(12).background(Color(white:0.105),in:RoundedRectangle(cornerRadius:10))
     }
 }

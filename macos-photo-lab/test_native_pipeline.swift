@@ -92,6 +92,55 @@ import Darwin
         let restoredCurves=try curvePixels(customCurves)
         precondition(restoredCurves==curveOn,"Re-enabling curves must reproduce the original edited pixels")
         print("Native curve bypass and exact re-enable verified")
+        var editControls=Controls();editControls.exposure=0.6;editControls.contrast=0.1
+        editControls.saturation=0.2;editControls.vibrance=0.5;editControls.warmth=0.25;editControls.tint=0.1;editControls.hdr=1.3
+        var editAdvanced=AdvancedSettings.defaults
+        editAdvanced.hueSaturation=Array(repeating:0.25,count:12);editAdvanced.sharpen=0.5
+        editAdvanced.rawEV=0.5;editAdvanced.wb="daylight"
+        // A textured color checkerboard gives the detail stage real edges;
+        // the smooth gradient above is intentionally too flat for sharpening.
+        var texturedRGBA=[Float]()
+        for y in 0..<64 {
+            for x in 0..<64 {
+                let value:Float=(x/4+y/4)%2==0 ? 0.1:0.45
+                texturedRGBA += [value*0.8,value,value*0.4,1]
+            }
+        }
+        let textured=try texturedRGBA.withUnsafeBufferPointer{try NativePixels(pl_from_linear_rgba($0.baseAddress,64,64,1))}
+        func editPixels(_ c:Controls,_ a:AdvancedSettings)throws->Data {
+            let p=NativePipeline.preset(settings:c.dictionary,advanced:a.dictionary,baseline:baseline)
+            let image=try textured.styled(p,stage:0).styled(p,stage:1)
+            return try NativePipeline.data(pl_rgb8(image.pointer,0))
+        }
+        let editOn=try editPixels(editControls,editAdvanced)
+        for section in AdjustmentSection.allCases where section != .raw {
+            var off=editAdvanced;off.setSectionEnabled(section,false)
+            var expectedControls=editControls,expectedAdvanced=editAdvanced
+            switch section {
+            case .light:expectedControls.exposure=0;expectedControls.contrast=0
+            case .color:expectedControls.saturation=0;expectedControls.vibrance=0;expectedControls.warmth=0;expectedControls.tint=0
+            case .hue:expectedAdvanced.hueSaturation=Array(repeating:0,count:12)
+            case .detail:expectedAdvanced.sharpen=0
+            case .raw:break
+            }
+            let offPixels=try editPixels(editControls,off)
+            let expected=try editPixels(expectedControls,expectedAdvanced)
+            precondition(offPixels==expected && offPixels != editOn,"Section should bypass only its own operation")
+            off.setSectionEnabled(section,true)
+            let restored=try editPixels(editControls,off);precondition(restored==editOn)
+        }
+        let beforeMaster=editAdvanced
+        editAdvanced.areAdjustmentsEnabled=false
+        let masterOff=try editPixels(editControls,editAdvanced)
+        let neutralEdits=try editPixels(Controls(),.defaults)
+        precondition(masterOff==neutralEdits)
+        let bypassPreset=NativePipeline.preset(settings:editControls.dictionary,advanced:editAdvanced.dictionary,baseline:baseline)
+        precondition(bypassPreset["hdr_strength"] as? Double==1.3)
+        precondition((bypassPreset["raw_options"] as? NSDictionary)==(AdvancedSettings.defaults.dictionary["raw_options"] as? NSDictionary))
+        editAdvanced.areAdjustmentsEnabled=true
+        precondition(editAdvanced==beforeMaster)
+        print("Native independent Edit bypass and master restoration verified")
+
 
         if ProcessInfo.processInfo.environment["SSS_DISABLE_METAL"]==nil,MTLCreateSystemDefaultDevice() != nil {
             precondition(pl_metal_available() != 0,"Metal shaders must compile on a supported Mac")

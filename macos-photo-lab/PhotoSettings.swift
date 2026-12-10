@@ -141,6 +141,28 @@ enum HEICFormatChoice:String,CaseIterable {
     case pq="10-bit PQ HDR"
 }
 
+enum AdjustmentSection: CaseIterable {
+    case light, color, raw, hue, detail
+    var name: String {
+        switch self {
+        case .light:return "Light"
+        case .color:return "Color"
+        case .raw:return "RAW Development"
+        case .hue:return "Individual Color Ranges"
+        case .detail:return "Detail"
+        }
+    }
+    var keyPath: WritableKeyPath<AdvancedSettings,Bool?> {
+        switch self {
+        case .light:return \.lightEnabled
+        case .color:return \.colorEnabled
+        case .raw:return \.rawDevelopmentEnabled
+        case .hue:return \.hueRangesEnabled
+        case .detail:return \.detailEnabled
+        }
+    }
+}
+
 struct AdvancedSettings: Codable, Equatable {
     var toneStrength=1.0, colorStrength=1.0, residualLimit=0.18
     var toneIn: [Double]? = nil, toneOut: [Double]? = nil, coefficients: [[Double]]? = nil
@@ -151,6 +173,20 @@ struct AdvancedSettings: Codable, Equatable {
         get {curvesEnabled ?? true}
         set {curvesEnabled=newValue ? nil:false}
     }
+    // Absent flags are enabled for backwards compatibility. The master
+    // switch never overwrites the retained section states or their values.
+    var adjustmentsEnabled: Bool? = nil
+    var lightEnabled: Bool? = nil, colorEnabled: Bool? = nil
+    var rawDevelopmentEnabled: Bool? = nil, hueRangesEnabled: Bool? = nil, detailEnabled: Bool? = nil
+    var areAdjustmentsEnabled: Bool {
+        get {adjustmentsEnabled ?? true}
+        set {adjustmentsEnabled=newValue ? nil:false}
+    }
+    func sectionEnabled(_ section:AdjustmentSection)->Bool {self[keyPath:section.keyPath] ?? true}
+    mutating func setSectionEnabled(_ section:AdjustmentSection,_ enabled:Bool) {
+        self[keyPath:section.keyPath]=enabled ? nil:false
+    }
+    func sectionApplied(_ section:AdjustmentSection)->Bool {areAdjustmentsEnabled && sectionEnabled(section)}
     var defaultToneIn: [Double]? = nil, defaultToneOut: [Double]? = nil, defaultCoefficients: [[Double]]? = nil
     var toneBezier:[[Double]]?=nil,defaultToneBezier:[[Double]]?=nil
     var activeBezier:[[Double]]? {isDefault ? defaultToneBezier:toneBezier}
@@ -254,6 +290,7 @@ struct AdvancedSettings: Codable, Equatable {
         (neighborInfluence ?? 0)==(other.neighborInfluence ?? 0)
     }
     func editMatches(_ o:AdvancedSettings)->Bool {
+        areAdjustmentsEnabled==o.areAdjustmentsEnabled && AdjustmentSection.allCases.allSatisfy{sectionEnabled($0)==o.sectionEnabled($0)} &&
         toneStrength==o.toneStrength && colorStrength==o.colorStrength && residualLimit==o.residualLimit &&
         wb==o.wb && demosaic==o.demosaic && highlightMode==o.highlightMode && fbdd==o.fbdd &&
         noise==o.noise && median==o.median && rawEV==o.rawEV && rawPreserve==o.rawPreserve &&
@@ -271,15 +308,21 @@ struct AdvancedSettings: Codable, Equatable {
         var a=self;a.formatFavorites=nil;a.outputFavorites=nil;a.outputSlot=nil;a.neighborInfluence=nil
         a.crop=cropSelection.isIdentity ? nil:cropSelection
         a.areCurvesEnabled=areCurvesEnabled
+        a.areAdjustmentsEnabled=areAdjustmentsEnabled
+        for section in AdjustmentSection.allCases {a.setSectionEnabled(section,sectionEnabled(section))}
         return a
     }
     var dictionary:[String:Any] {
+        let raw=sectionApplied(.raw) ? self:Self.defaults
+        let hue=sectionApplied(.hue) ? self:Self.defaults
+        let detail=sectionApplied(.detail) ? self:Self.defaults
         var d:[String:Any]=[
             "output_selection":outputSelection,"baseline_profile":activeProfile,"tone_strength":areCurvesEnabled ? toneStrength:Double(0),"color_strength":areCurvesEnabled ? colorStrength:Double(0),"residual_limit":residualLimit,
-            "raw_options":["wb":wb,"demosaic":demosaic,"highlight_mode":highlightMode,"fbdd":fbdd,"noise":noise,"median":Int(median.rounded()),"raw_ev":rawEV,"raw_preserve":rawPreserve,"raw_maximum":rawMaximum,"ca_red":caRed,"ca_blue":caBlue,"auto_bright":autoBright],
+            "adjustment_light_enabled":sectionApplied(.light),"adjustment_color_enabled":sectionApplied(.color),
+            "raw_options":["wb":raw.wb,"demosaic":raw.demosaic,"highlight_mode":raw.highlightMode,"fbdd":raw.fbdd,"noise":raw.noise,"median":Int(raw.median.rounded()),"raw_ev":raw.rawEV,"raw_preserve":raw.rawPreserve,"raw_maximum":raw.rawMaximum,"ca_red":raw.caRed,"ca_blue":raw.caBlue,"auto_bright":raw.autoBright],
             "hdr_options":["headroom":headroom,"scene_scale":sceneScale,"threshold":threshold,"transition":transition,"map_scale":Int(mapScale.rounded()),"map_quality":Int(mapQuality.rounded()),"map_gamma":mapGamma,"multi_channel":multiChannel ? 1:0,"encoder_preset":encoderPreset,"display_nits":displayNits],
-            "hue_adjustments":["saturation":hueSaturation,"luminance":hueLuminance,"shift":hueShift],
-            "detail_options":["sharpen":sharpen,"smooth":smooth],
+            "hue_adjustments":["saturation":hue.hueSaturation,"luminance":hue.hueLuminance,"shift":hue.hueShift],
+            "detail_options":["sharpen":detail.sharpen,"smooth":detail.smooth],
             "export_options":["jpeg_quality":Int(jpegQuality.rounded()),"heic_quality":Int(heicQuality.rounded()),"long_edge":longEdge,"jpeg_subsampling":jpegSubsampling,"heic_chroma":heicChroma,"heic_bit_depth":heicBitDepth ?? 10,"heic_preset":heicPreset ?? "fast","heic_tune":heicTune ?? "ssim","heic_lossless":heicLossless ?? false,"jpeg_optimize":jpegOptimize ?? true,"jpeg_progressive":jpegProgressive ?? false]]
         var encoding=d["export_options"] as! [String:Any]
         if let v=heicTU {encoding["heic_tu_depth"]=v}
@@ -330,6 +373,10 @@ extension AdvancedSettings {
             }
         }
         if before.areCurvesEnabled != after.areCurvesEnabled {areCurvesEnabled=after.areCurvesEnabled}
+        if before.areAdjustmentsEnabled != after.areAdjustmentsEnabled {areAdjustmentsEnabled=after.areAdjustmentsEnabled}
+        for section in AdjustmentSection.allCases where before.sectionEnabled(section) != after.sectionEnabled(section) {
+            setSectionEnabled(section,after.sectionEnabled(section))
+        }
         // Curve changes apply the same active curve/matrix, not a mix of
         // coefficients from unrelated baselines.
         if before.activeProfile != after.activeProfile || before.activeToneIn != after.activeToneIn ||
