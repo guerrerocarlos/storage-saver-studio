@@ -2364,7 +2364,8 @@ final class SliderNavigation:ObservableObject {
     struct Entry {
         let get:()->Double
         let set:(Double)->Void
-        let range:ClosedRange<Double>
+        let baseline:ClosedRange<Double>
+        var range:ClosedRange<Double>
         let step:Double
         let field:SliderDraftField?
         let readout:((Double)->Void)?
@@ -2381,6 +2382,8 @@ final class SliderNavigation:ObservableObject {
 
     @Published var selected:String?
     @Published var scrollTarget:String?
+    @Published private(set) var adaptiveRanges=AdaptiveSliderRanges.load()
+    var invalidTypedValue:((String)->Void)?
     var outputNames:[String]=[]
     var graphInfluenceVisible=false
     var adjustmentsVisible=true
@@ -2399,8 +2402,42 @@ final class SliderNavigation:ObservableObject {
     private let expert=["RAW exposure","Preserve highlights","Maximum adjustment","Wavelet noise threshold","Median filter passes","Red CA scale","Blue CA scale","Hue saturation","Hue luminance","Hue rotation","Sharpen","Smoothing"]
     var order:[String] {(adjustmentsVisible ? basic+expert:[])+outputNames+(graphInfluenceVisible ? ["Neighbor influence"]:[])}
     var selectedValue:Double? {selected.flatMap{entries[$0]?.get()}}
+    func effectiveRange(_ name:String,baseline:ClosedRange<Double>,current:Double?=nil)->ClosedRange<Double> {
+        adaptiveRanges.range(for:name,baseline:baseline,current:current.flatMap{SliderTypedInput.value($0,for:name)})
+    }
+    private func includeRange(_ name:String,value:Double,baseline:ClosedRange<Double>) {
+        guard SliderTypedInput.value(value,for:name) != nil else{return}
+        var next=adaptiveRanges
+        if next.include(value,for:name,baseline:baseline) {
+            adaptiveRanges=next;next.save()
+        }
+    }
     func register(_ name:String,value:Binding<Double>,range:ClosedRange<Double>,step:Double,field:SliderDraftField?=nil,readout:((Double)->Void)?=nil) {
-        entries[name]=Entry(get:{value.wrappedValue},set:{value.wrappedValue=$0},range:range,step:step,field:field,readout:readout ?? entries[name]?.readout)
+        // Imported values and previously edited photos can lie outside the
+        // standard range. Keep them reachable until explicitly reset.
+        includeRange(name,value:value.wrappedValue,baseline:range)
+        entries[name]=Entry(get:{value.wrappedValue},set:{value.wrappedValue=$0},baseline:range,
+                            range:effectiveRange(name,baseline:range,current:value.wrappedValue),step:step,field:field,readout:readout ?? entries[name]?.readout)
+    }
+    @discardableResult func enterTypedValue(_ name:String,to requested:Double)->Double? {
+        finishScroll()
+        guard var entry=entries[name] else{return nil}
+        guard let value=SliderTypedInput.value(requested,for:name) else {
+            invalidTypedValue?(SliderTypedInput.invalidMessage(for:name));return nil
+        }
+        includeRange(name,value:value,baseline:entry.baseline)
+        entry.range=effectiveRange(name,baseline:entry.baseline,current:value)
+        entries[name]=entry
+        if entry.get() != value {entry.set(value)}
+        return value
+    }
+    func reset(_ name:String,to value:Double) {
+        finishScroll()
+        guard var entry=entries[name] else{return}
+        var next=adaptiveRanges
+        if next.reset(name) {adaptiveRanges=next;next.save()}
+        entry.range=entry.baseline;entries[name]=entry
+        if entry.get() != value {entry.set(value)}
     }
     func finishScroll() {
         guard let session=scrollSession else{return}
@@ -2663,18 +2700,35 @@ struct Knob: View {
     var defaultValue = 0.0
     var hueSector:Int?=nil
     @State private var draft=""
+    @State private var typedValue:Double?
     @FocusState private var editing:Bool
     var wholeUnits:Bool {multiplier != 1 || ["JPEG quality","HEIC quality","Target display peak","Gain map downsample","Gain map quality","Median filter passes","Wavelet noise threshold"].contains(title)}
     var step:Double {(wholeUnits ? 1:0.01)/multiplier}
-    var formatted:String {String(format:wholeUnits ? "%.0f":"%.2f",value*multiplier)}
+    private var effectiveRange:ClosedRange<Double> {navigation.effectiveRange(title,baseline:range,current:value)}
+    private func format(_ value:Double,exact:Bool=false)->String {
+        let displayed=value*multiplier
+        let normal=String(format:wholeUnits ? "%.0f":"%.2f",displayed)
+        if abs(displayed)>=1_000_000 || (exact && Double(normal) != displayed) {
+            return String(format:"%.12g",displayed)
+        }
+        return normal
+    }
+    var formatted:String {format(value,exact:typedValue==value || !range.contains(value))}
     private func registerNavigation() {
         navigation.register(title,value:$value,range:range,step:step,field:liveEdit,readout:{next in
-            if !editing {let text=String(format:wholeUnits ? "%.0f":"%.2f",next*multiplier);if draft != text {draft=text}}
+            if !editing {let text=format(next);if draft != text {draft=text}}
         })
     }
     func commit() {
         let raw=draft.trimmingCharacters(in:.whitespacesAndNewlines).replacingOccurrences(of:",",with:".")
-        if draft != formatted,let number=Double(raw),number.isFinite {navigation.adjust(title,to:number/multiplier)}
+        if draft != formatted {
+            registerNavigation()
+            if let number=Double(raw),let accepted=navigation.enterTypedValue(title,to:number/multiplier) {
+                typedValue=accepted
+            } else if Double(raw)==nil {
+                navigation.invalidTypedValue?(SliderTypedInput.invalidMessage(for:title))
+            }
+        }
         draft=formatted
     }
     var body: some View {
@@ -2685,23 +2739,28 @@ struct Knob: View {
                     .foregroundStyle(navigation.selected==title ? navigation.selectionColor:Color.secondary)
                 AdjustmentHelpButton(title:title)
                 Spacer(minLength:0)
-                Button { navigation.select(title);value=defaultValue } label: {
+                Button {
+                    navigation.select(title);registerNavigation()
+                    navigation.reset(title,to:defaultValue)
+                    typedValue=nil;draft=format(defaultValue);editing=false
+                } label: {
                     Image(systemName:"arrow.counterclockwise").font(.system(size:10,weight:.medium))
-                }.buttonStyle(.plain).focusEffectDisabled().pointingCursor().foregroundStyle(abs(value-defaultValue)<0.000001 ? Color.secondary.opacity(0.45) : Color(white:0.72))
+                }.buttonStyle(.plain).focusEffectDisabled().pointingCursor().foregroundStyle(abs(value-defaultValue)<0.000001 && effectiveRange==range ? Color.secondary.opacity(0.45) : Color(white:0.72))
                  .accessibilityLabel("Reset "+title)
+                 .help("Reset value and slider range")
                 TextField(title,text:$draft).labelsHidden().textFieldStyle(.plain)
                     .font(.system(size:13).monospacedDigit()).multilineTextAlignment(.trailing)
                     .foregroundStyle(editing ? Color.primary:Color.secondary)
                     .padding(.vertical,2)
                     .background(editing ? Color.white.opacity(0.08):Color.clear,in:RoundedRectangle(cornerRadius:3))
-                    .frame(width:wholeUnits ? 43:53).focused($editing)
+                    .frame(width:max(wholeUnits ? 43:53,min(90,CGFloat(formatted.count)*8+8))).focused($editing)
                     .onSubmit {commit();editing=false}
                     .onChange(of:editing){_,active in if active {navigation.select(title);draft=formatted} else {commit()}}
                     .accessibilityLabel(title+" value")
                 if !suffix.isEmpty {Text(suffix).font(.caption2).foregroundStyle(.secondary)}
             }
-            ContinuousSlider(value:$value,range:range,title:title,hueSector:hueSector,navigation:navigation,onSelect:{navigation.selectForClick(title)},onAdjust:{navigation.adjust(title,to:$0)},liveEdit:liveEdit,onDragReadout:{next in
-                if !editing {let text=String(format:wholeUnits ? "%.0f":"%.2f",next*multiplier);if draft != text {draft=text}}
+            ContinuousSlider(value:$value,range:effectiveRange,title:title,hueSector:hueSector,navigation:navigation,onSelect:{navigation.selectForClick(title)},onAdjust:{navigation.adjust(title,to:$0)},liveEdit:liveEdit,onDragReadout:{next in
+                if !editing {let text=format(next);if draft != text {draft=text}}
             }).frame(height:18).accessibilityLabel(title)
         }
         .padding(5)
@@ -2714,7 +2773,7 @@ struct Knob: View {
         .id(title)
         .onAppear {registerNavigation();draft=formatted}
         .onChange(of:value){_,_ in registerNavigation();if !editing {draft=formatted}}
-        .onChange(of:liveEdit){_,_ in registerNavigation()}
+        .onChange(of:liveEdit){_,_ in typedValue=nil;registerNavigation()}
     }
 }
 struct ContentView: View {
@@ -2848,6 +2907,7 @@ struct ContentView: View {
              navigation.dragOwner={[weak m] in m?.filmstrip.selectedID}
              navigation.updateDraft={[weak m] field,value in m?.updateSliderDraft(field,value:value)}
              navigation.finishDraft={[weak m] in m?.finishSliderDraft()}
+             navigation.invalidTypedValue={[weak m] message in m?.showError(message)}
              m.onDragScope={[weak scopeStore] input in scopeStore?.setDragInput(input)}
              m.installHistoryMonitor();navigation.install();updateOutputNavigation()
          }

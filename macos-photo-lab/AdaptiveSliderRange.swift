@@ -1,0 +1,89 @@
+import Foundation
+
+/// Slider bounds are a local UI preference, not part of a photo's edits.
+/// Only an explicit reset collapses previously expanded bounds.
+struct AdaptiveSliderRanges:Codable,Equatable {
+    private struct Bounds:Codable,Equatable {
+        var lower:Double
+        var upper:Double
+    }
+    private var expanded:[String:Bounds]=[:]
+    static let preferenceKey="expandedAdjustmentSliderRanges"
+
+    static func load(_ defaults:UserDefaults = .standard)->Self {
+        guard let data=defaults.data(forKey:preferenceKey),
+              let saved=try? JSONDecoder().decode(Self.self,from:data) else{return Self()}
+        return saved
+    }
+    func save(_ defaults:UserDefaults = .standard) {
+        if let data=try? JSONEncoder().encode(self) {defaults.set(data,forKey:Self.preferenceKey)}
+    }
+    func range(for name:String,baseline:ClosedRange<Double>,current:Double?=nil)->ClosedRange<Double> {
+        var lower=baseline.lowerBound,upper=baseline.upperBound
+        if let bounds=expanded[name],bounds.lower.isFinite,bounds.upper.isFinite,Float(bounds.lower).isFinite,Float(bounds.upper).isFinite,bounds.lower<=bounds.upper {
+            lower=min(lower,bounds.lower);upper=max(upper,bounds.upper)
+        }
+        if let current,current.isFinite,Float(current).isFinite {
+            lower=min(lower,current);upper=max(upper,current)
+        }
+        return lower...upper
+    }
+    @discardableResult mutating func include(_ value:Double,for name:String,baseline:ClosedRange<Double>)->Bool {
+        guard value.isFinite,Float(value).isFinite else{return false}
+        let previous=range(for:name,baseline:baseline)
+        guard !previous.contains(value) else{return false}
+        expanded[name]=Bounds(lower:min(value,previous.lowerBound),upper:max(value,previous.upperBound))
+        return true
+    }
+    @discardableResult mutating func reset(_ name:String)->Bool {expanded.removeValue(forKey:name) != nil}
+}
+
+/// Normal slider ranges are not validation ranges. Only actual native value
+/// domains, numeric representation, and pathological work counts are checked.
+enum SliderTypedInput {
+    static func value(_ requested:Double,for name:String)->Double? {
+        guard requested.isFinite,Float(requested).isFinite else{return nil}
+        var value=requested
+        if ["Median filter passes","Gain map downsample","Gain map quality"].contains(name) {
+            value=value.rounded()
+        }
+        switch name {
+        case "RAW exposure":guard (-2...3).contains(value) else{return nil}
+        case "Preserve highlights","Maximum adjustment","Neighbor influence":
+            guard (0...1).contains(value) else{return nil}
+        case "Gain map downsample":guard (1...128).contains(value) else{return nil}
+        case "Gain map quality":guard (0...100).contains(value) else{return nil}
+        case "Target display peak":guard (203...10000).contains(value) else{return nil}
+        case "Gain map gamma","Red CA scale","Blue CA scale":guard Float(value)>0 else{return nil}
+        case "Maximum headroom":guard value>=1 else{return nil}
+        case "Highlight boost","RAW scene scale","Transition width","Wavelet noise threshold":
+            guard value>=0 else{return nil}
+        case "Median filter passes":
+            // Each pass traverses the RAW. Guard against a typo requesting
+            // effectively unbounded work while permitting far more than 5.
+            guard (0...1000).contains(value) else{return nil}
+        case "Exposure","Highlights","Shadows":
+            guard Float(pow(2,value)).isFinite else{return nil}
+        case "Warmth offset":
+            guard Float(pow(2,abs(value)*0.45)).isFinite else{return nil}
+        case "Tint offset":
+            guard Float(pow(2,abs(value)*0.35)).isFinite else{return nil}
+        default:break
+        }
+        return value
+    }
+    static func invalidMessage(for name:String)->String {
+        switch name {
+        case "RAW exposure":return "RAW exposure must be between −2 and +3 EV (LibRaw)."
+        case "Preserve highlights","Maximum adjustment","Neighbor influence":return name+" must be between 0 and 1."
+        case "Gain map downsample":return "Gain map downsample must be 1–128×."
+        case "Gain map quality":return "Gain map quality must be 0–100."
+        case "Target display peak":return "Target display peak must be 203–10,000 nits."
+        case "Gain map gamma","Red CA scale","Blue CA scale":return name+" must be positive."
+        case "Maximum headroom":return "Maximum headroom must be at least 1×."
+        case "Highlight boost","RAW scene scale","Transition width","Wavelet noise threshold":return name+" cannot be negative."
+        case "Median filter passes":return "Median filter passes must be 0–1000 to keep processing bounded."
+        default:return "Enter a finite, numerically representable value for "+name+"."
+        }
+    }
+}
