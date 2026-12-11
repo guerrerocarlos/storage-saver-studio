@@ -88,11 +88,18 @@ final class PhotoAdjustmentSliderCell:NSSliderCell {
         gradientCache?.gradient.draw(in:path,angle:0)
     }
 
+    func thumbRect(for knobRect:NSRect)->NSRect {
+        let height=min(12,knobRect.height)
+        let bounds=controlView?.bounds ?? knobRect.insetBy(dx:-9,dy:0)
+        let width=min(18,bounds.width)
+        let x=min(max(knobRect.midX-width/2,bounds.minX),bounds.maxX-width)
+        return NSRect(x:x,y:knobRect.midY-height/2,width:width,height:height)
+    }
+
     override func drawKnob(_ knobRect:NSRect) {
-        let diameter=min(12,knobRect.width,knobRect.height)
-        let rect=NSRect(x:knobRect.midX-diameter/2,y:knobRect.midY-diameter/2,width:diameter,height:diameter)
+        let rect=thumbRect(for:knobRect)
         NSColor(white:isHighlighted ? 0.86:0.72,alpha:isEnabled ? 1:0.48).setFill()
-        NSBezierPath(ovalIn:rect).fill()
+        NSBezierPath(roundedRect:rect,xRadius:rect.height/2,yRadius:rect.height/2).fill()
     }
 }
 
@@ -189,7 +196,9 @@ final class SelectableNSSlider:NSSlider {
         let start=convert(event.locationInWindow,from:nil)
         selectionDragStart=start
         let knob=(cell as? NSSliderCell)?.knobRect(flipped:isFlipped) ?? .zero
-        let beganOnKnob=knob.contains(start)
+        let visibleThumb=(cell as? PhotoAdjustmentSliderCell)?.thumbRect(for:knob) ?? knob
+        let hitArea=knob.union(visibleThumb.insetBy(dx:-3,dy:-2))
+        let beganOnKnob=hitArea.contains(start)
         dragOffset=beganOnKnob ? start.x-knob.midX:0
         cell?.isHighlighted=true;needsDisplay=true
         // Preserve normal selected-slider track clicks, without starting a

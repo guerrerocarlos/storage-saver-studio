@@ -145,7 +145,11 @@ import AppKit
         }
         precondition(selected)
         let knob=(slider.cell as! NSSliderCell).knobRect(flipped:slider.isFlipped)
-        slider.mouseDown(with:event(.leftMouseDown,knob.midX))
+        let thumb=(slider.cell as! PhotoAdjustmentSliderCell).thumbRect(for:knob)
+        precondition(thumb.width==18 && thumb.height<=12)
+        let beforeGrab=slider.doubleValue
+        slider.mouseDown(with:event(.leftMouseDown,thumb.maxX+1))
+        precondition(slider.doubleValue==beforeGrab,"Grabbing the padded thumb edge must not jump the value")
         precondition(slider.isTrackingEdit,"Selected slider mouseDown must return without mouseUp")
         for x in stride(from:160,through:40,by:-10) {
             slider.mouseDragged(with:event(.leftMouseDragged,CGFloat(x)))
