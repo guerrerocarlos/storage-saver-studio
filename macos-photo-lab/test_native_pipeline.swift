@@ -327,6 +327,15 @@ import Darwin
             precondition(display.image.width==320 && display.image.height==240 && live["image"]==nil && live["encode_ms"]==nil)
             let encoded=(live["encode_preview"] as! ()->[String:Any])()
             precondition(encoded["image"] as? Data==preview["image"] as? Data && encoded["preview_format"] as? String=="jpeg_sdr")
+            var lowerQuality=jpegAdvanced;lowerQuality.jpegQuality=35
+            let qualityLive=try worker.request(["op":"live_preview","path":jpegSource.path,"advanced":lowerQuality.dictionary,"settings":Controls().dictionary])
+            precondition((qualityLive["display"] as! LiveDisplayFrame).image === display.image,"Encoding settings must reuse the exact display bitmap")
+            let qualityEncoded=(qualityLive["encode_preview"] as! ()->[String:Any])()
+            precondition(qualityEncoded["image"] is Data && qualityEncoded["image"] as? Data != encoded["image"] as? Data)
+            var smaller=jpegAdvanced;smaller.longEdge=240
+            let smallLive=try worker.request(["op":"live_preview","path":jpegSource.path,"advanced":smaller.dictionary,"settings":Controls().dictionary])
+            let smallFrame=smallLive["display"] as! LiveDisplayFrame
+            precondition(smallFrame.image !== display.image && smallFrame.image.width==240)
             // The same HDR pixel generator supplies the float display and actual gain map.
             var hdrAdvanced=jpegAdvanced;hdrAdvanced.outputFormat="jpeg_hdr"
             let hdrLive=try worker.request(["op":"live_preview","path":jpegSource.path,"advanced":hdrAdvanced.dictionary,"settings":Controls().dictionary])
@@ -337,7 +346,15 @@ import Darwin
             let peak=samples.withUnsafeBytes{raw in raw.bindMemory(to:UInt16.self).max() ?? 0}
             print("Direct HDR half-float peak bits: \(String(peak,radix:16))")
             precondition(peak>0x3c00,"Direct HDR must contain values brighter than SDR white")
-            print("Direct SDR and HDR display bitmaps verified; codec invoked independently")
+            var mapQuality=hdrAdvanced;mapQuality.mapQuality=50
+            let mapLive=try worker.request(["op":"live_preview","path":jpegSource.path,"advanced":mapQuality.dictionary,"settings":Controls().dictionary])
+            precondition((mapLive["display"] as! LiveDisplayFrame).image === hdrFrame.image,"Gain-map encoding controls do not change display pixels")
+            var hdrStrength=Controls();hdrStrength.hdr=0.5
+            let mapped=try worker.request(["op":"live_preview","path":jpegSource.path,"advanced":mapQuality.dictionary,"settings":hdrStrength.dictionary])
+            let mappedFrame=mapped["display"] as! LiveDisplayFrame
+            precondition(mappedFrame.image !== hdrFrame.image && mappedFrame.sdr === hdrFrame.sdr,"HDR mapping invalidates just the HDR bitmap")
+            precondition(mappedFrame.image.dataProvider!.data! as Data != samples)
+            print("Direct SDR and HDR display bitmaps, encoding-only reuse and mapping invalidation verified")
             var cropped=jpegAdvanced
             var jpegCrop=CropSettings();jpegCrop.setRect(CGRect(x:0.25,y:0.25,width:0.5,height:0.5));cropped.crop=jpegCrop
             let cropPreview=try worker.request(["op":"preview","path":jpegSource.path,"advanced":cropped.dictionary,"settings":Controls().dictionary,"comparison_options":[:]])

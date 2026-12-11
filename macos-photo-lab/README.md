@@ -320,3 +320,8 @@ the photo has neutral RAW options, no crop and compatible Bayer geometry.
 The miniature retains the same framing and creative styling; other cases
 use exact full RAW development. This optimization is display-only and
 does not affect the foreground preview, original comparison or exports.
+
+Encoding-only adjustments reuse the current fitted display pixels. The
+encoded File preview still reflects the selected codec and quality after
+compression; changing HDR mapping updates the HDR display independently
+of the SDR base.

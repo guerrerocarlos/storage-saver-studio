@@ -796,3 +796,23 @@ RAW options bypass the fast path.
 The sampled CR3 miniature was ~4.9× faster, with 56.33 dB PSNR against
 the exact 384px render. Foreground preview/original SHA-256 digests are
 unchanged from baseline.
+
+### Milestone 3 — reuse live display pixels and transfer native buffers
+
+Codec-only changes reuse fitted pixels and the generated pre-encode bitmap.
+HDR mapping changes rebuild the HDR bitmap while reusing its SDR base;
+styling, crop and source changes invalidate both. The Swift bridge adopts
+native output allocations with the native deallocator, and the SDR conversion
+writes directly to the returned buffer rather than allocating a staging copy.
+
+| Operation | Milestone 2 ms | Milestone 3 ms |
+|---|---:|---:|
+| Cold load | 972.95 | 884.72 |
+| Edited thumbnail | 177.06 | 168.47 |
+| Live adjustment | 5.79 | 4.11 |
+| Quality change (display only) | 3.43 | 0.42 |
+| Return to photo | 9.30 | 8.69 |
+
+Quality-only display work was ~8.2× faster in this run. The real encoded
+proxy is still recompressed independently; its new bytes reflect the new
+quality. Foreground preview/original SHA-256 digests match baseline.

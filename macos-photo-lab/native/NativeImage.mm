@@ -211,7 +211,16 @@ static PLImage *developImage(const char *path,const char *options,int edge,int *
 extern "C" PLImage *pl_develop(const char *path,const char *options,int edge,int *fw,int *fh){return developImage(path,options,edge,fw,fh,false);}
 extern "C" PLImage *pl_develop_miniature(const char *path,const char *options,int edge,int *fw,int *fh){return developImage(path,options,edge,fw,fh,true);}
 extern "C" PLBytes pl_thumbnail(const char *path){try{auto owner=std::make_unique<LibRaw>();auto &r=*owner;checkRaw(r.open_file(path));checkRaw(r.unpack_thumb());int err=0;std::unique_ptr<libraw_processed_image_t,decltype(&LibRaw::dcraw_clear_mem)> im(r.dcraw_make_mem_thumb(&err),LibRaw::dcraw_clear_mem);checkRaw(err);if(!im||im->type!=LIBRAW_IMAGE_JPEG)return {};return bytes(im->data,im->data_size);}catch(const std::exception&e){lastError=e.what();return {};}}
-extern "C" PLBytes pl_rgb8(const PLImage *p,int encode){try{std::vector<unsigned char> b(p->pixels.size()*3);auto q=b.data();rows(p->h,^(int y){for(int x=0;x<p->w;x++){size_t i=size_t(y)*p->w+x;auto v=encode?gam(p->pixels[i]):p->pixels[i];q[3*i]=lrintf(clip(v.r)*255);q[3*i+1]=lrintf(clip(v.g)*255);q[3*i+2]=lrintf(clip(v.b)*255);}});return bytes(b.data(),b.size());}catch(const std::exception&e){lastError=e.what();return {};}}
+extern "C" PLBytes pl_rgb8(const PLImage *p,int encode){
+    try{
+        size_t size=p->pixels.size()*3;
+        std::unique_ptr<uint8_t,decltype(&free)> buffer(static_cast<uint8_t*>(malloc(size)),free);
+        if(!buffer)throw std::bad_alloc();
+        auto q=buffer.get();
+        rows(p->h,^(int y){for(int x=0;x<p->w;x++){size_t i=size_t(y)*p->w+x;auto v=encode?gam(p->pixels[i]):p->pixels[i];q[3*i]=lrintf(clip(v.r)*255);q[3*i+1]=lrintf(clip(v.g)*255);q[3*i+2]=lrintf(clip(v.b)*255);}});
+        return {buffer.release(),size};
+    }catch(const std::exception&e){lastError=e.what();return {};}
+}
 static bool metalBaseline(const PLImage *src,PLImage *dst,const std::vector<double>& x,const std::vector<double>& y,const std::vector<RGB>& matrix,const std::vector<float>& hue,float tone,float strength,float limit) {
     auto a=src->pixels.buffer(),b=dst->pixels.buffer();if(!a||!b||cpuOnly)return false;
     struct Knot{float x,y;};std::vector<Knot> knots;

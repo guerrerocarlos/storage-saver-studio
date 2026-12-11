@@ -73,9 +73,10 @@ enum NativePipeline {
     private static let interactiveContext=makeContext(background:false)
     private static let backgroundContext=makeContext(background:true)
     static func data(_ b:PLBytes)throws->Data {
-        guard let p=b.data,b.size>0 else {throw bridgeFailure()}
-        defer {pl_free_bytes(b)}
-        return Data(bytes:p,count:b.size)
+        guard let p=b.data,b.size>0 else {pl_free_bytes(b);throw bridgeFailure()}
+        return Data(bytesNoCopy:p,count:b.size,deallocator:.custom {pointer,count in
+            pl_free_bytes(PLBytes(data:pointer,size:count))
+        })
     }
     static func fit(_ w:Int,_ h:Int,boxWidth:Int,boxHeight:Int)->(Int,Int) {
         let scale=min(1,Double(boxWidth)/Double(w),Double(boxHeight)/Double(h))
@@ -530,6 +531,23 @@ final class Worker {
     }
     private var samples:[Sample]=[]
     private var activeSampleKey:SampleKey?
+    // A codec change can reuse both the fitted native pixels and the
+    // pre-encode display. Keep only the current geometry and adjustment.
+    private struct PreviewRasters {
+        let width:Int
+        let height:Int
+        let raw:NativePixels
+        let styled:NativePixels
+        var hdr:NativePixels?
+    }
+    private struct DisplayKey:Equatable {
+        let width:Int
+        let height:Int
+        let hdrMapping:[Double]?
+    }
+    private var previewRasters:PreviewRasters?
+    private var displayCache:(key:DisplayKey,frame:LiveDisplayFrame)?
+    private func invalidatePreviewPixels() {previewRasters=nil;displayCache=nil}
     private let sampleBudget=96*1024*1024
     private func sampleKey(_ url:URL,options:[String:Any],edge:Int,crop:CropSettings)throws->SampleKey {
         let attrs=try FileManager.default.attributesOfItem(atPath:url.path)
@@ -544,6 +562,7 @@ final class Worker {
         width=sample.width;height=sample.height;edge=key.edge;sampleCrop=key.crop
         rawKey=key.options;baseKey=Data();editKey=Data();baselinePixels=nil;edited=nil
         developMS=sample.developmentMS;activeSampleKey=key
+        invalidatePreviewPixels()
     }
     private func remember(_ sample:Sample) {
         samples.removeAll{$0.key==sample.key}
@@ -617,7 +636,10 @@ final class Worker {
             baselinePixels=try raw.styled(preset,stage:0);baseKey=nextBase;edited=nil
         }
         let nextEdit=try jsonData(preset.filter{editNames.contains($0.key)})
-        if edited==nil || nextEdit != editKey {edited=try baselinePixels!.styled(preset,stage:1);editKey=nextEdit}
+        if edited==nil || nextEdit != editKey {
+            edited=try baselinePixels!.styled(preset,stage:1);editKey=nextEdit
+            invalidatePreviewPixels()
+        }
         return edited!
     }
     private func preview(_ url:URL,preset:[String:Any],edge:Int,originalOptions:[String:Any]?,comparisonOptions:[String:Any]?,live:Bool=false)throws->[String:Any] {
@@ -630,12 +652,17 @@ final class Worker {
         let (tw,th)=NativePipeline.target(fullW,fullH,options:output)
         let (pw,ph)=NativePipeline.fit(tw,th,boxWidth:edge,boxHeight:edge)
         let (w,h)=NativePipeline.fit(styled.width,styled.height,boxWidth:pw,boxHeight:ph)
-        let a=try raw.resized(w,h),b=try styled.resized(w,h)
         let format=preset["output_selection"] as? String ?? "jpeg_hdr"
         let wantsHDR=format != "jpeg_sdr" && format != "heic_sdr"
         let invalidHDR=sourceHasUncalibratedHDR && wantsHDR
-        let hdr=try sourceHDR?.resized(w,h)
-        let before=try size(url)
+        let renderHDR=wantsHDR && !invalidHDR
+        var rasters:PreviewRasters
+        if let cached=previewRasters,cached.width==w,cached.height==h {rasters=cached}
+        else {rasters=try PreviewRasters(width:w,height:h,raw:raw.resized(w,h),styled:styled.resized(w,h))}
+        if renderHDR,rasters.hdr==nil {rasters.hdr=try sourceHDR?.resized(w,h)}
+        previewRasters=rasters
+        let a=rasters.raw,b=rasters.styled,hdr=renderHDR ? rasters.hdr:nil
+        let before=try activeSampleKey?.size ?? size(url)
         let encode:()->[String:Any] = {
             // Immutable developed/styled buffers, independent of the foreground worker.
             do {
@@ -647,19 +674,29 @@ final class Worker {
         }
         var result:[String:Any]=["development_ms":developMS,"development_cached":cached,"original_bytes":before,"width":width,"height":height,"target_width":tw,"target_height":th]
         if live {
-            let sdr=try NativePipeline.bitmap(b)
-            var display=sdr
-            if wantsHDR && !invalidHDR {
-                let json=try jsonString(preset)
-                let rgba=try NativePipeline.data(json.withCString{pl_preview_hdr(a.pointer,b.pointer,hdr?.pointer,$0)})
-                guard let provider=CGDataProvider(data:rgba as CFData),
-                      let image=CGImage(width:w,height:h,bitsPerComponent:16,bitsPerPixel:64,bytesPerRow:w*8,space:NativePipeline.linear,
-                        bitmapInfo:CGBitmapInfo(rawValue:CGImageAlphaInfo.premultipliedLast.rawValue).union([.floatComponents,.byteOrder16Little]),
-                        provider:provider,decode:nil,shouldInterpolate:true,intent:.defaultIntent) else{throw nativeFailure("Cannot create HDR display bitmap")}
-                display=image
+            let mapping=dictionary(preset,"hdr_options")
+            let key=DisplayKey(width:w,height:h,hdrMapping:renderHDR ? [
+                number(preset,"hdr_strength",1),number(mapping,"headroom",4),number(mapping,"scene_scale",4),
+                number(mapping,"threshold",0.65),number(mapping,"transition",0.35)
+            ]:nil)
+            if let cached=displayCache,cached.key==key {result["display"]=cached.frame}
+            else {
+                let matchingGeometry=displayCache.flatMap{$0.key.width==w && $0.key.height==h ? $0.frame.sdr:nil}
+                let sdr=try matchingGeometry ?? NativePipeline.bitmap(b)
+                var display=sdr
+                if renderHDR {
+                    let json=try jsonString(preset)
+                    let rgba=try NativePipeline.data(json.withCString{pl_preview_hdr(a.pointer,b.pointer,hdr?.pointer,$0)})
+                    guard let provider=CGDataProvider(data:rgba as CFData),
+                          let image=CGImage(width:w,height:h,bitsPerComponent:16,bitsPerPixel:64,bytesPerRow:w*8,space:NativePipeline.linear,
+                            bitmapInfo:CGBitmapInfo(rawValue:CGImageAlphaInfo.premultipliedLast.rawValue).union([.floatComponents,.byteOrder16Little]),
+                            provider:provider,decode:nil,shouldInterpolate:true,intent:.defaultIntent) else{throw nativeFailure("Cannot create HDR display bitmap")}
+                    display=image
+                }
+                let frame=LiveDisplayFrame(image:display,sdr:sdr)
+                displayCache=(key,frame);result["display"]=frame
             }
-            result["display"]=LiveDisplayFrame(image:display,sdr:sdr);result["preview_format"]=format
-            result["encode_preview"]=encode
+            result["preview_format"]=format;result["encode_preview"]=encode
         } else {
             let encoded=encode()
             if let error=encoded["encoding_error"] as? String {throw nativeFailure(error)}
