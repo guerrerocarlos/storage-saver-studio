@@ -69,7 +69,7 @@ import QuartzCore
         let oldFreeChanges=freeChanges
         let radius=imageFrame.width/2+25
         func pointer(_ degrees:Double)->CGPoint {
-            let radians=degrees*Double.pi/180
+            let radians=CGFloat(degrees)*CGFloat.pi/180
             return CGPoint(x:0.5+cos(radians)*radius/imageFrame.width,y:0.5+sin(radians)*radius/imageFrame.height)
         }
         canvas.beginDrag(at:pointer(0),shiftHeld:false)

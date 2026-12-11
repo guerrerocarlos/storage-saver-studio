@@ -724,3 +724,30 @@ HEIC encoding, HDR headroom, output dimensions, adjustment changes, and
 collision-safe paired exports. A real camera RAW and an existing editor
 sidecar were used locally to verify development and an Ultra HDR JPEG export.
 No original photos or private test outputs are included in the repository.
+
+## Optimization milestones (2026-12-11)
+
+Run `./scripts/benchmark-preview.sh` for two generated 24 MP SDR JPEGs,
+or supply two local RAW/JPEG paths to measure real sources. Five iterations,
+median/min/max in milliseconds; the worker benchmarks exclude UI drawing,
+queue delays and asynchronous compression in the live adjustment/quality
+change cases. The cold-load test includes the original comparison PNG.
+Shader initialization is warmed before measurement. Local input paths and
+photos are not stored in the repository. SHA-256 checks guard deterministic
+pixel/preview output when comparing the same inputs and settings.
+
+### Baseline (before optimization)
+
+Apple Silicon, 8 CPU cores, 16 GiB RAM, macOS 26.7.3; native Metal enabled.
+These are sample timings, not performance guarantees.
+
+| Worker operation | Synthetic JPEG median ms | Two local CR3 median ms |
+|---|---:|---:|
+| Cold load | 76.32 | 960.79 |
+| Live adjustment | 6.22 | 5.77 |
+| JPEG quality change (display only) | 3.28 | 3.45 |
+| Edited thumbnail | 13.55 | 868.61 |
+| Return to photo | 45.49 | 893.18 |
+
+RAW development dominates both thumbnail generation and returning to a
+previous image. The existing live creative-edit pipeline is already fast.
