@@ -100,3 +100,21 @@ struct ThumbnailResidencyBudget {
         return removed
     }
 }
+
+/// Temporary, display-only photo-switch imagery. Lower-quality or late
+/// completions cannot displace a better image for the selected photo.
+enum SwitchPreviewQuality:Int, Comparable {
+    case embedded=1, originalThumbnail, developedOriginal, exportedThumbnail, editedThumbnail, completedRender
+    static func <(lhs:Self,rhs:Self)->Bool {lhs.rawValue<rhs.rawValue}
+}
+struct PhotoSwitchPreview<Image> {
+    let owner:UUID
+    private(set) var image:Image?
+    private(set) var quality:SwitchPreviewQuality?
+
+    @discardableResult mutating func offer(_ image:Image,quality:SwitchPreviewQuality,owner:UUID)->Bool {
+        guard owner==self.owner,self.quality.map({quality>$0}) ?? true else{return false}
+        self.image=image;self.quality=quality
+        return true
+    }
+}

@@ -93,8 +93,9 @@ struct PreviewPresentation:Equatable {
     let hdr:Bool
     let source:UUID?
     let mode:PhotoPreviewMode
+    var provisional=false
     static func ==(a:Self,b:Self)->Bool {
-        a.image===b.image && a.reference===b.reference && a.hdr==b.hdr && a.source==b.source && a.mode==b.mode
+        a.image===b.image && a.reference===b.reference && a.hdr==b.hdr && a.source==b.source && a.mode==b.mode && a.provisional==b.provisional
     }
 }
 
@@ -111,7 +112,7 @@ final class PreviewZoomController {
         let current:PreviewPresentation?
         if let provider=presentationProvider {current=provider()} else {current=fallback}
         if let current=current {
-            view.update(image:current.image,hdr:current.hdr,reference:current.reference,source:current.source,mode:current.mode)
+            view.update(image:current.image,hdr:current.hdr,reference:current.reference,source:current.source,mode:current.mode,provisional:current.provisional)
         } else {view.clearImage()}
     }
 
@@ -162,6 +163,7 @@ final class ZoomablePreviewView:NSView {
     private var geometry=PreviewZoomGeometry()
     private var pixels=CGSize.zero
     private var source:UUID?
+    private var provisional=false
     private(set) var displayMode:PhotoPreviewMode = .adjustments
     private static let sourceFadeKey="PhotoLab.sourceFade"
     private weak var sizingReference:NSImage?
@@ -197,7 +199,7 @@ final class ZoomablePreviewView:NSView {
     }
     required init?(coder:NSCoder) {fatalError("init(coder:) has not been implemented")}
     override func hitTest(_ point:NSPoint)->NSView? {super.hitTest(point)==nil ? nil:self}
-    func update(image:NSImage,hdr:Bool,reference:NSImage,source:UUID?,mode:PhotoPreviewMode = .adjustments) {
+    func update(image:NSImage,hdr:Bool,reference:NSImage,source:UUID?,mode:PhotoPreviewMode = .adjustments,provisional:Bool=false) {
         let sourceChanged=self.source != source
         let modeChanged=displayMode != mode
         let fadeIn=sourceChanged && self.source != nil && source != nil &&
@@ -212,12 +214,18 @@ final class ZoomablePreviewView:NSView {
         }
         displayMode=mode
         let sizeChanged=sizingReference !== reference
+        let transform=(!sourceChanged && role == .live && (self.provisional || provisional) && canLink)
+            ? linkedTransform:nil
+        self.provisional=provisional
         if sizeChanged {
             if role == .reference {geometry.select(.fit)}
             sizingReference=reference
             let rep=reference.representations.filter{$0.pixelsWide>0 && $0.pixelsHigh>0}.max{a,b in a.pixelsWide*a.pixelsHigh < b.pixelsWide*b.pixelsHigh}
             let size=rep.map{CGSize(width:$0.pixelsWide,height:$0.pixelsHigh)} ?? reference.size
-            if size.width>0,size.height>0 {pixels=size}
+            if size.width>0,size.height>0 {
+                pixels=size
+                if let transform {geometry.applyLinked(transform,pixels:pixels,viewport:bounds.size,backing:backing)}
+            }
         }
         if hdr {
             if display.preferredImageDynamicRange != .high {display.preferredImageDynamicRange = .high}
@@ -242,7 +250,7 @@ final class ZoomablePreviewView:NSView {
     func clearImage() {
         display.layer?.removeAnimation(forKey:Self.sourceFadeKey)
         display.image=nil
-        source=nil;sizingReference=nil;pixels = .zero
+        source=nil;sizingReference=nil;pixels = .zero;provisional=false
         display.needsDisplay=true
         refresh()
     }
@@ -319,9 +327,10 @@ struct ZoomablePreview:NSViewRepresentable,Equatable {
     let controller:PreviewZoomController
     var mode:PhotoPreviewMode = .adjustments
     var role:PreviewPaneRole = .live
+    var provisional=false
     static func ==(lhs:Self,rhs:Self)->Bool {
         lhs.image===rhs.image && lhs.reference===rhs.reference && lhs.hdr==rhs.hdr &&
-        lhs.source==rhs.source && lhs.controller===rhs.controller && lhs.mode==rhs.mode && lhs.role==rhs.role
+        lhs.source==rhs.source && lhs.controller===rhs.controller && lhs.mode==rhs.mode && lhs.role==rhs.role && lhs.provisional==rhs.provisional
     }
     func makeNSView(context:Context)->ZoomablePreviewView {
         let view=ZoomablePreviewView(frame:.zero)
@@ -332,8 +341,8 @@ struct ZoomablePreview:NSViewRepresentable,Equatable {
     }
     func updateNSView(_ view:ZoomablePreviewView,context:Context) {
         controller.attach(view,role:role)
-        if role == .live {controller.refresh(fallback:.init(image:image,reference:reference,hdr:hdr,source:source,mode:mode))}
-        else {view.update(image:image,hdr:hdr,reference:reference,source:source,mode:mode)}
+        if role == .live {controller.refresh(fallback:.init(image:image,reference:reference,hdr:hdr,source:source,mode:mode,provisional:provisional))}
+        else {view.update(image:image,hdr:hdr,reference:reference,source:source,mode:mode,provisional:provisional)}
     }
     static func dismantleNSView(_ view:ZoomablePreviewView,coordinator:()) {view.controller?.detach(view)}
 }

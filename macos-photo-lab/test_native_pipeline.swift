@@ -385,6 +385,11 @@ import Darwin
         }
         print("Ordinary JPEG decode, neutral color, cropped preview and safe recompression verified")
         let source=tmp.appendingPathComponent("test.CR3");try Data([1]).write(to:source)
+        let fastJPEG=NativePipeline.embeddedThumbnailBitmap(jpegSource)
+        precondition(fastJPEG != nil && max(fastJPEG!.width,fastJPEG!.height)<=384)
+        precondition(NativePipeline.embeddedThumbnailBitmap(source)==nil,"Invalid RAW with no embedded preview must return without development")
+        print("Lightweight embedded/JPEG preview extraction verified")
+
         let first=try ExportPairWriter.publish(source:source,folder:tmp,stem:"test",ext:".jpg",image:Data([2]),overwrite:nil){_ in Data([3])}
         precondition(first.1.deletingLastPathComponent().resolvingSymlinksInPath().path==tmp.appendingPathComponent(".sss",isDirectory:true).resolvingSymlinksInPath().path)
         precondition(!fm.fileExists(atPath:tmp.appendingPathComponent("test.photolab.json").path))

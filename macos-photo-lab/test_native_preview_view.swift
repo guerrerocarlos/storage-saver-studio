@@ -129,6 +129,22 @@ import AppKit
         controller.detach(referenceView)
         precondition(controller.view===view && controller.referenceView==nil)
         print("Native bidirectional pan and zoom, different pixel sizes, fit shortcuts, remount alignment, incompatible aspect and owner isolation verified")
+        // A miniature displayed immediately on photo selection keeps its
+        // zoom and pan when upgraded to a full preview of the same owner.
+        let interimOwner=UUID()
+        let miniature=NSImage(size:CGSize(width:240,height:160))
+        view.update(image:miniature,hdr:false,reference:miniature,source:interimOwner,provisional:true)
+        precondition(view.displayImage===miniature && !view.hasOverflow)
+        view.zoom(by:1.5,at:CGPoint(x:270,y:210))
+        view.pan(by:CGSize(width:35,height:-12))
+        let interimFrame=view.imageFrame
+        view.update(image:image,hdr:false,reference:image,source:interimOwner,provisional:false)
+        precondition(view.displayImage===image)
+        precondition(abs(view.imageFrame.width-interimFrame.width)<0.0001 && abs(view.imageFrame.minX-interimFrame.minX)<0.0001)
+        precondition(abs(view.imageFrame.height-interimFrame.height)<0.0001 && abs(view.imageFrame.minY-interimFrame.minY)<0.0001)
+        view.update(image:next,hdr:false,reference:next,source:UUID())
+        precondition(!view.hasOverflow && view.displayImage===next)
+        print("Immediate miniature presentation, seamless full-preview upgrade and source reset verified")
         controller.presentationProvider={nil}
         controller.refresh(fallback:stale)
         precondition(view.displayImage==nil,"A cleared model cannot be replaced by a stale snapshot")

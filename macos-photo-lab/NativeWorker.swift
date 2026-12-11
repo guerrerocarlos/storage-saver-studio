@@ -183,7 +183,8 @@ enum NativePipeline {
         guard CGImageDestinationFinalize(dest) else{throw nativeFailure("Cannot encode original")}
         return output as Data
     }
-    static func thumbnailBitmap(_ url:URL,options:[String:Any])throws->CGImage {
+    /// Extract only an existing embedded preview; never wait for RAW development.
+    static func embeddedThumbnailBitmap(_ url:URL)->CGImage? {
         let source:CGImageSource?
         if isJPEGSource(url) {source=CGImageSourceCreateWithURL(url as CFURL,nil)}
         else if let embedded=try? data(url.path.withCString{pl_thumbnail($0)}) {
@@ -193,6 +194,10 @@ enum NativePipeline {
             kCGImageSourceCreateThumbnailFromImageAlways:true,kCGImageSourceCreateThumbnailWithTransform:true,
             kCGImageSourceThumbnailMaxPixelSize:384,kCGImageSourceShouldCacheImmediately:true,
             kCGImageSourceDecodeRequest:kCGImageSourceDecodeToSDR] as CFDictionary) {return image}
+        return nil
+    }
+    static func thumbnailBitmap(_ url:URL,options:[String:Any])throws->CGImage {
+        if let image=embeddedThumbnailBitmap(url) {return image}
         return try bitmap(develop(url,options:options,edge:384).0,gammaEncode:true)
     }
     static func thumbnail(_ url:URL,options:[String:Any])throws->Data {

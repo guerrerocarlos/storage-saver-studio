@@ -101,6 +101,82 @@ final class Model: ObservableObject {
         }
         return nil
     }
+    @Published private var switchPreview:PhotoSwitchPreview<NSImage>?
+    var isShowingSwitchPreview:Bool {switchPreview != nil}
+    var previewDisplayName:String {
+        if let id=switchPreview?.owner {return filmstrip.entries.first(where:{$0.id==id})?.displayName ?? name}
+        return name
+    }
+    private struct QuickPreviewRequest {
+        let owner:UUID
+        let source:URL
+        let exported:URL?
+        let encoded:Data?
+        let original:Data?
+    }
+    private let quickPreviewQueue=DispatchQueue(label:"PhotoLab.instant-photo",qos:.userInitiated)
+    private var quickPreviewPending:QuickPreviewRequest?
+    private var quickPreviewRunning=false
+
+    private func offerSwitchPreview(_ image:NSImage,quality:SwitchPreviewQuality,for owner:UUID) {
+        guard var current=switchPreview,current.offer(image,quality:quality,owner:owner) else{return}
+        switchPreview=current
+        refreshMountedPreview()
+    }
+    private func offerCachedSwitchPreview(for id:UUID) {
+        guard switchPreview?.owner==id,switchPreview?.quality != .completedRender else{return}
+        if let frame=previewCache.latest(id)?.sdrDisplay ?? previewCache.latest(id)?.display {
+            offerSwitchPreview(NSImage(cgImage:frame,size:NSSize(width:frame.width,height:frame.height)),quality:.completedRender,for:id)
+            return
+        }
+        if let thumb=filmstripThumbnails[id] {
+            if let image=thumb.preview {offerSwitchPreview(image,quality:.editedThumbnail,for:id)}
+            else if let image=thumb.exported {offerSwitchPreview(image,quality:.exportedThumbnail,for:id)}
+            else if let image=thumb.original {offerSwitchPreview(image,quality:.originalThumbnail,for:id)}
+        }
+    }
+    private func prepareSwitchPreview(_ entry:FilmstripSession<EditState>.Entry) {
+        let id=entry.id
+        guard switchPreview?.owner != id else{return}
+        switchPreview=PhotoSwitchPreview(owner:id)
+        offerCachedSwitchPreview(for:id)
+        // A new owner is authoritative immediately, even when its only
+        // current presentation is blank. Never keep the outgoing photo.
+        refreshMountedPreview()
+        let encoded=previewCache.latest(id)?.data
+        if switchPreview?.image==nil || (encoded?.isEmpty==false && switchPreview?.quality != .completedRender) {
+            quickPreviewPending=QuickPreviewRequest(owner:id,source:entry.source,
+                exported:filmstripThumbnails[id]?.exportedURL,encoded:encoded,original:previewCache.original(id)?.data)
+            startQuickPreview()
+        } else {quickPreviewPending=nil}
+    }
+    private func finishSwitchPreview(for id:UUID?) {
+        guard let id,switchPreview?.owner==id else{return}
+        switchPreview=nil;quickPreviewPending=nil
+    }
+    private func startQuickPreview() {
+        guard !quickPreviewRunning,let job=quickPreviewPending else{return}
+        quickPreviewPending=nil
+        guard switchPreview?.owner==job.owner else{return}
+        quickPreviewRunning=true
+        quickPreviewQueue.async {
+            var image:NSImage?,quality=SwitchPreviewQuality.embedded
+            if let data=job.encoded,!data.isEmpty,let cached=NSImage(data:data) {
+                image=cached;quality = .completedRender
+            } else if let url=job.exported,let exported=thumbnailImage(url:url) {
+                image=exported;quality = .exportedThumbnail
+            } else if let data=job.original,let original=NSImage(data:data) {
+                image=original;quality = .developedOriginal
+            } else if let embedded=NativePipeline.embeddedThumbnailBitmap(job.source) {
+                image=NSImage(cgImage:embedded,size:NSSize(width:embedded.width,height:embedded.height))
+            }
+            DispatchQueue.main.async {
+                self.quickPreviewRunning=false
+                if let image {self.offerSwitchPreview(image,quality:quality,for:job.owner)}
+                self.startQuickPreview()
+            }
+        }
+    }
     private var pendingFilmstripSelection:UUID? {didSet {if oldValue != pendingFilmstripSelection {markFilmstripPresentation(urgent:true)}}}
     var filmstripCenterID:UUID? {pendingFilmstripSelection ?? filmstrip.selectedID}
     private let availabilityQueue=DispatchQueue(label:"PhotoLab.source-availability",qos:.utility)
@@ -148,7 +224,7 @@ final class Model: ObservableObject {
     private var originalRunning:UUID?
     private var exportThumbnailRequests=Set<UUID>()
     private var cacheThumbnailRequests=Set<UUID>()
-    private func wantedThumbnail(_ id:UUID)->Bool {id==filmstrip.selectedID || viewportSet.contains(id)}
+    private func wantedThumbnail(_ id:UUID)->Bool {id==filmstrip.selectedID || id==pendingFilmstripSelection || viewportSet.contains(id)}
     private var thumbnailMotion:Bool {filmstripScrolling || sliderDraft != nil || staticCarouselPaused}
     private func filmstripPresentationItem(_ entry:FilmstripSession<EditState>.Entry)->FilmstripPresentationItem {
         let thumbnail=filmstripThumbnails[entry.id] ?? FilmstripThumbnail()
@@ -301,6 +377,7 @@ final class Model: ObservableObject {
         if thumbnailMotion {deferredThumbnailActions.append(action)} else {action()}
     }
     private func noteThumbnail(_ id:UUID) {
+        if switchPreview?.owner==id {offerCachedSwitchPreview(for:id)}
         thumbnailBudget.touch(id)
         if !thumbnailMotion {trimFilmstripImages()}
     }
@@ -778,6 +855,7 @@ final class Model: ObservableObject {
             filmstripThumbnails.removeValue(forKey:id)
         }
         if let pending=pendingFilmstripSelection,missing.contains(pending) {pendingFilmstripSelection=nil}
+        if let provisional=switchPreview,missing.contains(provisional.owner) {finishSwitchPreview(for:provisional.owner)}
         if activeRemoved {
             previewCache.pin(nil)
             cancelCropEditor()
@@ -894,6 +972,7 @@ final class Model: ObservableObject {
         if !preserveSelection {
             if range {filmstrip.selectRange(to:id)} else {filmstrip.selectOnly(id)}
         }
+        if id != filmstrip.selectedID || busy || !ready {prepareSwitchPreview(entry)}
         if busy {
             pendingFilmstripSelection=id == filmstrip.selectedID ? nil:id
             return
@@ -1468,6 +1547,7 @@ final class Model: ObservableObject {
     @Published private(set) var previewSelection=PhotoPreviewSelection(preferred:
         PhotoPreviewMode(rawValue:UserDefaults.standard.string(forKey:"preferredPhotoPreview") ?? "") ?? .encoded)
     var previewMode:PhotoPreviewMode {
+        if switchPreview != nil {return .adjustments}
         if showsOriginal {return .original}
         if cropEditing || draftIndicator.active {return .adjustments}
         return previewSelection.visible == .encoded && encodedPresentation != nil ? .encoded:.adjustments
@@ -1480,7 +1560,11 @@ final class Model: ObservableObject {
         return effectiveHDRDisplay ? (sliderDraftImage ?? photo):(sliderDraftSDR ?? liveSDRPhoto ?? photo)
     }
     var currentPreviewPresentation:PreviewPresentation? {
-        guard !cropEditing,let image=displayedPhoto else{return nil}
+        guard !cropEditing else{return nil}
+        if let provisional=switchPreview {
+            return provisional.image.map{.init(image:$0,reference:$0,hdr:false,source:provisional.owner,mode:.adjustments,provisional:true)}
+        }
+        guard let image=displayedPhoto else{return nil}
         let reference=comparisonPhoto != nil || previewHasCrop ? (photo ?? image):(originalPhoto ?? image)
         return .init(image:image,reference:reference,hdr:effectiveHDRDisplay && previewMode != .original,
             source:filmstrip.selectedID,mode:previewMode)
@@ -1495,7 +1579,7 @@ final class Model: ObservableObject {
         alterPreviewSelection{$0.beginAdjustment()}
     }
     func selectPreview(_ mode:PhotoPreviewMode) {
-        guard !cropEditing,filmstrip.selectedID != nil else{return}
+        guard !cropEditing,switchPreview==nil,filmstrip.selectedID != nil else{return}
         if mode == .original && originalPhoto==nil {return}
         alterPreviewSelection{$0.select(mode)}
         if mode != .original {UserDefaults.standard.set(mode.rawValue,forKey:"preferredPhotoPreview")}
@@ -1702,6 +1786,7 @@ final class Model: ObservableObject {
         comparisonPhoto=render.comparison.flatMap{NSImage(data:$0.data)}
         liveSDRPhoto=render.sdrDisplay.map{NSImage(cgImage:$0,size:NSSize(width:$0.width,height:$0.height))}
         photo=image
+        finishSwitchPreview(for:filmstrip.selectedID)
         refreshMountedPreview()
         originalBytes=render.originalBytes
         if let exported=exportTimings.last(where:{$0.key==render.key}) {
@@ -1862,6 +1947,7 @@ final class Model: ObservableObject {
     }
     private func load(_ url: URL) {
         guard !busy else {return}
+        if let entry=filmstrip.entries.first(where:{$0.id==filmstrip.selectedID}) {prepareSwitchPreview(entry)}
         previewCache.pin(filmstrip.selectedID)
         cancelCropEditor()
         clearSliderDraft();invalidateEstimate();previewGate.invalidateSource(); loaded = false; ready = false
@@ -1878,6 +1964,7 @@ final class Model: ObservableObject {
         if let itemID=filmstrip.selectedID,let original=previewCache.original(itemID),
            let neutral=NSImage(data:original.data) {
             originalPhoto=neutral;sourceURL=url
+            if let id=filmstrip.selectedID {offerSwitchPreview(neutral,quality:.developedOriginal,for:id)}
             rawWidth=original.width;rawHeight=original.height
             ready=true;loaded=true;busy=false
             UserDefaults.standard.set(url.path,forKey:"lastRaw")
@@ -1915,6 +2002,7 @@ final class Model: ObservableObject {
                 DispatchQueue.main.async {
                     self.loaded = true; self.ready = true; self.busy = false
                     self.originalPhoto=original
+                    if let itemID,let original {self.offerSwitchPreview(original,quality:.developedOriginal,for:itemID)}
                     if let itemID=itemID,let data=originalData {
                         self.previewCache.storeOriginal(.init(data:data,width:response["width"] as? Int ?? 0,height:response["height"] as? Int ?? 0),for:itemID)
                         if let thumb=thumb {self.filmstripThumbnails[itemID,default:FilmstripThumbnail()].original=thumb;self.noteThumbnail(itemID)}
@@ -2150,6 +2238,7 @@ final class Model: ObservableObject {
         let sdr=result.frame.sdr
         liveSDRPhoto=NSImage(cgImage:sdr,size:NSSize(width:sdr.width,height:sdr.height))
         photo=result.image
+        finishSwitchPreview(for:result.itemID)
         if !showsReferenceComparison {refreshMountedPreview()}
         guard final else{return}
         if let id=result.itemID {
@@ -3425,7 +3514,7 @@ struct ContentView: View {
     private var referenceOwnerMatches:Bool {referencePhoto.activeOwner != nil && referencePhoto.activeOwner==m.filmstrip.selectedID}
     private var referenceIsCurrent:Bool {referenceOwnerMatches}
     private var showsReference:Bool {
-        referenceOwnerMatches && m.referenceVisible(for:m.filmstrip.selectedID) && !m.cropEditing && !m.imageFullscreen
+        referenceOwnerMatches && m.filmstripCenterID==m.filmstrip.selectedID && m.referenceVisible(for:m.filmstrip.selectedID) && !m.cropEditing && !m.imageFullscreen
     }
 
     private func handleLiveViewerDrop(_ urls:[URL],location:CGPoint,width:CGFloat)->Bool {
@@ -3508,9 +3597,9 @@ struct ContentView: View {
                         }
                     }
                 } else if let presentation=presentation {
-                    ZoomablePreview(image:presentation.image,reference:presentation.reference,hdr:presentation.hdr,source:presentation.source,controller:m.previewZoom,mode:presentation.mode)
+                    ZoomablePreview(image:presentation.image,reference:presentation.reference,hdr:presentation.hdr,source:presentation.source,controller:m.previewZoom,mode:presentation.mode,provisional:presentation.provisional)
                         .equatable()
-                        .accessibilityLabel(m.previewMode == .original ? "Original photo preview":m.previewMode == .encoded ? "Encoded file preview":"Adjustments preview")
+                        .accessibilityLabel(presentation.provisional ? "Temporary photo preview":m.previewMode == .original ? "Original photo preview":m.previewMode == .encoded ? "Encoded file preview":"Adjustments preview")
                 } else {
                     VStack(spacing:12) {
                         Image(systemName:"photo.on.rectangle.angled").font(.system(size:40))
@@ -3534,7 +3623,7 @@ struct ContentView: View {
                     }
                     editedImagePane(presentation)
                         .overlay {
-                            if m.showsReferenceComparison && referenceIsCurrent && !showsReference && !m.cropEditing && referencePhoto.photo != nil {
+                            if m.showsReferenceComparison && referenceIsCurrent && m.filmstripCenterID==m.filmstrip.selectedID && !showsReference && !m.cropEditing && referencePhoto.photo != nil {
                                 referencePane.allowsHitTesting(false)
                             }
                         }
@@ -3613,22 +3702,25 @@ private struct PreviewFooterBar:View {
                 .contentShape(Capsule())
         }.buttonStyle(.plain).focusEffectDisabled().pointingCursor()
          .accessibilityAddTraits(selected ? .isSelected:[])
-         .disabled(!enabled || m.cropEditing)
+         .disabled(!enabled || m.cropEditing || m.isShowingSwitchPreview)
     }
     var originalFileSummary:some View {
-        let original=URL(fileURLWithPath:m.name).pathExtension.uppercased()
-        return previewPill(.original,enabled:m.originalPhoto != nil) {
+        let name=m.previewDisplayName
+        let original=URL(fileURLWithPath:name).pathExtension.uppercased()
+        return previewPill(.original,enabled:m.originalPhoto != nil && !m.isShowingSwitchPreview) {
             HStack(spacing:4) {
-                if m.originalBytes>0 {
+                if m.isShowingSwitchPreview {
+                    Text(name).truncationMode(.middle)
+                } else if m.originalBytes>0 {
                     Label("Original:",systemImage:"space").fixedSize(horizontal:true,vertical:false)
-                    Text(m.name).truncationMode(.middle)
+                    Text(name).truncationMode(.middle)
                     Text("· \(original.isEmpty ? "RAW":original) · \(byteLabel(m.originalBytes))").fixedSize(horizontal:true,vertical:false)
                 } else {Text("Original —")}
             }.lineLimit(1).minimumScaleFactor(0.75)
-        }.help("Click to view the original. Hold Space or Eye for a temporary comparison. "+m.name)
+        }.help("Click to view the original. Hold Space or Eye for a temporary comparison. "+name)
     }
     var outputFileSummary:some View {
-        let output=m.outputSizes[m.sizeFormat] ?? 0
+        let output=m.isShowingSwitchPreview ? 0:(m.outputSizes[m.sizeFormat] ?? 0)
         let label=output>0 ? "\(outputFormatLabel) \((m.sizesExact && !draftIndicator.active) ? "":"≈ ")\(byteLabel(output))" : "\(outputFormatLabel) —"
         let sizeHelp=(m.sizesExact && !draftIndicator.active) ? "Measured output file size":"Estimated output file size"
         return HStack(spacing:6) {
@@ -3639,7 +3731,7 @@ private struct PreviewFooterBar:View {
              .contextMenu {
                  if let url=m.lastOutput {Button("Open Last Export Folder"){NSWorkspace.shared.open(url)}}
              }
-            let rendering=m.sizesPending || m.exporting || draftIndicator.active
+            let rendering=m.busy || m.sizesPending || m.exporting || draftIndicator.active
             Circle().fill(rendering ? Color.red:Color.green).frame(width:10,height:10)
                 .accessibilityLabel(rendering ? "Rendering":"Idle")
         }
