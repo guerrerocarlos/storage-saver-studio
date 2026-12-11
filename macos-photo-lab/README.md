@@ -329,3 +329,7 @@ of the SDR base.
 Neutral RAW comparison reuses matching development samples without changing
 the active RAW edit. JPEG source metadata and gain-map calibration are
 reused within preview loads and exports without altering color or metadata.
+
+Large filmstrips use indexed photo and source lookup for bulk imports and
+viewport demand. Undo restores removed photos relative to surviving neighbors
+in one pass, preserving independently inserted virtual copies and edits.

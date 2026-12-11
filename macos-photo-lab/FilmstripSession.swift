@@ -95,6 +95,15 @@ struct FilmstripSession<State:Equatable> {
     private(set) var selectedID:UUID?
     private(set) var selectedIDs:Set<UUID>=[]
     private var selectionAnchor:UUID?
+    // Structure changes update these indexes; edits and thumbnail events
+    // leave them untouched.
+    private var indices:[UUID:Int]=[:]
+    private var sourceIDs:[SourceIdentity:UUID]=[:]
+    func entry(id:UUID?)->Entry? {id.flatMap{indices[$0]}.map{entries[$0]}}
+    private mutating func rebuildIndices() {
+        indices=Dictionary(uniqueKeysWithValues:entries.enumerated().map{($0.element.id,$0.offset)})
+        sourceIDs=Dictionary(uniqueKeysWithValues:entries.map{(SourceIdentity($0),$0.id)})
+    }
 
     private struct SourceIdentity:Hashable {
         let source:URL
@@ -112,6 +121,7 @@ struct FilmstripSession<State:Equatable> {
             entry.reference?.visible=visible
             return entry
         }
+        rebuildIndices()
         selectedID=nil;selectedIDs=[];selectionAnchor=nil
     }
 
@@ -121,14 +131,16 @@ struct FilmstripSession<State:Equatable> {
         appendVariants(urls.map{($0,nil)},initialState:initialState)
     }
     mutating func appendVariants(_ variants:[(source:URL,virtualCopy:VirtualPhotoCopy?)],initialState:State)->(ids:[UUID],added:[Entry]) {
-        var ids:[UUID]=[],added:[Entry]=[]
+        var ids:[UUID]=[],added:[Entry]=[],seen=Set<UUID>()
         for variant in variants {
-            let source=variant.source.standardizedFileURL
-            if let existing=entries.first(where:{SourceIdentity($0)==SourceIdentity(source,variant.virtualCopy)}) {
-                if !ids.contains(existing.id) {ids.append(existing.id)}
+            let key=SourceIdentity(variant.source,variant.virtualCopy)
+            if let existing=sourceIDs[key] {
+                if seen.insert(existing).inserted {ids.append(existing)}
             } else {
-                let entry=Entry(id:UUID(),source:source,state:initialState,virtualCopy:variant.virtualCopy)
-                entries.append(entry);added.append(entry);ids.append(entry.id)
+                let entry=Entry(id:UUID(),source:key.source,state:initialState,virtualCopy:variant.virtualCopy)
+                indices[entry.id]=entries.count;sourceIDs[key]=entry.id
+                entries.append(entry);added.append(entry)
+                seen.insert(entry.id);ids.append(entry.id)
             }
         }
         return (ids,added)
@@ -145,11 +157,12 @@ struct FilmstripSession<State:Equatable> {
             pairs.append((entry,copy))
             return [entry,copy]
         }
+        rebuildIndices()
         return pairs
     }
 
     @discardableResult mutating func setReference(_ reference:PhotoReference?,for id:UUID)->Bool {
-        guard let index=entries.firstIndex(where:{$0.id==id}) else{return false}
+        guard let index=indices[id] else{return false}
         var link=reference
         // Attaching/replacing a file is independent of the user's pane choice.
         link?.visible=entries[index].showsReference
@@ -158,7 +171,7 @@ struct FilmstripSession<State:Equatable> {
         return true
     }
     @discardableResult mutating func setReferenceVisibility(_ visible:Bool,for id:UUID)->Bool {
-        guard let index=entries.firstIndex(where:{$0.id==id}),
+        guard let index=indices[id],
               entries[index].referencePaneEnabled != visible else{return false}
         entries[index].referencePaneEnabled=visible
         entries[index].reference?.visible=visible
@@ -167,7 +180,7 @@ struct FilmstripSession<State:Equatable> {
 
     /// Explicitly imported settings must not be overwritten by first-open inheritance.
     mutating func applyImportedState(_ state:State,to id:UUID,at time:TimeInterval) {
-        guard let index=entries.firstIndex(where:{$0.id==id}) else{return}
+        guard let index=indices[id] else{return}
         if entries[index].opened {
             entries[index].history.record(entries[index].state,after:state,at:time,tracking:false)
             entries[index].history.boundary()
@@ -179,7 +192,7 @@ struct FilmstripSession<State:Equatable> {
     /// Remove a legacy queue record only after its actual RAW was recovered.
     mutating func removeInactive(_ id:UUID) {
         guard id != selectedID else{return}
-        entries.removeAll{$0.id==id}
+        if let index=indices[id] {entries.remove(at:index);rebuildIndices()}
         selectedIDs.remove(id)
         if selectionAnchor==id {selectionAnchor=selectedID}
     }
@@ -208,37 +221,50 @@ struct FilmstripSession<State:Equatable> {
     /// neighbors. Keep the current active ID until the model switches photos,
     /// so the surviving photo's latest edit history is saved correctly.
     @discardableResult mutating func restoreRemoval(_ removal:Removal,available:Set<UUID>)->(restored:Set<UUID>,preferred:UUID?) {
-        var restored=Set<UUID>()
-        var identities=Set(entries.map{SourceIdentity($0)})
-        var byID=Dictionary(uniqueKeysWithValues:entries.map{($0.id,$0)})
+        var restored:[UUID:Entry]=[:]
+        var identities=Set(sourceIDs.keys)
         for entry in removal.entries where available.contains(entry.id) {
-            guard byID[entry.id]==nil,identities.insert(SourceIdentity(entry)).inserted else{continue}
-            byID[entry.id]=entry;restored.insert(entry.id)
-        }
-        // Reinsert restored entries relative to surviving old neighbors,
-        // preserving any new virtual copies inserted since the removal.
-        for (index,id) in removal.order.enumerated() where restored.contains(id) {
-            guard let entry=byID[id] else{continue}
-            let following=removal.order.dropFirst(index+1).compactMap{next in entries.firstIndex(where:{$0.id==next})}.first
-            let preceding=removal.order.prefix(index).reversed().compactMap{previous in entries.firstIndex(where:{$0.id==previous})}.first
-            entries.insert(entry,at:following ?? preceding.map{$0+1} ?? 0)
+            guard indices[entry.id]==nil,identities.insert(SourceIdentity(entry)).inserted else{continue}
+            restored[entry.id]=entry
         }
         guard !restored.isEmpty else{return ([],nil)}
-        let present=Set(entries.map(\.id))
+        // A run of restored entries goes just before the next surviving
+        // old entry. A trailing run goes after the last surviving old
+        // entry (not after any newly inserted copies). Rebuild once rather
+        // than searching and inserting into the array for every deletion.
+        var before:[UUID:[Entry]]=[:],pending:[Entry]=[]
+        var lastSurvivor:UUID?
+        for id in removal.order {
+            if let entry=restored[id] {pending.append(entry)}
+            else if indices[id] != nil {
+                if !pending.isEmpty {before[id]=pending;pending=[]}
+                lastSurvivor=id
+            }
+        }
+        var ordered:[Entry]=[]
+        ordered.reserveCapacity(entries.count+restored.count)
+        if lastSurvivor==nil {ordered.append(contentsOf:pending)}
+        for entry in entries {
+            if let inserted=before[entry.id] {ordered.append(contentsOf:inserted)}
+            ordered.append(entry)
+            if entry.id==lastSurvivor {ordered.append(contentsOf:pending)}
+        }
+        entries=ordered;rebuildIndices()
+        let present=Set(indices.keys),restoredIDs=Set(restored.keys)
         selectedIDs=removal.selection.intersection(present)
-        if selectedIDs.isEmpty {selectedIDs=restored}
+        if selectedIDs.isEmpty {selectedIDs=restoredIDs}
         let preferred=removal.active.flatMap{present.contains($0) ? $0:nil} ??
-            entries.first(where:{restored.contains($0.id)})?.id
+            entries.first(where:{restoredIDs.contains($0.id)})?.id
         selectionAnchor=removal.anchor.flatMap{present.contains($0) ? $0:nil} ?? preferred
-        return (restored,preferred)
+        return (restoredIDs,preferred)
     }
 
     /// Removes references only; if the active source disappears, suggest its nearest surviving neighbor.
     mutating func remove(_ ids:Set<UUID>)->UUID? {
-        let activeIndex=entries.firstIndex(where:{$0.id==selectedID})
+        let activeIndex=selectedID.flatMap{indices[$0]}
         let activeRemoved=selectedID.map{ids.contains($0)} ?? false
         let nextIndex=activeIndex.map{index in entries.prefix(index).filter{!ids.contains($0.id)}.count}
-        entries.removeAll{ids.contains($0.id)}
+        entries.removeAll{ids.contains($0.id)};rebuildIndices()
         selectedIDs.subtract(ids)
         if activeRemoved {selectedID=nil}
         if let anchor=selectionAnchor,ids.contains(anchor) {selectionAnchor=selectedID}
@@ -247,13 +273,13 @@ struct FilmstripSession<State:Equatable> {
     }
 
     mutating func selectOnly(_ id:UUID) {
-        if entries.contains(where:{$0.id==id}) {selectedIDs=[id];selectionAnchor=id}
+        if indices[id] != nil {selectedIDs=[id];selectionAnchor=id}
     }
     mutating func selectAll() {selectedIDs=Set(entries.map(\.id))}
     /// Add or remove a noncontiguous selection. Keep one selected photo
     /// while editing, and return the photo that should be active.
     mutating func toggleSelection(_ id:UUID,active:UUID?)->UUID? {
-        guard entries.contains(where:{$0.id==id}) else{return active}
+        guard indices[id] != nil else{return active}
         if selectedIDs.contains(id) {
             guard selectedIDs.count>1 else{return id}
             selectedIDs.remove(id)
@@ -279,14 +305,14 @@ struct FilmstripSession<State:Equatable> {
     }
     func neighbor(from id:UUID?,direction:Int)->UUID? {
         guard !entries.isEmpty,direction != 0 else{return nil}
-        guard let index=entries.firstIndex(where:{$0.id==id}) else{return entries.first?.id}
+        guard let index=id.flatMap({indices[$0]}) else{return entries.first?.id}
         let next=index+(direction<0 ? -1:1)
         return entries.indices.contains(next) ? entries[next].id:nil
     }
     mutating func selectRange(to id:UUID) {
-        guard let end=entries.firstIndex(where:{$0.id==id}) else{return}
+        guard let end=indices[id] else{return}
         let anchor=selectionAnchor ?? selectedID ?? id
-        guard let start=entries.firstIndex(where:{$0.id==anchor}) else{selectOnly(id);return}
+        guard let start=indices[anchor] else{selectOnly(id);return}
         selectionAnchor=anchor
         selectedIDs=Set(entries[min(start,end)...max(start,end)].map(\.id))
     }
@@ -296,7 +322,7 @@ struct FilmstripSession<State:Equatable> {
         let id=preferredID.flatMap{selectedIDs.contains($0) ? $0:nil}
             ?? selectedID.flatMap{selectedIDs.contains($0) ? $0:nil}
             ?? entries.first(where:{selectedIDs.contains($0.id)})?.id
-        guard let entry=entries.first(where:{$0.id==id}) else{return nil}
+        guard let entry=self.entry(id:id) else{return nil}
         return (entry,entry.id==selectedID || !entry.opened ? activeState:entry.state)
     }
 
@@ -325,8 +351,8 @@ struct FilmstripSession<State:Equatable> {
     }
 
     mutating func select(_ id:UUID,storing state:State,history:EditHistory<State>)->Entry? {
-        guard id != selectedID,let target=entries.firstIndex(where:{$0.id==id}) else{return nil}
-        if let previous=entries.firstIndex(where:{$0.id==selectedID}) {
+        guard id != selectedID,let target=indices[id] else{return nil}
+        if let previous=selectedID.flatMap({indices[$0]}) {
             entries[previous].state=state
             var savedHistory=history
             savedHistory.boundary()

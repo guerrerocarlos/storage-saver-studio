@@ -104,7 +104,7 @@ final class Model: ObservableObject {
     @Published private var switchPreview:PhotoSwitchPreview<NSImage>?
     var isShowingSwitchPreview:Bool {switchPreview != nil}
     var previewDisplayName:String {
-        if let id=switchPreview?.owner {return filmstrip.entries.first(where:{$0.id==id})?.displayName ?? name}
+        if let id=switchPreview?.owner {return filmstrip.entry(id:id)?.displayName ?? name}
         return name
     }
     private struct QuickPreviewRequest {
@@ -352,10 +352,9 @@ final class Model: ObservableObject {
         // remains resident even if all of a photo's decoded images are evicted.
         let ids=([filmstrip.selectedID].compactMap{$0}+viewportIDs)
         for id in ids.reversed() {thumbnailBudget.touch(id)}
-        let entries=Dictionary(uniqueKeysWithValues:filmstrip.entries.map{($0.id,$0)})
         var seen=Set<UUID>()
         for id in ids where seen.insert(id).inserted {
-            guard let entry=entries[id] else{continue}
+            guard let entry=filmstrip.entry(id:id) else{continue}
             let thumb=filmstripThumbnails[id] ?? FilmstripThumbnail()
             if entry.id != filmstrip.selectedID && entry.opened &&
                 (thumb.preview==nil || thumb.renderState.phase != .complete) &&
@@ -446,7 +445,7 @@ final class Model: ObservableObject {
                     let original=raster?.original.flatMap{FilmstripThumbnailImage.make($0)}
                     DispatchQueue.main.async {
                         self.backgroundThumbnailResult {
-                            if self.filmstrip.entries.contains(where:{$0.id==id}),
+                            if self.filmstrip.entry(id:id) != nil,
                                self.filmstripThumbnails[id]?.renderState.revision==job.revision {
                                 var value=self.filmstripThumbnails[id] ?? FilmstripThumbnail()
                                 if let thumb=thumb,self.wantedThumbnail(id) {
@@ -466,7 +465,7 @@ final class Model: ObservableObject {
                     self.backgroundPreviewWorker=nil
                     DispatchQueue.main.async {
                         self.backgroundThumbnailResult {
-                            if self.filmstrip.entries.contains(where:{$0.id==id}),self.filmstripThumbnails[id]?.renderState.revision==job.revision {
+                            if self.filmstrip.entry(id:id) != nil,self.filmstripThumbnails[id]?.renderState.revision==job.revision {
                                 self.filmstripThumbnails[id,default:FilmstripThumbnail()].renderState.failed(job.revision)
                             }
                             self.backgroundRendering=false;self.backgroundActiveID=nil
@@ -578,7 +577,7 @@ final class Model: ObservableObject {
                 } catch {self.thumbnailWorker=nil}
                 DispatchQueue.main.async {
                     self.backgroundThumbnailResult {
-                        if self.filmstrip.entries.contains(where:{$0.id==id}),self.wantedThumbnail(id),
+                        if self.filmstrip.entry(id:id) != nil,self.wantedThumbnail(id),
                            self.filmstripThumbnails[id]?.original==nil,let picture=picture {
                             var value=self.filmstripThumbnails[id] ?? FilmstripThumbnail()
                             value.original=picture;value.rememberAspect();self.filmstripThumbnails[id]=value
@@ -748,7 +747,7 @@ final class Model: ObservableObject {
             filmstripThumbnails.removeValue(forKey:legacy.id)
         }
         for entry in result.added where entry.id != filmstrip.selectedID {queueOriginalThumbnail(entry)}
-        if let firstEntry=filmstrip.entries.first(where:{$0.id==first}),
+        if let firstEntry=filmstrip.entry(id:first),
            let selected=items.first(where:{$0.source.standardizedFileURL==firstEntry.source && $0.imported?.sidecar.virtualCopy?.id==firstEntry.virtualCopy?.id})?.imported {
             lastJPEG=selected.image;lastOutput=selected.image.deletingLastPathComponent()
         }
@@ -933,10 +932,10 @@ final class Model: ObservableObject {
         persistSettings()
     }
     func reference(for id:UUID?)->PhotoReference? {
-        filmstrip.entries.first(where:{$0.id==id})?.reference
+        filmstrip.entry(id:id)?.reference
     }
     func referenceVisible(for id:UUID?)->Bool {
-        filmstrip.entries.first(where:{$0.id==id})?.showsReference ?? false
+        filmstrip.entry(id:id)?.showsReference ?? false
     }
     func setReferenceVisibility(_ visible:Bool,for id:UUID) {
         if filmstrip.setReferenceVisibility(visible,for:id) {persistSettings()}
@@ -967,7 +966,7 @@ final class Model: ObservableObject {
     }
     func selectFilmstrip(_ id:UUID,preserveSelection:Bool=false,range:Bool=false) {
         flushScrollAdjustment?();finishSliderDraft()
-        guard let entry=filmstrip.entries.first(where:{$0.id==id}) else{return}
+        guard let entry=filmstrip.entry(id:id) else{return}
         if !FileManager.default.fileExists(atPath:entry.source.path) {removeCarouselPhotos([id]);return}
         if !preserveSelection {
             if range {filmstrip.selectRange(to:id)} else {filmstrip.selectOnly(id)}
@@ -979,13 +978,13 @@ final class Model: ObservableObject {
         }
         pendingFilmstripSelection=nil
         if id==filmstrip.selectedID {
-            if !ready,let entry=filmstrip.entries.first(where:{$0.id==id}) {load(entry.source)}
+            if !ready,let entry=filmstrip.entry(id:id) {load(entry.source)}
             return
         }
         let previous=filmstrip.selectedID
         let before=editState
         guard let entry=filmstrip.select(id,storing:before,history:history) else{return}
-        if let previous=previous,let old=filmstrip.entries.first(where:{$0.id==previous}),
+        if let previous=previous,let old=filmstrip.entry(id:previous),
            filmstripThumbnails[previous]?.renderState.phase != .complete {
             queueBackgroundPreview(old,state:before)
         }
@@ -1662,7 +1661,7 @@ final class Model: ObservableObject {
         focusObservers.removeAll()
         cancelComparison()
     }
-    var sourceIsJPEG:Bool {filmstrip.selectedID.flatMap{id in filmstrip.entries.first(where:{$0.id==id})}.map{NativePipeline.isJPEGSource($0.source)} ?? false}
+    var sourceIsJPEG:Bool {filmstrip.selectedID.flatMap{id in filmstrip.entry(id:id)}.map{NativePipeline.isJPEGSource($0.source)} ?? false}
     @Published var name = "No photo selected"
     private var previewWarning:(owner:UUID?,message:String)?
     private var status = "Drop a photo to start" {
@@ -1755,7 +1754,7 @@ final class Model: ObservableObject {
             DispatchQueue.main.async {
                 self.backgroundThumbnailResult {
                     self.cacheThumbnailRequests.remove(id)
-                    guard let thumb=thumb,self.wantedThumbnail(id),self.filmstrip.entries.contains(where:{$0.id==id}),
+                    guard let thumb=thumb,self.wantedThumbnail(id),self.filmstrip.entry(id:id) != nil,
                           self.previewCache.latest(id)?.key==render.key,self.filmstripThumbnails[id]?.preview==nil else{return}
                     var value=self.filmstripThumbnails[id] ?? FilmstripThumbnail()
                     value.preview=thumb;value.rememberAspect();self.filmstripThumbnails[id]=value
@@ -1947,11 +1946,11 @@ final class Model: ObservableObject {
     }
     private func load(_ url: URL) {
         guard !busy else {return}
-        if let entry=filmstrip.entries.first(where:{$0.id==filmstrip.selectedID}) {prepareSwitchPreview(entry)}
+        if let entry=filmstrip.entry(id:filmstrip.selectedID) {prepareSwitchPreview(entry)}
         previewCache.pin(filmstrip.selectedID)
         cancelCropEditor()
         clearSliderDraft();invalidateEstimate();previewGate.invalidateSource(); loaded = false; ready = false
-        busy = true; status = NativePipeline.isJPEGSource(url) ? "Decoding JPEG…":"Developing RAW…"; name = filmstrip.entries.first(where:{$0.id==filmstrip.selectedID})?.displayName ?? url.lastPathComponent
+        busy = true; status = NativePipeline.isJPEGSource(url) ? "Decoding JPEG…":"Developing RAW…"; name = filmstrip.entry(id:filmstrip.selectedID)?.displayName ?? url.lastPathComponent
         let cachedThumbnail=filmstrip.selectedID.flatMap{filmstripThumbnails[$0]}
         liveSDRPhoto=nil
         encodedPresentation=nil

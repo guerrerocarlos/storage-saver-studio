@@ -112,6 +112,23 @@ import Foundation
         let readded=undoSession.append([b],initialState:5).ids[0]
         let skipped=undoSession.restoreRemoval(removed,available:[bb])
         precondition(skipped.restored.isEmpty && undoSession.entries.contains(where:{$0.id==readded}))
+        // Restoring separated runs respects surviving neighbors and does
+        // not displace copies inserted next to them in the meantime.
+        var interleaved=FilmstripSession<Int>()
+        let five=(0..<5).map{URL(fileURLWithPath:"/tmp/interleaved-\($0).CR3")}
+        let interleavedIDs=interleaved.append(five,initialState:1).ids
+        let missing:Set<UUID>=[interleavedIDs[0],interleavedIDs[2],interleavedIDs[4]]
+        let runs=interleaved.captureRemoval(missing,activeState:1,activeHistory:EditHistory<Int>())!
+        _=interleaved.remove(missing)
+        precondition(missing.allSatisfy{interleaved.entry(id:$0)==nil})
+        interleaved.selectAll()
+        let inserted=interleaved.duplicateSelected(activeState:1).map{ $0.copy.id }
+        precondition(interleaved.restoreRemoval(runs,available:missing).restored==missing)
+        precondition(interleaved.entries.map(\.id)==[interleavedIDs[0],interleavedIDs[1],inserted[0],interleavedIDs[2],interleavedIDs[3],interleavedIDs[4],inserted[1]])
+        precondition(interleaved.entry(id:interleavedIDs[2])?.source==five[2].standardizedFileURL)
+        precondition(interleaved.neighbor(from:interleavedIDs[2],direction:-1)==inserted[0])
+        let repeated=interleaved.append([five[0],five[2],five[0]],initialState:99)
+        precondition(repeated.ids==[interleavedIDs[0],interleavedIDs[2]] && repeated.added.isEmpty)
         // Virtual copies share the source file but never its edit state,
         // history, review mark or persisted identity.
         var variants=FilmstripSession<Int>()

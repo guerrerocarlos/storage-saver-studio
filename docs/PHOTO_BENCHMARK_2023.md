@@ -836,3 +836,23 @@ with changed RAW EV and neutral original requested. Run the JPEG workload
 with `./scripts/benchmark-preview.sh --hdr-fixtures` (two synthetic
 3840×2560 Ultra HDR JPEGs). All before/after preview and original SHA-256
 digests match within each workload.
+
+### Milestone 5 — indexed filmstrip and linear-time removal restore
+
+The session indexes UUIDs and standardized source/copy identities instead
+of rescanning all entries on import or viewport demand. Undo reconstructs the
+order once, placing restored runs relative to old neighbors without moving
+new virtual copies or imported rows.
+
+`./scripts/benchmark-filmstrip.sh` measures the in-memory model only, with
+500 synthetic entries and five runs. It excludes file I/O, AppKit drawing and
+thumbnail generation.
+
+| Operation | Before ms | After ms |
+|---|---:|---:|
+| Append 500 distinct sources | 476.38 | 2.76 |
+| Resolve 400 twelve-photo viewports | 59.21 | 3.05 |
+| Undo removal of 100 interleaved entries | 3323.98 | 3.60 |
+
+The AppKit regression still checks viewport virtualization at 500 items,
+native scroll delivery, hover behavior and stable presentation during motion.
