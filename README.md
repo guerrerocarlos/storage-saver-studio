@@ -115,21 +115,19 @@ The defaults file may also contain compact clipboard settings or a full
 editor snapshot. Existing `.photolab/` folders and `.photolab.json`
 sidecars remain readable and are not modified.
 
-Batch pipelines may also place a versioned mapping in the **output** folder’s
-`.sss/default.sss.json`: `sss_folder_defaults_version: 1`, absolute
-`original_folder`, compiled `pipeline_preset`, and an `originals` object keyed
-by complete output filename. Each entry contains a relative `source` path and
-may contain its original byte count, recipe hash and exact `auto_exposure`
-metering receipt. Optional `recipes` keyed by hash preserve differing historic
-recipes. Dropping/opening a mapped output reopens the exact original,
-restores the compiled settings and recorded creative EV, and attaches the
-existing output as its visible reference. Specific photo sidecars take
-precedence. An unmapped JPEG remains an ordinary JPEG; missing originals
-prompt instead of silently guessing another same-named file. CLI-only
-sidecars with a compiled recipe and metering receipt also reopen.
-The full native editor and a pinned Light encoder may render differently at
-pixel/metadata level; keep the actual output as the reference and use the
-recorded pinned renderer/recipe for exact reproduction.
+A batch-generated output folder can contain a single immutable
+`.sss/default.sss.json` with `sss_folder_defaults_version: 1`,
+`original_folder` (the absolute Default Origin directory), and
+`pipeline_preset` (the shared compiled recipe). Open or drop `AAA.jpg`
+to find a unique compatible `AAA.*` directly in that origin directory,
+case-insensitively. A RAW recipe selects RAWs rather than paired JPEGs.
+Missing or ambiguous matches are explicit errors; no recursive search.
+The existing output becomes the comparison reference and creative auto
+exposure is measured again from the original using the shared recipe.
+No per-image entry or update to the default is required. Specific sidecars
+still take precedence, and legacy folder defaults with an explicit
+`originals` mapping remain readable. The CLI accepts the same recipe via
+`--preset`; native and Light engines can differ in pixels or metadata.
 
 The CLI uses each source folder's default when `--preset` is omitted:
 

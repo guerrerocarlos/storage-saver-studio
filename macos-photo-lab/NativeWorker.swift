@@ -103,6 +103,19 @@ enum NativePipeline {
         guard pl_auto_exposure(pixels.pointer,&ev,&median,&peak)==1 else{throw bridgeFailure()}
         return (exposureEV(median:median,peak:peak,target:target,highlightCeiling:highlightCeiling),median,peak)
     }
+    /// Same full-development, fixed-size creative meter used by CLI export.
+    /// Called off the main thread when opening a stem-matched batch output.
+    static func reopenMeter(_ source:URL,preset:[String:Any])throws->[String:Any] {
+        let auto=dictionary(preset,"auto_exposure"),options=dictionary(preset,"raw_options")
+        let target=number(auto,"target",0.0325),ceiling=number(auto,"highlightCeiling",1.2)
+        guard !isJPEGSource(source),target.isFinite,ceiling.isFinite,(0.005...0.25).contains(target),(0.8...1.5).contains(ceiling),
+              auto["raw"] as? Bool==false,auto["creative"] as? Bool==true else{throw nativeFailure("Invalid adaptive recipe")}
+        pl_set_cpu_budget(1);defer{pl_set_cpu_budget(0)}
+        let full=try develop(source,options:options,edge:0).0
+        let (w,h)=fit(full.width,full.height,boxWidth:768,boxHeight:768)
+        let m=try autoExposure(full.resized(w,h),target:target,highlightCeiling:ceiling)
+        return ["creative_ev":m.ev,"raw_ev":number(options,"raw_ev",0),"creative_median":m.median,"creative_peak":m.peak]
+    }
     static func exposureEV(median:Double,peak:Double,target:Double,highlightCeiling:Double=0.98)->Double {
         guard peak>=0.005,median.isFinite,peak.isFinite,target.isFinite,highlightCeiling.isFinite else{return 0}
         let desired=log2(min(0.25,max(0.005,target))/max(median,0.001))

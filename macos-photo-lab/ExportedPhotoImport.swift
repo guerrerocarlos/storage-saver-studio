@@ -47,8 +47,9 @@ struct ExportedPhotoImport {
     static func folderDocument(for image:URL)->[String:Any]? {
         let url=FolderPhotoDefaults.url(for:image)
         guard let data=try? Data(contentsOf:url),let doc=(try? JSONSerialization.jsonObject(with:data)) as? [String:Any],
-              doc["sss_folder_defaults_version"] as? Int==1,
-              let entries=doc["originals"] as? [String:Any],entries[image.lastPathComponent] is [String:Any] else{return nil}
+              let folder=doc["original_folder"] as? String,folder.hasPrefix("/"),
+              doc["pipeline_preset"] is [String:Any] else{return nil}
+        if let entries=doc["originals"] as? [String:Any],entries[image.lastPathComponent] == nil {return nil}
         return doc
     }
     private static func mappedRecipe(_ doc:[String:Any],entry:[String:Any])->[String:Any]? {
@@ -61,7 +62,26 @@ struct ExportedPhotoImport {
     static func hasAssociation(for image:URL)->Bool {
         matchingSidecar(for:image) != nil || folderDocument(for:image) != nil
     }
-    init(image:URL) throws {
+    /// Resolve only direct same-stem originals; a RAW recipe excludes JPEG
+    /// companions. Two compatible matches are ambiguous, never guessed.
+    static func stemSource(image:URL,folder:URL,rawOnly:Bool)throws->URL {
+        let stem=image.deletingPathExtension().lastPathComponent
+        let raws:Set<String>=["cr2","cr3","dng","nef","nrw","arw","raf","orf","rw2","pef","srw","gpr"]
+        let formats=rawOnly ? raws:raws.union(["jpg","jpeg"])
+        let root=folder.resolvingSymlinksInPath()
+        let files=try FileManager.default.contentsOfDirectory(at:root,includingPropertiesForKeys:[.isRegularFileKey,.isSymbolicLinkKey],options:[.skipsHiddenFiles])
+        let matches=files.filter {u in
+            guard u.deletingPathExtension().lastPathComponent.compare(stem,options:[.caseInsensitive]) == .orderedSame,
+                  formats.contains(u.pathExtension.lowercased()),
+                  u.resolvingSymlinksInPath() != image.resolvingSymlinksInPath(),
+                  let values=try? u.resourceValues(forKeys:[.isRegularFileKey,.isSymbolicLinkKey]),
+                  values.isRegularFile==true,values.isSymbolicLink != true else{return false}
+            return true
+        }
+        guard matches.count==1,let first=matches.first else{throw failure(matches.isEmpty ? "No matching original in Default Origin for "+stem : "Multiple compatible originals in Default Origin for "+stem)}
+        return first
+    }
+    init(image:URL,meter:((URL,[String:Any])throws->[String:Any])?=nil) throws {
         self.image=image.standardizedFileURL
         if let url=Self.matchingSidecar(for:image) {
             let data=try Data(contentsOf:url)
@@ -90,6 +110,16 @@ struct ExportedPhotoImport {
             let state=try FolderPhotoDefaults.recipeSnapshot(preset,meter:entry["auto_exposure"] as? [String:Any],requireMeter:true)
             sidecar=PhotoLabSidecar(photoLabSidecarVersion:1,editorSettings:state,sourceFile:source.lastPathComponent,sourcePath:source.path,outputFile:image.lastPathComponent,virtualCopy:nil)
             useOutputReference=true;mapped=true;sourceBytes=(entry["source_bytes"] as? NSNumber)?.int64Value
+        } else if let doc=Self.folderDocument(for:image),doc["originals"]==nil,
+                  let folder=doc["original_folder"] as? String,
+                  let preset=doc["pipeline_preset"] as? [String:Any] {
+            let rawOnly=preset["raw_options"] is [String:Any]
+            let source=try Self.stemSource(image:image,folder:URL(fileURLWithPath:folder,isDirectory:true),rawOnly:rawOnly)
+            let adaptive=(preset["auto_exposure"] as? [String:Any])?["creative"] as? Bool == true
+            let measured=adaptive ? try meter?(source,preset):nil
+            let state=try FolderPhotoDefaults.recipeSnapshot(preset,meter:measured,requireMeter:true)
+            sidecar=PhotoLabSidecar(photoLabSidecarVersion:1,editorSettings:state,sourceFile:source.lastPathComponent,sourcePath:source.path,outputFile:image.lastPathComponent,virtualCopy:nil)
+            useOutputReference=true;mapped=true;sourceBytes=nil
         } else {throw Self.failure("No matching settings file: "+Self.sidecarURL(for:image).lastPathComponent)}
         guard sidecar.photoLabSidecarVersion==1,
               let name=sidecar.sourceFile,!name.isEmpty,name==URL(fileURLWithPath:name).lastPathComponent,

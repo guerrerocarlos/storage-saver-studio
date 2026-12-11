@@ -135,6 +135,18 @@ import Foundation
         folder["originals"]=["137.jpg":["source":"capture.DNG"]]
         try JSONSerialization.data(withJSONObject:folder).write(to:folderPath)
         precondition((try? ExportedPhotoImport(image:result))==nil)
+        // Immutable defaults work without a per-output map. Auto exposure
+        // is recomputed by the caller, and RAW/JPEG siblings are disambiguated.
+        let named=output.appendingPathComponent("capture.jpg");try Data([8]).write(to:named)
+        let jpegCompanion=originals.appendingPathComponent("capture.JPG");try Data([9]).write(to:jpegCompanion)
+        folder.removeValue(forKey:"originals")
+        try JSONSerialization.data(withJSONObject:folder).write(to:folderPath)
+        let simple=try ExportedPhotoImport(image:named,meter:{u,p in precondition(u.resolvingSymlinksInPath()==source.resolvingSymlinksInPath());return ["creative_ev":0.27,"raw_ev":0]})
+        precondition(simple.resolve(known:[],associated:[])?.resolvingSymlinksInPath()==source.resolvingSymlinksInPath())
+        precondition(simple.useOutputReference && simple.state.controls.exposure==0.27)
+        let ambiguous=originals.appendingPathComponent("capture.CR3");try Data([10]).write(to:ambiguous)
+        precondition((try? ExportedPhotoImport(image:named,meter:{_,_ in ["creative_ev":0.27]}))==nil)
+        try fm.removeItem(at:ambiguous)
         print("Export sidecar naming, legacy and recorded RAW resolution, ambiguity, moved source and first-open saved edits verified")
     }
 }

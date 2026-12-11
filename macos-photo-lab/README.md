@@ -232,17 +232,19 @@ sidecar; the app writes both editor settings and a portable compiled recipe.
 No source files or earlier sidecars are modified. The macOS CLI also reads the
 default per source when `--preset` is omitted; an explicit preset wins.
 
-A batch-generated output folder may carry `.sss/default.sss.json` with
-`sss_folder_defaults_version: 1`, `original_folder`, `pipeline_preset`, and
-`originals` entries keyed by full output filename. The exact mapped relative
-source path, recipe hash/optional historical recipe and recorded adaptive
-EV restore the editable original; the output is attached as the visible
-comparison reference. No guessing across folders; missing or changed-size
-sources must be resolved explicitly. File URLs, right-pane drops and carousel
-imports use the same resolver; explicit individual settings win. The folder
-recipe stays compatible with CLI --preset; the GUI uses the recorded EV rather
-than re-metering. Exact encoded bytes remain dependent on renderer/metadata
-versions.
+A batch-generated output folder can contain a single immutable
+`.sss/default.sss.json` with `sss_folder_defaults_version: 1`,
+`original_folder` (the absolute Default Origin directory), and
+`pipeline_preset` (the shared compiled recipe). Open or drop `AAA.jpg`
+to find a unique compatible `AAA.*` directly in that origin directory,
+case-insensitively. A RAW recipe selects RAWs rather than paired JPEGs.
+Missing or ambiguous matches are explicit errors; no recursive search.
+The existing output becomes the comparison reference and creative auto
+exposure is measured again from the original using the shared recipe.
+No per-image entry or update to the default is required. Specific sidecars
+still take precedence, and legacy folder defaults with an explicit
+`originals` mapping remain readable. The CLI accepts the same recipe via
+`--preset`; native and Light engines can differ in pixels or metadata.
 
 ## Advanced pipeline controls
 

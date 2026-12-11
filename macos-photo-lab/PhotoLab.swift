@@ -581,7 +581,7 @@ final class Model: ObservableObject {
                     resolved.append((url,nil));continue
                 }
                 do {
-                    let imported=try ExportedPhotoImport(image:url)
+                    let imported=try ExportedPhotoImport(image:url,meter:{source,preset in try NativePipeline.reopenMeter(source,preset:preset)})
                     let linked=associated.filter{$0.0==imported.image}.map{$0.1}
                     if let source=imported.resolve(known:known,associated:linked) {resolved.append((source,imported))}
                     else {missing.append(imported)}
