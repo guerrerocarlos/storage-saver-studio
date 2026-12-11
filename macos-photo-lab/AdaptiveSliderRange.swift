@@ -87,3 +87,19 @@ enum SliderTypedInput {
         }
     }
 }
+
+
+/// Keep the readout compact independently of the stored adjustment precision.
+enum SliderValueReadout {
+    static func format(_ value:Double,multiplier:Double,wholeUnits:Bool)->String {
+        let displayed=value*multiplier
+        if abs(displayed)>=1_000_000 {return String(format:"%.2e",displayed)}
+        var text=String(format:"%.2f",displayed)
+        if text=="-0.00" {text="0.00"}
+        if wholeUnits {
+            while text.last=="0" && text.contains(".") {text.removeLast()}
+            if text.last=="." {text.removeLast()}
+        }
+        return text
+    }
+}

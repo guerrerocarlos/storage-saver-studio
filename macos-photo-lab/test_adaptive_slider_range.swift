@@ -49,5 +49,17 @@ import Foundation
             precondition(SliderTypedInput.value(request,for:name)==nil,name)
         }
         print("Expanded creative values and actual native-domain validation verified")
+
+        let precise=4.123456789
+        precondition(SliderValueReadout.format(precise,multiplier:1,wholeUnits:false)=="4.12")
+        precondition(SliderValueReadout.format(-precise,multiplier:1,wholeUnits:false)=="-4.12")
+        precondition(SliderValueReadout.format(0.123456789,multiplier:100,wholeUnits:true)=="12.35")
+        precondition(SliderValueReadout.format(0.25,multiplier:100,wholeUnits:true)=="25")
+        precondition(SliderValueReadout.format(0.125,multiplier:100,wholeUnits:true)=="12.5")
+        precondition(SliderValueReadout.format(0.0001,multiplier:1,wholeUnits:false)=="0.00")
+        precondition(SliderValueReadout.format(-0.0001,multiplier:1,wholeUnits:false)=="0.00")
+        precondition(SliderValueReadout.format(12345678.9,multiplier:1,wholeUnits:false)=="1.23e+07")
+        precondition(SliderTypedInput.value(precise,for:"Exposure")==precise)
+        print("Two-decimal readouts, scaled units, large values and unchanged typed precision verified")
     }
 }

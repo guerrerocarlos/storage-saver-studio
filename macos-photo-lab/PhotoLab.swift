@@ -2700,20 +2700,14 @@ struct Knob: View {
     var defaultValue = 0.0
     var hueSector:Int?=nil
     @State private var draft=""
-    @State private var typedValue:Double?
     @FocusState private var editing:Bool
     var wholeUnits:Bool {multiplier != 1 || ["JPEG quality","HEIC quality","Target display peak","Gain map downsample","Gain map quality","Median filter passes","Wavelet noise threshold"].contains(title)}
     var step:Double {(wholeUnits ? 1:0.01)/multiplier}
     private var effectiveRange:ClosedRange<Double> {navigation.effectiveRange(title,baseline:range,current:value)}
-    private func format(_ value:Double,exact:Bool=false)->String {
-        let displayed=value*multiplier
-        let normal=String(format:wholeUnits ? "%.0f":"%.2f",displayed)
-        if abs(displayed)>=1_000_000 || (exact && Double(normal) != displayed) {
-            return String(format:"%.12g",displayed)
-        }
-        return normal
+    private func format(_ value:Double)->String {
+        SliderValueReadout.format(value,multiplier:multiplier,wholeUnits:wholeUnits)
     }
-    var formatted:String {format(value,exact:typedValue==value || !range.contains(value))}
+    var formatted:String {format(value)}
     private func registerNavigation() {
         navigation.register(title,value:$value,range:range,step:step,field:liveEdit,readout:{next in
             if !editing {let text=format(next);if draft != text {draft=text}}
@@ -2723,9 +2717,9 @@ struct Knob: View {
         let raw=draft.trimmingCharacters(in:.whitespacesAndNewlines).replacingOccurrences(of:",",with:".")
         if draft != formatted {
             registerNavigation()
-            if let number=Double(raw),let accepted=navigation.enterTypedValue(title,to:number/multiplier) {
-                typedValue=accepted
-            } else if Double(raw)==nil {
+            if let number=Double(raw) {
+                navigation.enterTypedValue(title,to:number/multiplier)
+            } else {
                 navigation.invalidTypedValue?(SliderTypedInput.invalidMessage(for:title))
             }
         }
@@ -2742,7 +2736,7 @@ struct Knob: View {
                 Button {
                     navigation.select(title);registerNavigation()
                     navigation.reset(title,to:defaultValue)
-                    typedValue=nil;draft=format(defaultValue);editing=false
+                    draft=format(defaultValue);editing=false
                 } label: {
                     Image(systemName:"arrow.counterclockwise").font(.system(size:10,weight:.medium))
                 }.buttonStyle(.plain).focusEffectDisabled().pointingCursor().foregroundStyle(abs(value-defaultValue)<0.000001 && effectiveRange==range ? Color.secondary.opacity(0.45) : Color(white:0.72))
@@ -2773,7 +2767,7 @@ struct Knob: View {
         .id(title)
         .onAppear {registerNavigation();draft=formatted}
         .onChange(of:value){_,_ in registerNavigation();if !editing {draft=formatted}}
-        .onChange(of:liveEdit){_,_ in typedValue=nil;registerNavigation()}
+        .onChange(of:liveEdit){_,_ in registerNavigation()}
     }
 }
 struct ContentView: View {
