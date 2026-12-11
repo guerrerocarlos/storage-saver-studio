@@ -89,8 +89,8 @@ final class PhotoAdjustmentSliderCell:NSSliderCell {
     }
 
     func thumbRect(for knobRect:NSRect)->NSRect {
-        let bounds=controlView?.bounds ?? knobRect.insetBy(dx:-18,dy:-7)
-        let width=min(36,bounds.width)
+        let bounds=controlView?.bounds ?? knobRect.insetBy(dx:-14,dy:-7)
+        let width=min(28,bounds.width)
         let height=min(14,bounds.height)
         let x=min(max(knobRect.midX-width/2,bounds.minX),bounds.maxX-width)
         let y=min(max(knobRect.midY-height/2,bounds.minY),bounds.maxY-height)
