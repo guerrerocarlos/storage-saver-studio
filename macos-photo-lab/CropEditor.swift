@@ -27,7 +27,7 @@ struct EyeHoldButton:View {
         Image(systemName:pressed ? "eye.fill":"eye")
             .font(.system(size:14,weight:.medium))
             .frame(width:32,height:28)
-            .background(Color.white.opacity(pressed ? 0.21:0.06),in:Capsule())
+            .background(UITheme.color("overlay.ink").opacity(pressed ? 0.21:0.06),in:Capsule())
             .opacity(enabled ? 1:0.35)
             .contentShape(Capsule())
             .gesture(DragGesture(minimumDistance:0).updating($pressed){_,state,_ in state=true})
@@ -125,7 +125,7 @@ struct CropEditorView:View {
             }
         }
         .padding(8)
-        .background(Color(white:0.065),in:RoundedRectangle(cornerRadius:7))
+        .background(UITheme.color("window.chrome"),in:RoundedRectangle(cornerRadius:7))
     }
     private var aspectControls:some View {
         HStack(spacing:5) {
@@ -171,7 +171,7 @@ struct CropEditorView:View {
                 let (w,h)=value.nativeDimensions(width:Int(sourceSize.width),height:Int(sourceSize.height))
                 let output=outputDimensions(value)
                 Text("Drag black margin to rotate · ⇧ change aspect · ↩ apply · Crop \(w) × \(h) · Output \(output.0) × \(output.1)")
-                    .font(.caption2).foregroundStyle(.secondary).lineLimit(1).minimumScaleFactor(0.65)
+                    .font(.caption2).foregroundStyle(UITheme.color("text.secondary")).lineLimit(1).minimumScaleFactor(0.65)
             }
         }
         .onChange(of:aspect){_,_ in if let ratio=normalizedAspect {crop.constrain(aspect:ratio)}}
@@ -240,6 +240,8 @@ final class NativeCropCanvas:NSView {
     private var isRotatingDrag:Bool {drag?.rotation != nil}
     var isDragging:Bool {drag != nil}
     private var didMove=false
+    private var themeSubscription:UITheme.Subscription?
+    private lazy var rotationCursor = Self.makeRotationCursor()
     private var freeResizePending=false
     private var lastPublication=0.0
     private var pendingPublication:DispatchWorkItem?
@@ -252,7 +254,6 @@ final class NativeCropCanvas:NSView {
         super.init(frame:frame)
         wantsLayer=true
         guard let root=layer else{return}
-        root.backgroundColor=NSColor.black.cgColor
         root.masksToBounds=true
         root.isGeometryFlipped=true
         photoViewport.masksToBounds=true
@@ -261,13 +262,11 @@ final class NativeCropCanvas:NSView {
         photoLayer.contentsGravity = .resize
         photoLayer.minificationFilter = .linear
         photoLayer.magnificationFilter = .linear
-        shadeLayers.forEach{$0.backgroundColor=NSColor.black.withAlphaComponent(0.55).cgColor}
-        gridLayers.forEach{$0.backgroundColor=NSColor.white.withAlphaComponent(0.65).cgColor}
-        borderLayers.forEach{$0.backgroundColor=NSColor.white.cgColor}
-        handleLayers.forEach {
-            $0.backgroundColor=NSColor.white.cgColor
-            $0.borderColor=NSColor.black.withAlphaComponent(0.65).cgColor
-            $0.borderWidth=1;$0.cornerRadius=2
+        handleLayers.forEach { $0.borderWidth=1; $0.cornerRadius=2 }
+        refreshColors()
+        themeSubscription=UITheme.observe { [weak self] in
+            self?.refreshColors()
+            self?.rotationCursor=Self.makeRotationCursor()
         }
         ([photoViewport]+shadeLayers+gridLayers+borderLayers+handleLayers).forEach{root.addSublayer($0)}
         setAccessibilityElement(true)
@@ -276,6 +275,19 @@ final class NativeCropCanvas:NSView {
         setAccessibilityHelp("Drag handles to resize. Hold Shift to change aspect ratio. Drag inside to move, the shaded image to draw a new crop, or the black margin to rotate.")
     }
     required init?(coder:NSCoder){fatalError("init(coder:) has not been implemented")}
+
+    private func refreshColors() {
+        withoutAnimation {
+            layer?.backgroundColor=UITheme.native("viewer.background").cgColor
+            shadeLayers.forEach { $0.backgroundColor=UITheme.native("crop.shade").withAlphaComponent(0.55).cgColor }
+            gridLayers.forEach { $0.backgroundColor=UITheme.native("crop.grid").withAlphaComponent(0.65).cgColor }
+            borderLayers.forEach { $0.backgroundColor=UITheme.native("crop.border").cgColor }
+            handleLayers.forEach {
+                $0.backgroundColor=UITheme.native("crop.handle").cgColor
+                $0.borderColor=UITheme.native("crop.handleBorder").withAlphaComponent(0.65).cgColor
+            }
+        }
+    }
 
     private func withoutAnimation(_ changes:()->Void) {
         CATransaction.begin();CATransaction.setDisableActions(true)
@@ -362,18 +374,18 @@ final class NativeCropCanvas:NSView {
     }
     private func normalized(_ p:CGPoint)->CGPoint {CropCanvasLayout.normalized(p,in:imageFrame)}
     private func point(_ event:NSEvent)->CGPoint {normalized(convert(event.locationInWindow,from:nil))}
-    private static let rotationCursor:NSCursor = {
+    private static func makeRotationCursor()->NSCursor {
         let icon=NSImage(size:NSSize(width:24,height:24),flipped:false){_ in
             let path=NSBezierPath()
             path.appendArc(withCenter:NSPoint(x:12,y:12),radius:7,startAngle:45,endAngle:315,clockwise:false)
             path.move(to:NSPoint(x:11,y:7));path.line(to:NSPoint(x:17,y:7));path.line(to:NSPoint(x:17,y:1))
             path.lineCapStyle = .round;path.lineJoinStyle = .round
-            NSColor.black.setStroke();path.lineWidth=4;path.stroke()
-            NSColor.white.setStroke();path.lineWidth=2;path.stroke()
+            UITheme.native("overlay.shade").setStroke();path.lineWidth=4;path.stroke()
+            UITheme.native("overlay.ink").setStroke();path.lineWidth=2;path.stroke()
             return true
         }
         return NSCursor(image:icon,hotSpot:NSPoint(x:12,y:12))
-    }()
+    }
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
         if let tracking {removeTrackingArea(tracking)}
@@ -382,7 +394,7 @@ final class NativeCropCanvas:NSView {
     }
     private func updateCursor(_ p:CGPoint) {
         if CropDragTarget.hit(p,rect:currentCrop.rect,imageSize:imageFrame.size) == .rotate {
-            Self.rotationCursor.set()
+            rotationCursor.set()
         } else {NSCursor.arrow.set()}
     }
     override func mouseEntered(with event:NSEvent) {if !isDragging {updateCursor(point(event))}}
@@ -391,7 +403,7 @@ final class NativeCropCanvas:NSView {
     override func mouseDown(with event:NSEvent) {
         window?.makeFirstResponder(self)
         beginDrag(at:point(event),shiftHeld:event.modifierFlags.contains(.shift))
-        if isRotatingDrag {Self.rotationCursor.set()}
+        if isRotatingDrag {rotationCursor.set()}
     }
     override func mouseDragged(with event:NSEvent) {dragTo(point(event),shiftHeld:event.modifierFlags.contains(.shift))}
     override func mouseUp(with event:NSEvent) {

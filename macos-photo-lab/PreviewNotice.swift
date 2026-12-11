@@ -68,17 +68,17 @@ struct PreviewNoticeOverlay:View {
                     Button {center.dismiss()} label:{Image(systemName:"xmark")}
                         .buttonStyle(.plain).help("Dismiss message").accessibilityLabel("Dismiss message")
                 }
-                .foregroundStyle(.white)
+                .foregroundStyle(UITheme.color("overlay.ink"))
                 .padding(.horizontal,14).padding(.vertical,9)
-                .background(Color(white:0.065).opacity(0.94),in:RoundedRectangle(cornerRadius:12))
+                .background(UITheme.color("window.chrome").opacity(0.94),in:RoundedRectangle(cornerRadius:12))
                 .padding(.horizontal,12).padding(.top,12)
             } else {
                 Text(notice.text)
                     .font(.caption.weight(.medium))
-                    .foregroundStyle(.white)
+                    .foregroundStyle(UITheme.color("overlay.ink"))
                     .lineLimit(2).truncationMode(.middle)
                     .padding(.horizontal,14).padding(.vertical,7)
-                    .background(Color(white:0.065).opacity(0.92),in:Capsule())
+                    .background(UITheme.color("window.chrome").opacity(0.92),in:Capsule())
                     .padding(.horizontal,12).padding(.top,12)
                     .allowsHitTesting(false)
             }

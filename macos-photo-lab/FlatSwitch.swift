@@ -16,13 +16,13 @@ struct FlatSwitch: View {
             withTransaction(transaction) { isOn.toggle() }
         } label: {
             HStack(spacing:6) {
-                if showsTitle {Text(title).font(.system(size:12)).foregroundStyle(.primary)}
+                if showsTitle {Text(title).font(.system(size:12)).foregroundStyle(UITheme.color("text.primary"))}
                 Capsule()
-                    .fill(Color(white: isOn ? 0.48 : 0.18))
-                    .overlay { Capsule().strokeBorder(Color.white.opacity(0.12), lineWidth: 1) }
+                    .fill(UITheme.color(isOn ? "switch.on" : "switch.off"))
+                    .overlay { Capsule().strokeBorder(UITheme.color("overlay.ink").opacity(0.12), lineWidth: 1) }
                     .overlay(alignment: isOn ? .trailing : .leading) {
                         Circle()
-                            .fill(Color(white: isOn ? 0.95 : 0.72))
+                            .fill(UITheme.color(isOn ? "switch.thumbOn" : "switch.thumbOff"))
                             .frame(width: compact ? 9 : 12, height: compact ? 9 : 12)
                             .padding(.horizontal, 2)
                     }

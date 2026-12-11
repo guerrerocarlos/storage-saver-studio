@@ -222,11 +222,11 @@ private struct UpdatePillStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .font(.system(size: 13, weight: .medium))
-            .foregroundStyle(Color.white)
+            .foregroundStyle(UITheme.color("overlay.ink"))
             .padding(.horizontal, 14)
             .frame(height: 28)
             .background(
-                Color.blue.opacity(isEnabled ? (configuration.isPressed ? 0.75 : 1) : 0.55),
+                UITheme.color("update.pill").opacity(isEnabled ? (configuration.isPressed ? 0.75 : 1) : 0.55),
                 in: Capsule()
             )
             .contentShape(Capsule())

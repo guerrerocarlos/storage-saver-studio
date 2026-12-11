@@ -42,17 +42,17 @@ private struct AuxiliaryMapInspector:View {
                     if invert {Image(decorative:cg,scale:1).resizable().scaledToFit().contrast(contrast).brightness(brightness).colorInvert()}
                     else {Image(decorative:cg,scale:1).resizable().scaledToFit().contrast(contrast).brightness(brightness)}
                 }.frame(height:240)
-                Text("\(map.nativeWidth) × \(map.nativeHeight) · source map").font(.caption).foregroundStyle(.secondary)
+                Text("\(map.nativeWidth) × \(map.nativeHeight) · source map").font(.caption).foregroundStyle(UITheme.color("text.secondary"))
             } else {Text("Loading map…").frame(height:180)}
             if selected == .hdr && calibrated {
                 HStack{Text("Export HDR strength");Slider(value:$hdrStrength,in:0...2).pointingCursor().help("Scale the original calibrated HDR gain on the exported photo. 1 preserves gain, 0 removes the HDR boost.");Text(hdrStrength,format:.number.precision(.fractionLength(2)))}
                 Text("HDR strength changes the exported image. The controls below change only the standalone map.").font(.caption)
             }
-            if selected == .hdr && !calibrated {Text("The original has a gain map, but no usable HDR headroom. Keep the original container to preserve it.").font(.caption).foregroundStyle(.secondary)}
+            if selected == .hdr && !calibrated {Text("The original has a gain map, but no usable HDR headroom. Keep the original container to preserve it.").font(.caption).foregroundStyle(UITheme.color("text.secondary"))}
             HStack{Text("Map brightness");Slider(value:$brightness,in:-1...1).pointingCursor().help("Raise or lower the displayed map pixel values. Affects only the standalone map PNG, not the photo or original embedded map.")}
             HStack{Text("Map contrast");Slider(value:$contrast,in:0...3).pointingCursor().help("Change the separation between dark and light map values. 1 is unchanged; affects only the standalone map PNG.")}
             HStack{Toggle("Invert",isOn:$invert).pointingCursor();Spacer();Button("Reset"){brightness=0;contrast=1;invert=false}.pointingCursor()}
-            Text("Map edits can be saved separately as PNG; depth and portrait mattes are not reattached to compressed exports. The original is untouched.").font(.caption).foregroundStyle(.secondary)
+            Text("Map edits can be saved separately as PNG; depth and portrait mattes are not reattached to compressed exports. The original is untouched.").font(.caption).foregroundStyle(UITheme.color("text.secondary"))
             Button("Save original container…"){saveOriginal()}.pointingCursor()
             Button("Save adjusted map PNG"){save()}.pointingCursor().disabled(map==nil)
             if !message.isEmpty{Text(message).font(.caption)}

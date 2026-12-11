@@ -2390,7 +2390,7 @@ final class SliderNavigation:ObservableObject {
     var dragOwner:(()->UUID?)?
     var updateDraft:((SliderDraftField,Double)->Void)?
     var finishDraft:(()->Void)?
-    var selectionColor:Color {Color(white:0.72)}
+    var selectionColor:Color {UITheme.color("slider.thumb")}
     private var entries:[String:Entry]=[:]
     let nativeRegions=SliderHitRegions()
     let rowRegions=SliderHitRegions()
@@ -2673,7 +2673,7 @@ private struct AdjustmentHelpButton:View {
         Button {showingHelp.toggle()} label:{
             Image(systemName:"questionmark.circle")
                 .font(.system(size:11,weight:.medium))
-                .foregroundStyle(.secondary)
+                .foregroundStyle(UITheme.color("text.secondary"))
                 .frame(width:18,height:18)
                 .contentShape(Rectangle())
         }
@@ -2729,7 +2729,7 @@ struct Knob: View {
             HStack(spacing:4) {
                 Text(title)
                     .font(.system(size:13,weight:.regular))
-                    .foregroundStyle(navigation.selected==title ? navigation.selectionColor:Color.secondary)
+                    .foregroundStyle(navigation.selected==title ? navigation.selectionColor:UITheme.color("text.secondary"))
                 AdjustmentHelpButton(title:title)
                 Spacer(minLength:0)
                 Button {
@@ -2738,19 +2738,19 @@ struct Knob: View {
                     draft=format(defaultValue);editing=false
                 } label: {
                     Image(systemName:"arrow.counterclockwise").font(.system(size:10,weight:.medium))
-                }.buttonStyle(.plain).focusEffectDisabled().pointingCursor().foregroundStyle(abs(value-defaultValue)<0.000001 && effectiveRange==range ? Color.secondary.opacity(0.45) : Color(white:0.72))
+                }.buttonStyle(.plain).focusEffectDisabled().pointingCursor().foregroundStyle(abs(value-defaultValue)<0.000001 && effectiveRange==range ? UITheme.color("text.secondary").opacity(0.45) : UITheme.color("slider.thumb"))
                  .accessibilityLabel("Reset "+title)
                  .help("Reset value and slider range")
                 TextField(title,text:$draft).labelsHidden().textFieldStyle(.plain)
                     .font(.system(size:13).monospacedDigit()).multilineTextAlignment(.trailing)
-                    .foregroundStyle(editing ? Color.primary:Color.secondary)
+                    .foregroundStyle(editing ? UITheme.color("text.primary"):UITheme.color("text.secondary"))
                     .padding(.vertical,2)
-                    .background(editing ? Color.white.opacity(0.08):Color.clear,in:RoundedRectangle(cornerRadius:3))
+                    .background(editing ? UITheme.color("overlay.ink").opacity(0.08):Color.clear,in:RoundedRectangle(cornerRadius:3))
                     .frame(width:max(wholeUnits ? 43:53,min(90,CGFloat(formatted.count)*8+8))).focused($editing)
                     .onSubmit {commit();editing=false}
                     .onChange(of:editing){_,active in if active {navigation.select(title);draft=formatted} else {commit()}}
                     .accessibilityLabel(title+" value")
-                if !suffix.isEmpty {Text(suffix).font(.caption2).foregroundStyle(.secondary)}
+                if !suffix.isEmpty {Text(suffix).font(.caption2).foregroundStyle(UITheme.color("text.secondary"))}
             }
             ContinuousSlider(value:$value,range:effectiveRange,title:title,hueSector:hueSector,navigation:navigation,onSelect:{navigation.selectForClick(title)},onAdjust:{navigation.adjust(title,to:$0)},liveEdit:liveEdit,onDragReadout:{next in
                 if !editing {let text=format(next);if draft != text {draft=text}}
@@ -2836,7 +2836,8 @@ struct ContentView: View {
                 filmstripPanel
             }
         }.frame(minWidth:m.imageFullscreen ? 320:1100,minHeight:m.imageFullscreen ? 140:max(620,filmstripHeight+404))
-         .background(Color(white:0.065))
+         .background(UITheme.color("window.chrome"))
+         .foregroundStyle(UITheme.color("text.primary"))
          .background(RememberWindowPlacement().allowsHitTesting(false))
          .ignoresSafeArea(.container,edges:.top)
          .contentShape(Rectangle())
@@ -2849,8 +2850,8 @@ struct ContentView: View {
              }
          }
          .preferredColorScheme(.dark)
-         .tint(Color(white:0.60))
-         .accentColor(Color(white:0.60))
+         .tint(UITheme.color("window.accent"))
+         .accentColor(UITheme.color("window.accent"))
          .onChange(of:sidebarMode){_,_ in updateOutputNavigation()}
          .onChange(of:curvesTab){_,_ in updateOutputNavigation()}
          .onChange(of:m.cropEditing){_,active in
@@ -2889,6 +2890,7 @@ struct ContentView: View {
          .handlesExternalEvents(preferring:["*"],allowing:["*"])
          .onOpenURL {url in m.start();if url.isFileURL {_=m.queueRawFiles([url])}else{m.openBrowserReview(url)}}
          .onAppear {
+             UITheme.shared.start { [weak m] message in m?.showError(message) }
              m.cropApplyAction={ [weak m, cropSession] in
                  if let crop=cropSession.currentCrop {m?.applyCrop(crop)}
              }
@@ -2938,10 +2940,10 @@ struct ContentView: View {
     }
     var filmstripResizeHandle:some View {
         ZStack {
-            Color(white:0.065)
-            Capsule().fill(Color.white.opacity(0.25)).frame(width:36,height:2)
+            UITheme.color("window.chrome")
+            Capsule().fill(UITheme.color("overlay.ink").opacity(0.25)).frame(width:36,height:2)
         }.frame(height:8)
-         .overlay(alignment:.top){Rectangle().fill(Color.white.opacity(0.12)).frame(height:1).allowsHitTesting(false)}
+         .overlay(alignment:.top){Rectangle().fill(UITheme.color("overlay.ink").opacity(0.12)).frame(height:1).allowsHitTesting(false)}
          .contentShape(Rectangle())
          .gesture(DragGesture(minimumDistance:0,coordinateSpace:.global)
             .onChanged {value in
@@ -2970,8 +2972,8 @@ struct ContentView: View {
         onDrop:handleFileDrop,onDropTargeted:{filmstripDropTargeted=$0},regions:navigation.filmstripRegions)
         .equatable().frame(height:filmstripHeight+44)
          .frame(maxWidth:.infinity,alignment:.leading)
-         .background(Color(white:0.065))
-         .overlay {Rectangle().strokeBorder(filmstripDropTargeted ? Color.white:Color.clear,lineWidth:2).allowsHitTesting(false)}
+         .background(UITheme.color("window.chrome"))
+         .overlay {Rectangle().strokeBorder(filmstripDropTargeted ? UITheme.color("overlay.ink"):Color.clear,lineWidth:2).allowsHitTesting(false)}
          .accessibilityIdentifier("PhotoFilmstrip")
     }
     var previewArea:some View {
@@ -2985,7 +2987,7 @@ struct ContentView: View {
                 .lineLimit(1).frame(maxWidth:.infinity)
                 .padding(.vertical,5)
                 .background {
-                    if selected {Capsule().fill(Color.white.opacity(0.19))}
+                    if selected {Capsule().fill(UITheme.color("overlay.ink").opacity(0.19))}
                 }
                 .contentShape(Capsule())
         }.buttonStyle(.plain).focusEffectDisabled().pointingCursor()
@@ -2999,7 +3001,7 @@ struct ContentView: View {
             pillSegment("JPEG",selected:m.advanced.outputFamily=="JPEG"){m.setOutputFamily("JPEG")}
             pillSegment("HEIC",selected:m.advanced.outputFamily=="HEIC"){m.setOutputFamily("HEIC")}
         }.padding(2)
-         .background(Color.white.opacity(0.075),in:Capsule())
+         .background(UITheme.color("overlay.ink").opacity(0.075),in:Capsule())
          .frame(width:112)
          .accessibilityElement(children:.contain)
          .accessibilityLabel("Format")
@@ -3011,7 +3013,7 @@ struct ContentView: View {
             panelSegment(m.advanced.outputIsHDR ? "HDR •":"HDR",mode:.hdr)
             panelSegment(m.advanced.hasEditAdjustments(m.controls) ? "Edit •":"Edit",mode:.edit)
         }.padding(2)
-         .background(Color.white.opacity(0.075),in:Capsule())
+         .background(UITheme.color("overlay.ink").opacity(0.075),in:Capsule())
          .frame(width:192)
          .accessibilityElement(children:.contain)
          .accessibilityLabel("Panel")
@@ -3019,8 +3021,8 @@ struct ContentView: View {
     }
     private func editorPanelResizeHandle(width:Double,available:Double)->some View {
         ZStack {
-            Color(white:0.065)
-            Capsule().fill(Color.white.opacity(0.25)).frame(width:2,height:36)
+            UITheme.color("window.chrome")
+            Capsule().fill(UITheme.color("overlay.ink").opacity(0.25)).frame(width:2,height:36)
         }.frame(width:EditorPanelSizing.dividerWidth)
          .contentShape(Rectangle())
          .gesture(DragGesture(minimumDistance:1,coordinateSpace:.global)
@@ -3048,7 +3050,7 @@ struct ContentView: View {
     }
     private var scopeHeader:some View {
         HStack(spacing:8) {
-            Text("SCOPE").font(.caption2.weight(.semibold)).foregroundStyle(.secondary)
+            Text("SCOPE").font(.caption2.weight(.semibold)).foregroundStyle(UITheme.color("text.secondary"))
             Picker("Scope",selection:$scopeMode) {
                 ForEach(PhotoScopeMode.allCases){mode in Text(mode.rawValue).tag(mode)}
             }.labelsHidden().controlSize(.small).focusEffectDisabled().pointingCursor()
@@ -3057,14 +3059,14 @@ struct ContentView: View {
             Spacer(minLength:0)
             if scopeMode != .none {
                 PreviewScopeModeBadge(m:m,draftIndicator:m.draftIndicator)
-                    .font(.caption2).foregroundStyle(.secondary).lineLimit(1)
+                    .font(.caption2).foregroundStyle(UITheme.color("text.secondary")).lineLimit(1)
             }
         }.padding(.horizontal,ScopePanelLayout.horizontalInset).frame(height:ScopePanelLayout.headerHeight)
     }
     private func scopeResizeHandle(height:Double,available:Double)->some View {
         ZStack {
-            Color(white:0.065)
-            Capsule().fill(Color.white.opacity(0.25)).frame(width:36,height:2)
+            UITheme.color("window.chrome")
+            Capsule().fill(UITheme.color("overlay.ink").opacity(0.25)).frame(width:36,height:2)
         }.frame(height:ScopePanelLayout.resizeHandleHeight)
          .contentShape(Rectangle())
          .gesture(DragGesture(minimumDistance:0,coordinateSpace:.global)
@@ -3114,7 +3116,7 @@ struct ContentView: View {
                     adjustmentsSidebar
                 }
             }.frame(maxWidth:.infinity,maxHeight:.infinity,alignment:.top)
-        }.background(Color(white:0.065))
+        }.background(UITheme.color("window.chrome"))
     }
     func curvesPanel(_ learned:LearnedBaseline)->some View {
         let original=learned.forProfile(defaultProfile:m.advanced.isDefault)
@@ -3141,7 +3143,7 @@ struct ContentView: View {
                             hdrSettingsPanel
                         } else {
                         HStack(spacing:8) {
-                            Text("ADJUSTMENTS").font(.caption2.weight(.semibold)).foregroundStyle(.secondary)
+                            Text("ADJUSTMENTS").font(.caption2.weight(.semibold)).foregroundStyle(UITheme.color("text.secondary"))
                             FlatSwitch(title:"Enable Adjustments",isOn:$m.advanced.areAdjustmentsEnabled)
                                 .pointingCursor()
                                 .help("Enable or bypass all Edit adjustments without losing their values or individual switches.")
@@ -3216,7 +3218,7 @@ struct ContentView: View {
                         }.labelsHidden().frame(width:88).controlSize(.small).focusEffectDisabled().pointingCursor()
                         TextField("Width",value:Binding(get:{fields.0},set:{m.changeDimension($0,width:true)}),format:.number.grouping(.never))
                             .textFieldStyle(.roundedBorder).frame(width:54).monospacedDigit().help("Output fit-box width in pixels")
-                        Text("×").foregroundStyle(.secondary)
+                        Text("×").foregroundStyle(UITheme.color("text.secondary"))
                         TextField("Height",value:Binding(get:{fields.1},set:{m.changeDimension($0,width:false)}),format:.number.grouping(.never))
                             .textFieldStyle(.roundedBorder).frame(width:54).monospacedDigit().help("Output fit-box height in pixels")
                 }.fixedSize(horizontal:true,vertical:false)
@@ -3261,7 +3263,7 @@ struct ContentView: View {
         }
             .font(.system(size:12,weight:.medium))
             .padding(.horizontal,8).frame(height:28)
-            .background(Color.white.opacity(selected ? 0.25:0.06),in:Capsule())
+            .background(UITheme.color("overlay.ink").opacity(selected ? 0.25:0.06),in:Capsule())
             .contentShape(Capsule())
     }
     var photoTools:some View {
@@ -3315,7 +3317,7 @@ struct ContentView: View {
                     .focused($exportFocused)
                     .disabled(!m.ready || m.exporting || m.cropEditing)
                     .help("Save selected photos (⌘S)")
-                Rectangle().fill(Color.white.opacity(0.20))
+                Rectangle().fill(UITheme.color("overlay.ink").opacity(0.20))
                     .frame(width:1,height:16)
                     .allowsHitTesting(false)
                 Menu {
@@ -3339,8 +3341,8 @@ struct ContentView: View {
                 .disabled(m.exporting)
                 .help("Save options")
             }
-            .foregroundStyle(Color.white)
-            .background(Color(white:0.48),in:Capsule())
+            .foregroundStyle(UITheme.color("overlay.ink"))
+            .background(UITheme.color("save.pill"),in:Capsule())
             .fixedSize()
         }.fixedSize(horizontal:true,vertical:false).focusEffectDisabled()
     }
@@ -3409,7 +3411,7 @@ struct ContentView: View {
                 }
             }
             if m.advanced.outputSelection=="heic_sdr" && showAdvancedHEIC {codecSettingsRow}
-        }.padding(.leading,92).padding(.trailing,15).padding(.vertical,5).background(Color(white:0.065))
+        }.padding(.leading,92).padding(.trailing,15).padding(.vertical,5).background(UITheme.color("window.chrome"))
          .onAppear{updater.start()}
          .onChange(of:m.advanced.outputSelection){_,selection in
              if selection != "heic_sdr" {showAdvancedHEIC=false}
@@ -3428,7 +3430,7 @@ struct ContentView: View {
     var hdrSettingsPanel:some View {
         VStack(alignment:.leading,spacing:18) {
             HStack(spacing:8) {
-                Text("HDR SETTINGS").font(.caption2.weight(.semibold)).foregroundStyle(.secondary)
+                Text("HDR SETTINGS").font(.caption2.weight(.semibold)).foregroundStyle(UITheme.color("text.secondary"))
                 Toggle("Enable HDR",isOn:Binding(get:{m.advanced.outputIsHDR},set:{enabled in
                     m.setOutputVariant(m.advanced.outputFamily=="JPEG" ? (enabled ? "jpeg_hdr":"jpeg_sdr"):(enabled ? "heic_adaptive":"heic_sdr"))
                 })).labelsHidden().toggleStyle(.switch).controlSize(.small).focusEffectDisabled().pointingCursor()
@@ -3473,7 +3475,7 @@ struct ContentView: View {
                             TextField("Max content boost",value:Binding(get:{m.advanced.maxContentBoost ?? 4},set:{m.advanced.maxContentBoost=max(0.001,$0)}),format:.number.precision(.fractionLength(0...3))).frame(width:65)
                         }
                     }
-                    Text("Off = automatic gain-map recommendation").font(.caption2).foregroundStyle(.secondary)
+                    Text("Off = automatic gain-map recommendation").font(.caption2).foregroundStyle(UITheme.color("text.secondary"))
                 }
                 if m.advanced.outputFamily=="HEIC" {
                     section("HEIC HDR","photo") {
@@ -3485,11 +3487,11 @@ struct ContentView: View {
                             Spacer()
                             qualityPicker("HDR source JPEG quality",value:$m.advanced.jpegQuality)
                         }
-                        Text("HDR HEIC uses Apple's encoder and the source Ultra HDR JPEG.").font(.caption2).foregroundStyle(.secondary)
+                        Text("HDR HEIC uses Apple's encoder and the source Ultra HDR JPEG.").font(.caption2).foregroundStyle(UITheme.color("text.secondary"))
                     }
                 }
             } else {
-                Text("Turn on the switch above to reveal HDR mapping and gain-map encoding controls.").font(.caption).foregroundStyle(.secondary)
+                Text("Turn on the switch above to reveal HDR mapping and gain-map encoding controls.").font(.caption).foregroundStyle(UITheme.color("text.secondary"))
             }
         }
     }
@@ -3499,11 +3501,11 @@ struct ContentView: View {
             ForEach(sectors,id:\.self){sector in
                 Button {hueSector=sector} label:{
                     ZStack {
-                        Circle().strokeBorder(hueSector==sector ? Color.white:Color.clear,lineWidth:1.5)
+                        Circle().strokeBorder(hueSector==sector ? UITheme.color("overlay.ink"):Color.clear,lineWidth:1.5)
                             .frame(width:22,height:22)
                         Circle().fill(Color(nsColor:PhotoAdjustmentSliderCell.Palette.hueSectorColors[sector]))
                             .frame(width:16,height:16)
-                            .overlay {Circle().strokeBorder(Color.white.opacity(0.12),lineWidth:0.5)}
+                            .overlay {Circle().strokeBorder(UITheme.color("overlay.ink").opacity(0.12),lineWidth:0.5)}
                     }.frame(width:22,height:26).contentShape(Rectangle())
                 }.buttonStyle(.plain).focusEffectDisabled().pointingCursor()
                  .help("Hue angle \(sector*30)°")
@@ -3527,7 +3529,7 @@ struct ContentView: View {
     var advancedControls: some View {
         Group {
             if !m.sourceIsJPEG {section("RAW DEVELOPMENT", "camera.aperture",adjustment:.raw) {
-                Text("RAW changes re-develop the original (several seconds).").font(.caption).foregroundStyle(.secondary)
+                Text("RAW changes re-develop the original (several seconds).").font(.caption).foregroundStyle(UITheme.color("text.secondary"))
                 RAWDevelopmentPopupRow(advanced:$m.advanced)
                 Toggle("Auto brightness",isOn:$m.advanced.autoBright).focusEffectDisabled().pointingCursor()
                     .help(RAWDevelopmentChoices.autoBrightnessHelp)
@@ -3541,7 +3543,7 @@ struct ContentView: View {
             }
             }
             section("INDIVIDUAL COLOR RANGES", "paintpalette",adjustment:.hue) {
-                Text("12 interpolated OKLab hue sectors. Zero is unchanged.").font(.caption).foregroundStyle(.secondary)
+                Text("12 interpolated OKLab hue sectors. Zero is unchanged.").font(.caption).foregroundStyle(UITheme.color("text.secondary"))
                 hueSectorPicker
                 .onChange(of:hueSector){_,v in
                     navigation.register("Hue saturation",value:$m.advanced.hueSaturation[v],range:-1...2,step:0.01,field:.advanced(\.hueSaturation[v]))
@@ -3591,7 +3593,7 @@ struct ContentView: View {
     }
     private var referencePane:some View {
         ZStack {
-            Color.black
+            UITheme.color("viewer.background")
             if let photo=referencePhoto.photo {
                 ZoomablePreview(image:photo.image,reference:photo.image,hdr:false,
                     source:referencePhoto.activeOwner,controller:m.previewZoom,role:.reference)
@@ -3599,7 +3601,7 @@ struct ContentView: View {
                     .accessibilityLabel("Reference image: "+photo.source.lastPathComponent)
             }
             if referencePhoto.isLoading {
-                ProgressView().controlSize(.small).padding(8).background(Color(white:0.065),in:Capsule())
+                ProgressView().controlSize(.small).padding(8).background(UITheme.color("window.chrome"),in:Capsule())
                     .accessibilityLabel("Loading reference image")
             } else if referencePhoto.photo==nil {
                 VStack(spacing:8) {
@@ -3607,22 +3609,22 @@ struct ContentView: View {
                     Text(m.filmstrip.selectedID==nil ? "Select a photo to compare":"Option-drop a reference here").font(.callout.weight(.semibold))
                     Text(m.filmstrip.selectedID==nil ? "Import a photo first, then Option-drop a reference on the left.":"Display only · not added to the carousel or export")
                         .font(.caption2).multilineTextAlignment(.center)
-                }.foregroundStyle(.secondary).padding(16)
+                }.foregroundStyle(UITheme.color("text.secondary")).padding(16)
                  .accessibilityElement(children:.combine)
             }
         }
         .overlay(alignment:.topLeading) {
             Text("REFERENCE"+(referencePhoto.photo.map{" · "+$0.source.lastPathComponent} ?? ""))
-                .font(.caption2.weight(.semibold)).foregroundStyle(.secondary)
+                .font(.caption2.weight(.semibold)).foregroundStyle(UITheme.color("text.secondary"))
                 .lineLimit(1).truncationMode(.middle).padding(6)
-                .background(Color(white:0.065)).padding(4)
+                .background(UITheme.color("window.chrome")).padding(4)
                 .allowsHitTesting(false)
         }
         .clipped()
     }
     private func editedImagePane(_ presentation:PreviewPresentation?)->some View {
         ZStack {
-                Color.black
+                UITheme.color("viewer.background")
                 if m.cropEditing,let full=(m.showsOriginal ? m.originalPhoto:m.cropEditorImage ?? m.originalPhoto) {
                     CropCommittedReader(session:cropSession) {draft in
                         if let draft=draft {
@@ -3643,7 +3645,7 @@ struct ContentView: View {
                         Image(systemName:"photo.on.rectangle.angled").font(.system(size:40))
                         if m.busy {Text(m.sourceIsJPEG ? "Decoding JPEG…":"Developing RAW…")}
                         else if !m.sizesPending {Text("Drop file here")}
-                    }.foregroundStyle(.secondary)
+                    }.foregroundStyle(UITheme.color("text.secondary"))
                 }
             }
     }
@@ -3657,7 +3659,7 @@ struct ContentView: View {
                 HStack(spacing:0) {
                     if showsReference {
                         referencePane.frame(width:referenceWidth,height:height)
-                            .overlay(alignment:.trailing){Rectangle().fill(Color(white:0.25)).frame(width:1)}
+                            .overlay(alignment:.trailing){Rectangle().fill(UITheme.color("window.divider")).frame(width:1)}
                     }
                     editedImagePane(presentation)
                         .overlay {
@@ -3671,7 +3673,7 @@ struct ContentView: View {
                 .frame(width:width,height:height)
                 .contentShape(Rectangle())
                 .overlay {
-                    if rawDropTargeted {Rectangle().strokeBorder(Color.white,lineWidth:2).allowsHitTesting(false)}
+                    if rawDropTargeted {Rectangle().strokeBorder(UITheme.color("overlay.ink"),lineWidth:2).allowsHitTesting(false)}
                 }
                 .dropDestination(for:URL.self) {urls,location in
                     rawDropTargeted=false
@@ -3682,7 +3684,7 @@ struct ContentView: View {
             .clipShape(RoundedRectangle(cornerRadius:m.imageFullscreen ? 0:8))
             if !m.imageFullscreen {
                 PreviewFooterBar(m:m,draftIndicator:m.draftIndicator).padding(.horizontal,6).padding(.vertical,3)
-                    .background(Color(white:0.065))
+                    .background(UITheme.color("window.chrome"))
             }
         }.frame(maxWidth:.infinity,maxHeight:.infinity)
     }
@@ -3690,7 +3692,7 @@ struct ContentView: View {
         VStack(alignment:.leading,spacing:10) {
             if let adjustment {
                 HStack(spacing:6) {
-                    Label(title,systemImage:icon).font(.caption2.weight(.semibold)).foregroundStyle(.primary)
+                    Label(title,systemImage:icon).font(.caption2.weight(.semibold)).foregroundStyle(UITheme.color("text.primary"))
                     Spacer(minLength:0)
                     FlatSwitch(title:"Enable \(adjustment.name)",isOn:Binding(
                         get:{m.advanced.sectionEnabled(adjustment)},
@@ -3701,10 +3703,10 @@ struct ContentView: View {
                 }.frame(minHeight:16)
                 content().opacity(m.advanced.sectionApplied(adjustment) ? 1:0.65)
             } else {
-                Label(title,systemImage:icon).font(.caption2.weight(.semibold)).foregroundStyle(.primary)
+                Label(title,systemImage:icon).font(.caption2.weight(.semibold)).foregroundStyle(UITheme.color("text.primary"))
                 content()
             }
-        }.padding(12).background(Color(white:0.105),in:RoundedRectangle(cornerRadius:10))
+        }.padding(12).background(UITheme.color("window.card"),in:RoundedRectangle(cornerRadius:10))
     }
 }
 private struct PreviewScopeModeBadge:View {
@@ -3734,8 +3736,8 @@ private struct PreviewFooterBar:View {
         let selected=m.previewMode==mode
         return Button {m.selectPreview(mode)} label: {
             label().padding(.horizontal,8).padding(.vertical,4)
-                .foregroundStyle(selected ? Color.primary:Color.secondary)
-                .background(selected ? Color.white.opacity(0.18):Color.clear,in:Capsule())
+                .foregroundStyle(selected ? UITheme.color("text.primary"):UITheme.color("text.secondary"))
+                .background(selected ? UITheme.color("overlay.ink").opacity(0.18):Color.clear,in:Capsule())
                 .contentShape(Capsule())
         }.buttonStyle(.plain).focusEffectDisabled().pointingCursor()
          .accessibilityAddTraits(selected ? .isSelected:[])
@@ -3769,7 +3771,7 @@ private struct PreviewFooterBar:View {
                  if let url=m.lastOutput {Button("Open Last Export Folder"){NSWorkspace.shared.open(url)}}
              }
             let rendering=m.busy || m.sizesPending || m.exporting || draftIndicator.active
-            Circle().fill(rendering ? Color.red:Color.green).frame(width:10,height:10)
+            Circle().fill(rendering ? UITheme.color("status.busy"):UITheme.color("status.idle")).frame(width:10,height:10)
                 .accessibilityLabel(rendering ? "Rendering":"Idle")
         }
     }
@@ -3780,7 +3782,7 @@ private struct PreviewFooterBar:View {
                     Text("Adjustments Preview").fixedSize(horizontal:true,vertical:false)
                 }.help("Uncompressed live adjustment preview, before JPEG or HEIC encoding.")
                 outputFileSummary.frame(maxWidth:.infinity,alignment:.trailing)
-        }.font(.caption2).foregroundStyle(.secondary).lineLimit(1).minimumScaleFactor(0.75)
+        }.font(.caption2).foregroundStyle(UITheme.color("text.secondary")).lineLimit(1).minimumScaleFactor(0.75)
     }
 }
 
@@ -3876,7 +3878,7 @@ struct BaselineEditor: View {
     }
     let terms=["Constant","Luminance","Luminance²","Red − L","Green − L","Blue − L","(Red − L) × L","(Green − L) × L","(Blue − L) × L","(Red − L)²","(Green − L)²","(Blue − L)²","(Red − L) × (Blue − L)"]
     let shortTerms=["1","L","L²","R−L","G−L","B−L","RL","GL","BL","R²","G²","B²","RB"]
-    let colors:[Color]=[Color(white:0.90),Color(white:0.66),Color(white:0.42)]
+    var colors:[Color] {["red","green","blue"].map { UITheme.color("curve."+String($0)) }}
     let channels=["Red","Green","Blue"]
     func scaleX(_ x:Double)->Double { logarithmic ? log1p(x*10000)/log1p(10000) : x }
     func unscaleX(_ u:Double)->Double { logarithmic ? expm1(u*log1p(10000))/10000 : u }
@@ -3968,7 +3970,7 @@ struct BaselineEditor: View {
         }.pickerStyle(.segmented).labelsHidden().pointingCursor().frame(width:180).focusEffectDisabled()
     }
     private var outputAxisTitle:some View {
-        Text("OUTPUT LUMINANCE").font(.caption2.weight(.semibold)).foregroundStyle(.secondary)
+        Text("OUTPUT LUMINANCE").font(.caption2.weight(.semibold)).foregroundStyle(UITheme.color("text.secondary"))
             .lineLimit(1).fixedSize(horizontal:true,vertical:false)
     }
     private func luminanceControls(width:CGFloat)->some View {
@@ -4010,7 +4012,7 @@ struct BaselineEditor: View {
         GeometryReader {geo in
             ForEach(0..<5,id:\.self){i in
                 let label=tab==0 ? String(format:"%.2f",1-Double(i)/4):String(format:"%+.2f",rgbRange*(1-Double(i)/2))
-                Text(label).font(.caption2.monospacedDigit()).foregroundStyle(.secondary)
+                Text(label).font(.caption2.monospacedDigit()).foregroundStyle(UITheme.color("text.secondary"))
                     .lineLimit(1).frame(width:geo.size.width,alignment:.trailing)
                     .position(x:geo.size.width/2,y:axisInset+max(0,geo.size.height-2*axisInset)*Double(i)/4)
             }
@@ -4022,7 +4024,7 @@ struct BaselineEditor: View {
             HStack(spacing:0) {
                 ForEach(ticks,id:\.self){i in
                     Text(tab==0 ? unscaleX(Double(i)/4).formatted(.number.precision(.fractionLength(0...4))):shortTerms[i])
-                        .font(.caption2.monospaced()).foregroundStyle(.secondary).lineLimit(1)
+                        .font(.caption2.monospaced()).foregroundStyle(UITheme.color("text.secondary")).lineLimit(1)
                         .minimumScaleFactor(0.75)
                     if i != ticks.last {Spacer(minLength:2)}
                 }
@@ -4040,7 +4042,7 @@ struct BaselineEditor: View {
                 horizontalAxis
             }
             Text(tab==0 ? "INPUT LUMINANCE":"REGRESSION FEATURE · R solid / G dashed / B dotted")
-                .font(.caption2.weight(.semibold)).foregroundStyle(.secondary)
+                .font(.caption2.weight(.semibold)).foregroundStyle(UITheme.color("text.secondary"))
                 .lineLimit(1).minimumScaleFactor(0.75).frame(maxWidth:.infinity)
         }.frame(maxHeight:.infinity)
     }
@@ -4057,15 +4059,15 @@ struct BaselineEditor: View {
     private var pointReadout:some View {
         HStack(spacing:6) {
             Text(readout).font(activeSelection==nil ? .caption:.system(.caption,design:.monospaced))
-                .foregroundStyle(activeSelection==nil ? Color.secondary:Color.primary)
+                .foregroundStyle(activeSelection==nil ? UITheme.color("text.secondary"):UITheme.color("text.primary"))
                 .lineLimit(1).minimumScaleFactor(0.75).help(readout)
             Spacer(minLength:2)
             if activeSelection != nil {Button("Reset point"){resetSelected()}.focusEffectDisabled().pointingCursor()}
-        }.padding(6).background(Color(white:0.105),in:RoundedRectangle(cornerRadius:6))
+        }.padding(6).background(UITheme.color("window.card"),in:RoundedRectangle(cornerRadius:6))
     }
     private var editingHint:some View {
         Text("Hover + ↑↓ · Shift coarse · live preview")
-            .font(.caption2).foregroundStyle(.secondary).lineLimit(1).minimumScaleFactor(0.65)
+            .font(.caption2).foregroundStyle(UITheme.color("text.secondary")).lineLimit(1).minimumScaleFactor(0.65)
             .frame(maxWidth:.infinity,alignment:.trailing)
     }
     var body: some View {
@@ -4088,14 +4090,18 @@ struct BaselineEditor: View {
         GeometryReader { geo in
             let size=geo.size
             ZStack {
-                RoundedRectangle(cornerRadius:6).fill(Color(white:0.035))
+                RoundedRectangle(cornerRadius:6).fill(UITheme.color("graph.background"))
+                let gridColor=UITheme.color("curve.grid")
+                let luminanceColor=UITheme.color("curve.luminance")
+                let channelColors=colors
+                let markerColor=UITheme.color("overlay.ink")
                 Canvas { ctx,sz in
                     for i in 0...4 {
                         let x=sz.width*Double(i)/4,y=sz.height*Double(i)/4
                         var grid=Path()
                         grid.move(to:CGPoint(x:x,y:0));grid.addLine(to:CGPoint(x:x,y:sz.height))
                         grid.move(to:CGPoint(x:0,y:y));grid.addLine(to:CGPoint(x:sz.width,y:y))
-                        ctx.stroke(grid,with:.color(.gray.opacity(0.2)),lineWidth:1)
+                        ctx.stroke(grid,with:.color(gridColor.opacity(0.2)),lineWidth:1)
                     }
                     let groups=tab==0 ? [0] : (rgbChannel == -1 ? [0,1,2] : [rgbChannel])
                     if tab==0 {
@@ -4104,11 +4110,11 @@ struct BaselineEditor: View {
                             let p=CGPoint(x:scaleX(original.toneIn[i])*sz.width,y:(1-original.toneOut[i])*sz.height)
                             if i==0{reference.move(to:p)}else{reference.addLine(to:p)}
                         }
-                        ctx.stroke(reference,with:.color(.gray.opacity(0.7)),style:StrokeStyle(lineWidth:1.2,dash:[4,4]))
+                        ctx.stroke(reference,with:.color(gridColor.opacity(0.7)),style:StrokeStyle(lineWidth:1.2,dash:[4,4]))
                     }
                     for ch in groups {
                         let points=ids.filter{$0.channel==ch}
-                        let color=tab==0 ? Color(white:0.72) : colors[ch]
+                        let color=tab==0 ? luminanceColor : channelColors[ch]
                         var line=Path()
                         for (i,id) in points.enumerated() {
                             let p=point(id,sz)
@@ -4120,7 +4126,7 @@ struct BaselineEditor: View {
                             let radius:CGFloat=selected==id ? 6:3.2
                             let marker=Path(ellipseIn:CGRect(x:p.x-radius,y:p.y-radius,width:2*radius,height:2*radius))
                             ctx.fill(marker,with:.color(color))
-                            if selected==id {ctx.stroke(marker,with:.color(.white),lineWidth:1.8)}
+                            if selected==id {ctx.stroke(marker,with:.color(markerColor),lineWidth:1.8)}
                         }
                     }
                 }
@@ -4148,6 +4154,10 @@ struct StorageSaverStudioCommands:Commands {
     @FocusedObject private var model:Model?
     @ObservedObject var clipboardModel:Model
     var body:some Commands {
+        CommandGroup(replacing:.appSettings) {
+            Button("Settings…") {UITheme.shared.openInEditor()}
+                .keyboardShortcut(",",modifiers:.command)
+        }
         CommandGroup(after:.appInfo) {
             Button("Restart Storage Saver Studio") {clipboardModel.restartApplication()}
                 .keyboardShortcut("r",modifiers:[.command,.shift])

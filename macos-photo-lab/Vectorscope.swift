@@ -47,7 +47,7 @@ struct VectorscopeHistogram {
         let sampleCount:Int
     }
 
-    func plot()->Plot? {
+    func plot(neutral: (Double,Double,Double) = (0.70,0.70,0.70))->Plot? {
         guard let peak=counts.max(),peak>0,
               let colorSpace=CGColorSpace(name:CGColorSpace.sRGB) else{return nil}
         let n=resolution,normalizer=log1p(Double(peak))
@@ -57,8 +57,9 @@ struct VectorscopeHistogram {
             let cr=(1-2*Double(i/n)/Double(n-1))*Self.extent
             // Colorize with a fixed display luminance, leaving neutral
             // chroma visibly near-white at the center of the scope.
-            let r=0.70+1.5748*cr,b=0.70+1.8556*cb
-            let g=(0.70-0.2126*r-0.0722*b)/0.7152
+            let redOffset=1.5748*cr,blueOffset=1.8556*cb
+            let r=neutral.0+redOffset,b=neutral.2+blueOffset
+            let g=neutral.1-(0.2126*redOffset+0.0722*blueOffset)/0.7152
             let alpha=0.20+0.80*sqrt(log1p(Double(counts[i]))/normalizer)
             for (channel,value) in [r,g,b].enumerated() {
                 bytes[i*4+channel]=UInt8((255*alpha*max(0,min(1,value))).rounded())

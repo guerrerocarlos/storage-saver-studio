@@ -92,13 +92,17 @@ struct ScopeAccumulator {
                        space:space,bitmapInfo:CGBitmapInfo(rawValue:CGImageAlphaInfo.premultipliedLast.rawValue),
                        provider:provider,decode:nil,shouldInterpolate:false,intent:.defaultIntent)
     }
-    func analysis()->ScopeAnalysis? {
-        guard sampleCount>0,let vector=vectorscope.plot(),
-              let luma=Self.densityImage([waveform],width:Self.waveformWidth,colors:[(0.88,0.92,0.90)]),
-              let rgb=Self.densityImage(parade,width:Self.paradeWidth,colors:[(1,0.32,0.32),(0.30,0.95,0.45),(0.36,0.58,1)]) else{return nil}
+    func analysis(palette:ThemePalette = .init())->ScopeAnalysis? {
+        func rgb(_ name:String)->(Double,Double,Double) {
+            let color=palette[name]
+            return (color.red,color.green,color.blue)
+        }
+        guard sampleCount>0,let vector=vectorscope.plot(neutral:rgb("scope.vectorInk")),
+              let luma=Self.densityImage([waveform],width:Self.waveformWidth,colors:[rgb("scope.waveform")]),
+              let rgb=Self.densityImage(parade,width:Self.paradeWidth,colors:["scope.red","scope.green","scope.blue"].map(rgb)) else{return nil}
         return ScopeAnalysis(histogram:histogram,waveform:luma,rgbParade:rgb,vectorscope:vector.image,sampleCount:sampleCount)
     }
-    static func calculate(data:Data,bitmap:CGImage?=nil)->ScopeAnalysis? {
+    static func calculate(data:Data,bitmap:CGImage?=nil,palette:ThemePalette = .init())->ScopeAnalysis? {
         guard let image=bitmap.map({ScopePixels.decode(image:$0)}) ?? ScopePixels.decode(data:data) else{return nil}
         var accumulator=Self()
         for i in stride(from:0,to:image.rgba.count,by:4) {
@@ -110,7 +114,7 @@ struct ScopeAccumulator {
                                    blue:Double(image.rgba[i+2])/alpha,x:x)
             }
         }
-        return accumulator.analysis()
+        return accumulator.analysis(palette:palette)
     }
 }
 
@@ -138,17 +142,20 @@ struct ScopePlotConfiguration:Equatable {
     let size:ScopePlotSize
     let hasPhoto:Bool
     let isComparing:Bool
+    var palette=ThemePalette()
 }
 struct ScopePlotKey:Equatable {
     let inputID:UUID
     let mode:PhotoScopeMode
     let size:ScopePlotSize
+    var palette=ThemePalette()
 }
 struct ScopePlotRequest:Equatable {
     let input:ScopeInput
     let mode:PhotoScopeMode
     let size:ScopePlotSize
-    var key:ScopePlotKey {.init(inputID:input.id,mode:mode,size:size)}
+    var palette=ThemePalette()
+    var key:ScopePlotKey {.init(inputID:input.id,mode:mode,size:size,palette:palette)}
 }
 struct ScopePlotFrame {
     let key:ScopePlotKey
@@ -158,25 +165,22 @@ struct ScopePlotFrame {
 /// All curve construction, grid geometry, font shaping and bitmap drawing
 /// happens on the scope queue. No Canvas or SwiftUI Path work on the UI thread.
 enum ScopeRasterRenderer {
-    static func render(_ analysis:ScopeAnalysis,mode:PhotoScopeMode,size:ScopePlotSize)->CGImage? {
+    static func render(_ analysis:ScopeAnalysis,mode:PhotoScopeMode,size:ScopePlotSize,palette:ThemePalette = .init())->CGImage? {
         dispatchPrecondition(condition:.notOnQueue(.main))
         guard mode != .none,let space=CGColorSpace(name:CGColorSpace.sRGB),
               let ctx=CGContext(data:nil,width:size.width*2,height:size.height*2,bitsPerComponent:8,
                 bytesPerRow:size.width*8,space:space,bitmapInfo:CGImageAlphaInfo.premultipliedLast.rawValue) else{return nil}
         ctx.scaleBy(x:2,y:2)
         let w=Double(size.width),h=Double(size.height)
-        func color(_ r:Double,_ g:Double,_ b:Double,_ a:Double=1)->CGColor {
-            CGColor(red:r,green:g,blue:b,alpha:a)
-        }
         func line(_ a:CGPoint,_ b:CGPoint,alpha:Double=0.17) {
-            ctx.setStrokeColor(color(1,1,1,alpha));ctx.setLineWidth(1)
+            ctx.setStrokeColor(palette["scope.grid"].cg(alpha:alpha));ctx.setLineWidth(1)
             ctx.move(to:a);ctx.addLine(to:b);ctx.strokePath()
         }
-        func label(_ text:String,_ point:CGPoint,tint:CGColor=color(0.66,0.66,0.66),align:Double=0.5) {
+        func label(_ text:String,_ point:CGPoint,tint:CGColor?=nil,align:Double=0.5) {
             let font=CTFontCreateWithName("Helvetica" as CFString,10,nil)
             let attributed=NSAttributedString(string:text,attributes:[
                 NSAttributedString.Key(kCTFontAttributeName as String):font,
-                NSAttributedString.Key(kCTForegroundColorAttributeName as String):tint])
+                NSAttributedString.Key(kCTForegroundColorAttributeName as String):tint ?? palette["scope.label"].cg()])
             let textLine=CTLineCreateWithAttributedString(attributed)
             let width=CTLineGetTypographicBounds(textLine,nil,nil,nil)
             ctx.textMatrix = .identity
@@ -194,7 +198,7 @@ enum ScopeRasterRenderer {
             label("0",CGPoint(x:frame.minX,y:8),align:0)
             label("255",CGPoint(x:frame.maxX,y:8),align:1)
             let peak=max(1,analysis.histogram.reduce(0){max($0,$1.max() ?? 0)})
-            let colors:[(Double,Double,Double)]=[(1,1,1),(1,0.34,0.34),(0.34,0.94,0.45),(0.36,0.58,1)]
+            let colors=["scope.histogramLuma","scope.histogramRed","scope.histogramGreen","scope.blue"].map { palette[$0] }
             for (channel,bins) in analysis.histogram.enumerated().reversed() {
                 let curve=CGMutablePath()
                 for (i,count) in bins.enumerated() {
@@ -205,8 +209,8 @@ enum ScopeRasterRenderer {
                 let fill=curve.mutableCopy()!
                 fill.addLine(to:CGPoint(x:frame.maxX,y:frame.minY));fill.addLine(to:CGPoint(x:frame.minX,y:frame.minY));fill.closeSubpath()
                 let c=colors[channel]
-                ctx.addPath(fill);ctx.setFillColor(color(c.0,c.1,c.2,channel==0 ? 0.10:0.17));ctx.fillPath()
-                ctx.addPath(curve);ctx.setStrokeColor(color(c.0,c.1,c.2,0.88));ctx.setLineWidth(0.8);ctx.strokePath()
+                ctx.addPath(fill);ctx.setFillColor(c.cg(alpha:channel==0 ? 0.10:0.17));ctx.fillPath()
+                ctx.addPath(curve);ctx.setStrokeColor(c.cg(alpha:0.88));ctx.setLineWidth(0.8);ctx.strokePath()
             }
         case .waveform,.rgbParade:
             let frame=CGRect(x:27,y:15,width:max(1,w-34),height:max(1,h-24))
@@ -218,7 +222,7 @@ enum ScopeRasterRenderer {
             ctx.interpolationQuality = .none
             ctx.draw(mode == .rgbParade ? analysis.rgbParade:analysis.waveform,in:frame)
             if mode == .rgbParade {
-                let colors=[color(1,0.32,0.32),color(0.3,0.95,0.45),color(0.36,0.58,1)]
+                let colors=["scope.red","scope.green","scope.blue"].map { palette[$0].cg() }
                 for i in 0..<3 {
                     let x=frame.minX+frame.width*(Double(i)+0.5)/3
                     label(["R","G","B"][i],CGPoint(x:x,y:7),tint:colors[i])
@@ -235,7 +239,7 @@ enum ScopeRasterRenderer {
             func point(_ cb:Double,_ cr:Double)->CGPoint {CGPoint(x:center.x+cb*scale,y:center.y+cr*scale)}
             for level in [0.15,0.30,0.45,0.60] {
                 let radius=level*scale
-                ctx.setStrokeColor(color(1,1,1,level==0.60 ? 0.25:0.11));ctx.setLineWidth(1)
+                ctx.setStrokeColor(palette["scope.grid"].cg(alpha:level==0.60 ? 0.25:0.11));ctx.setLineWidth(1)
                 ctx.strokeEllipse(in:CGRect(x:center.x-radius,y:center.y-radius,width:radius*2,height:radius*2))
             }
             ctx.setLineDash(phase:0,lengths:[3,4])
@@ -247,11 +251,11 @@ enum ScopeRasterRenderer {
             for (name,r,g,b) in targets {
                 let chroma=VectorscopeHistogram.chroma(red:r,green:g,blue:b)
                 let p=point(chroma.x*0.75,chroma.y*0.75)
-                let tint=color(r*0.8+0.2,g*0.8+0.2,b*0.8+0.2)
+                let tint=palette["scope.target."+name].cg()
                 ctx.setStrokeColor(tint);ctx.setLineWidth(1);ctx.stroke(CGRect(x:p.x-3,y:p.y-3,width:6,height:6))
                 label(name,point(chroma.x*0.98,chroma.y*0.98),tint:tint)
             }
-            ctx.setFillColor(color(1,1,1,0.7));ctx.fillEllipse(in:CGRect(x:center.x-1.5,y:center.y-1.5,width:3,height:3))
+            ctx.setFillColor(palette["scope.grid"].cg(alpha:0.7));ctx.fillEllipse(in:CGRect(x:center.x-1.5,y:center.y-1.5,width:3,height:3))
         }
         return ctx.makeImage()
     }
@@ -262,13 +266,17 @@ enum ScopeRasterRenderer {
 final class ScopeRasterWorker:@unchecked Sendable {
     private var cache:[UUID:ScopeAnalysis]=[:]
     private var recent:[UUID]=[]
+    private var palette=ThemePalette()
     func render(_ request:ScopePlotRequest)->ScopePlotFrame? {
         dispatchPrecondition(condition:.notOnQueue(.main))
-        guard let analysis=cache[request.input.id] ?? ScopeAccumulator.calculate(data:request.input.data,bitmap:request.input.image) else{return nil}
+        if request.palette != palette {
+            palette=request.palette;cache.removeAll();recent.removeAll()
+        }
+        guard let analysis=cache[request.input.id] ?? ScopeAccumulator.calculate(data:request.input.data,bitmap:request.input.image,palette:palette) else{return nil}
         cache[request.input.id]=analysis
         recent.removeAll{$0==request.input.id};recent.append(request.input.id)
         while recent.count>3 {cache.removeValue(forKey:recent.removeFirst())}
-        guard let bitmap=ScopeRasterRenderer.render(analysis,mode:request.mode,size:request.size) else{return nil}
+        guard let bitmap=ScopeRasterRenderer.render(analysis,mode:request.mode,size:request.size,palette:palette) else{return nil}
         return ScopePlotFrame(key:request.key,image:bitmap)
     }
 }
@@ -299,7 +307,7 @@ final class ScopeRasterWorker:@unchecked Sendable {
               let input=config.isComparing ? config.input:(dragInput ?? config.input) else {
             requested=nil;pending=nil;return
         }
-        let next=ScopePlotRequest(input:input,mode:config.mode,size:config.size)
+        let next=ScopePlotRequest(input:input,mode:config.mode,size:config.size,palette:config.palette)
         guard requested != next else{return}
         requested=next
         if frame?.key == next.key {pending=nil;return}
@@ -317,7 +325,7 @@ final class ScopeRasterWorker:@unchecked Sendable {
                 self.inFlight=nil
                 // Keep the old plot during updates. Intermediate completed
                 // live frames can be displayed; never show another mode.
-                if let wanted=self.requested,wanted.mode==job.mode,self.frame?.key != wanted.key {
+                if let wanted=self.requested,wanted.mode==job.mode,wanted.palette==job.palette,self.frame?.key != wanted.key {
                     if let result {self.frame=result;if self.failedID != nil {self.failedID=nil}}
                     else if wanted==job {self.failedID=job.input.id}
                 }
@@ -336,21 +344,21 @@ struct PhotoScopePlot:View {
     var body:some View {
         VStack(spacing:3) {
             GeometryReader {geo in
-                let config=ScopePlotConfiguration(input:input,mode:mode,size:ScopePlotSize(geo.size),hasPhoto:hasPhoto,isComparing:isComparing)
+                let config=ScopePlotConfiguration(input:input,mode:mode,size:ScopePlotSize(geo.size),hasPhoto:hasPhoto,isComparing:isComparing,palette:UITheme.shared.palette.scopeColors)
                 ZStack {
-                    RoundedRectangle(cornerRadius:6).fill(Color(white:0.035))
+                    RoundedRectangle(cornerRadius:6).fill(UITheme.color("graph.background"))
                     if hasPhoto,let frame=store.frame,frame.key.mode==mode {
                         Image(decorative:frame.image,scale:2).resizable()
                             .accessibilityLabel(mode.rawValue+" scope")
                     } else if !hasPhoto || store.failedID==input?.id && input != nil {
                         Text(!hasPhoto ? "Drop a photo to view scopes":"Scope unavailable")
-                            .font(.caption).foregroundStyle(.secondary)
-                            .padding(6).background(Color(white:0.105),in:Capsule())
+                            .font(.caption).foregroundStyle(UITheme.color("text.secondary"))
+                            .padding(6).background(UITheme.color("window.card"),in:Capsule())
                     }
                 }
                 .onChange(of:config,initial:true){_,next in store.configure(next)}
             }
-            Text(mode.detail).font(.caption2).foregroundStyle(.secondary)
+            Text(mode.detail).font(.caption2).foregroundStyle(UITheme.color("text.secondary"))
                 .lineLimit(1).minimumScaleFactor(0.7)
         }
         .onDisappear {store.deactivate()}

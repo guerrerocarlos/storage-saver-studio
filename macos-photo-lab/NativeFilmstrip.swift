@@ -82,6 +82,7 @@ final class FilmstripNativeCell:NSView {
     private var item:FilmstripPresentationItem?
     private var height:CGFloat=128
     private var hovering=false
+    private var themeSubscription:UITheme.Subscription?
     var displayedImage:NSImage? {picture.image}
     var showsSavedBadge:Bool {!savedBadge.isHidden}
     var photoID:UUID? {item?.id}
@@ -93,18 +94,18 @@ final class FilmstripNativeCell:NSView {
         super.init(frame:frame)
         wantsLayer=true
         picture.imageScaling = .scaleProportionallyUpOrDown
-        picture.wantsLayer=true;picture.layer?.backgroundColor=NSColor.black.cgColor
+        picture.wantsLayer=true
         caption.font = .systemFont(ofSize:NSFont.smallSystemFontSize)
         caption.lineBreakMode = .byTruncatingMiddle;caption.alignment = .center
         dot.wantsLayer=true;dot.layer?.cornerRadius=3.5
         mark.imageScaling = .scaleProportionallyUpOrDown
-        mark.contentTintColor = .white
         savedBadge.imageScaling = .scaleProportionallyUpOrDown
-        savedBadge.contentTintColor = .white
         savedBadge.image=Self.savedBadgeImage
         savedBadge.isHidden=true
         for view in [picture,caption,dot,mark,savedBadge] {addSubview(view)}
         setAccessibilityElement(true);setAccessibilityRole(.button)
+        refreshColors()
+        themeSubscription=UITheme.observe { [weak self] in self?.refreshColors() }
     }
     required init?(coder:NSCoder) {fatalError("init(coder:) has not been implemented")}
     override func hitTest(_ point:NSPoint)->NSView? {interactive && bounds.contains(convert(point,from:superview)) ? self:nil}
@@ -112,12 +113,10 @@ final class FilmstripNativeCell:NSView {
         guard item != next || self.height != height else{return}
         if item?.id != next.id {hovering=false}
         item=next;self.height=height
-        layer?.backgroundColor=NSColor(white:next.selected ? (next.active ? 0.26:0.19):0.115,alpha:1).cgColor
+        refreshColors()
         layer?.borderWidth=next.selected ? 2:0
-        layer?.borderColor=NSColor(white:next.active ? 0.85:0.52,alpha:1).cgColor
-        caption.stringValue=next.name;caption.textColor=next.selected ? .labelColor:.secondaryLabelColor
+        caption.stringValue=next.name
         dot.isHidden=next.phase == .original
-        dot.layer?.backgroundColor=(next.phase == .complete ? NSColor.systemGreen:next.phase == .rendering ? .systemRed:.gray).cgColor
         savedBadge.isHidden = !next.exported
         mark.isHidden=next.disposition == .unmarked
         mark.image=NSImage(systemSymbolName:next.disposition == .picked ? "heart.fill":"xmark",accessibilityDescription:nil)
@@ -126,6 +125,19 @@ final class FilmstripNativeCell:NSView {
         if !interactive {setAccessibilityRole(.image)}
         toolTip=interactive ? next.name+(next.exported ? " — Exported":" — Queued")+"; hover for original · P: Pick · X: Reject · ⇧ click: Select range · ⌘ click: Toggle selection · Double-click: Show original in Finder · ⇧ or ⌘ double-click: Show latest saved file":nil
         updatePicture();needsLayout=true
+    }
+    private func refreshColors() {
+        picture.layer?.backgroundColor=UITheme.native("viewer.background").cgColor
+        mark.contentTintColor=UITheme.native("filmstrip.reviewMark")
+        savedBadge.contentTintColor=UITheme.native("filmstrip.exportMark")
+        let active=item?.active==true
+        let selected=item?.selected==true
+        layer?.backgroundColor=UITheme.native(selected ? (active ? "filmstrip.active" : "filmstrip.selected") : "filmstrip.cell").cgColor
+        layer?.borderColor=UITheme.native(active ? "filmstrip.activeBorder" : "filmstrip.selectionBorder").cgColor
+        caption.textColor=UITheme.native(selected ? "text.primary" : "text.secondary")
+        let phase=item?.phase
+        dot.layer?.backgroundColor=UITheme.native(phase == .complete ? "filmstrip.complete" :
+            phase == .rendering ? "filmstrip.rendering" : "filmstrip.pending").cgColor
     }
     private static let savedBadgeImage=NSImage(systemSymbolName:"checkmark",accessibilityDescription:nil)
     private static let placeholder=NSImage(systemSymbolName:"photo.on.rectangle.angled",accessibilityDescription:nil)?.withSymbolConfiguration(.init(pointSize:28,weight:.regular))
@@ -207,6 +219,7 @@ struct FilmstripCenteringClock {
 /// every pixel of scroll. Thumbnail demand is reported at rest.
 final class NativeFilmstripView:NSScrollView {
     private let strip=NSView()
+    private var themeSubscription:UITheme.Subscription?
     private var items:[FilmstripPresentationItem]=[]
     private var frames:[NSRect]=[]
     private var cells:[Int:FilmstripNativeCell]=[:]
@@ -246,12 +259,16 @@ final class NativeFilmstripView:NSScrollView {
 
     override init(frame:NSRect) {
         super.init(frame:frame)
-        drawsBackground=true;backgroundColor=NSColor(white:0.065,alpha:1)
+        drawsBackground=true;backgroundColor=UITheme.native("window.chrome")
+        themeSubscription=UITheme.observe { [weak self] in
+            self?.backgroundColor=UITheme.native("window.chrome")
+            self?.emptyLabel.textColor=UITheme.native("text.secondary")
+        }
         hasHorizontalScroller=false;hasVerticalScroller=false
         horizontalScrollElasticity = .allowed;verticalScrollElasticity = .none
         strip.wantsLayer=true
         documentView=strip
-        emptyLabel.font = .systemFont(ofSize:12);emptyLabel.textColor = .secondaryLabelColor
+        emptyLabel.font = .systemFont(ofSize:12);emptyLabel.textColor=UITheme.native("text.secondary")
         strip.addSubview(emptyLabel)
         contentView.postsBoundsChangedNotifications=false
         observer=NotificationCenter.default.addObserver(forName:NSView.boundsDidChangeNotification,object:contentView,queue:nil){[weak self] _ in
@@ -544,12 +561,14 @@ final class NativeFilmstripView:NSScrollView {
 /// view recycling, prefetch, hover tracking, timers or model callbacks.
 final class StaticFilmstripScrollView:NSScrollView {
     private let strip=NSView()
+    private var themeSubscription:UITheme.Subscription?
     let snapshot:[FilmstripPresentationItem]
     var mountedCount:Int {strip.subviews.count}
     init(frame:NSRect,items:[FilmstripPresentationItem],height:CGFloat) {
         snapshot=items
         super.init(frame:frame)
-        drawsBackground=true;backgroundColor=NSColor(white:0.065,alpha:1)
+        drawsBackground=true;backgroundColor=UITheme.native("window.chrome")
+        themeSubscription=UITheme.observe { [weak self] in self?.backgroundColor=UITheme.native("window.chrome") }
         hasHorizontalScroller=false;hasVerticalScroller=false
         horizontalScrollElasticity = .allowed;verticalScrollElasticity = .none
         contentView.postsBoundsChangedNotifications=false
@@ -577,6 +596,7 @@ final class StaticCarouselWindow:NSWindow,NSWindowDelegate {
     var onClose:(()->Void)?
     private(set) var closed=false
     private let thumbnailHeight:CGFloat
+    private var themeSubscription:UITheme.Subscription?
     init(width:CGFloat,thumbnailHeight:CGFloat) {
         self.thumbnailHeight=thumbnailHeight
         super.init(contentRect:NSRect(x:0,y:0,width:width,height:thumbnailHeight+80),
@@ -590,6 +610,7 @@ final class StaticCarouselWindow:NSWindow,NSWindowDelegate {
         let loading=NSView(frame:contentLayoutRect)
         label.frame=loading.bounds;label.autoresizingMask=[.width,.height]
         loading.addSubview(label);contentView=loading
+        themeMessage(label,in:loading)
         center()
     }
     func install(items:[FilmstripPresentationItem],total:Int) {
@@ -603,12 +624,21 @@ final class StaticCarouselWindow:NSWindow,NSWindowDelegate {
         let unavailable=missing>0 ? " · \(missing) thumbnails unavailable":""
         let message=NSTextField(labelWithString:"\(items.count)\(partial) photos · Frozen AppKit cells · Scroll horizontally\(unavailable)")
         message.alignment = .center;message.font = .systemFont(ofSize:12)
-        message.textColor = .secondaryLabelColor
         message.lineBreakMode = .byTruncatingTail
         message.frame=NSRect(x:8,y:thumbnailHeight+51,width:max(0,root.bounds.width-16),height:18)
         message.autoresizingMask=[.width,.minYMargin]
         root.addSubview(scroll);root.addSubview(message)
         contentView=root
+        themeMessage(message,in:root)
+    }
+    private func themeMessage(_ label:NSTextField,in view:NSView) {
+        func apply(_ label:NSTextField?, _ view:NSView?) {
+            label?.textColor=UITheme.native("text.secondary")
+            view?.layer?.backgroundColor=UITheme.native("window.chrome").cgColor
+        }
+        view.wantsLayer=true
+        apply(label,view)
+        themeSubscription=UITheme.observe { [weak label,weak view] in apply(label,view) }
     }
     func windowDidBecomeKey(_ notification:Notification) {onFocusChange?(true)}
     func windowDidResignKey(_ notification:Notification) {onFocusChange?(false)}

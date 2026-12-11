@@ -21,59 +21,30 @@ final class PhotoAdjustmentSliderCell:NSSliderCell {
             }
         }
 
-        /// Representative OKLab swatches use the same hue angles as the native
-        /// editing pipeline. Reduce chroma for out-of-gamut colors rather than
-        /// shifting the shown hue with independent channel clipping.
-        private static func swatch(angle:Double,lightness:Double,chroma:Double)->NSColor {
-            let radians=angle*Double.pi/180
-            var c=chroma
-            var rgb=(0.0,0.0,0.0)
-            for _ in 0..<20 {
-                let a=cos(radians)*c,b=sin(radians)*c
-                let l=pow(lightness+0.3963377774*a+0.2158037573*b,3)
-                let m=pow(lightness-0.1055613458*a-0.0638541728*b,3)
-                let s=pow(lightness-0.0894841775*a-1.2914855480*b,3)
-                rgb=(4.0767416621*l-3.3077115913*m+0.2309699292*s,
-                     -1.2684380046*l+2.6097574011*m-0.3413193965*s,
-                     -0.0041960863*l-0.7034186147*m+1.7076147010*s)
-                if [rgb.0,rgb.1,rgb.2].allSatisfy({$0>=0 && $0<=1}) {break}
-                c*=0.82
-            }
-            func gamma(_ value:Double)->CGFloat {
-                let v=max(0,min(1,value))
-                return CGFloat(v<=0.0031308 ? 12.92*v:1.055*pow(v,1/2.4)-0.055)
-            }
-            return NSColor(srgbRed:gamma(rgb.0),green:gamma(rgb.1),blue:gamma(rgb.2),alpha:1)
+        static var hueSectorColors: [NSColor] {
+            (1...12).map { UITheme.native("hue.\($0).dot") }
         }
 
-        /// The selector uses the same OKLab hue and gamut mapping as each
-        /// sector's saturation track, not a different HSV color wheel.
-        static let hueSectorColors:[NSColor]=(0..<12).map {
-            swatch(angle:Double($0)*30,lightness:0.65,chroma:0.20)
-        }
-
-        var colors:[NSColor] {
+        var colors: [NSColor] {
+            let prefix: String
+            let count: Int
             switch self {
-            case .neutral:return [NSColor(white:0.30,alpha:1),NSColor(white:0.56,alpha:1)]
-            case .temperature:return [NSColor(srgbRed:0.20,green:0.40,blue:0.78,alpha:1),NSColor(srgbRed:0.84,green:0.68,blue:0.22,alpha:1)]
-            case .tint:return [NSColor(srgbRed:0.26,green:0.66,blue:0.32,alpha:1),NSColor(srgbRed:0.73,green:0.30,blue:0.73,alpha:1)]
-            case .saturation:
-                // These two global controls change intensity, not hue:
-                // a fixed representative hue gains chroma along the track.
-                return [0,0.08,0.20].map{Self.swatch(angle:25,lightness:0.65,chroma:$0)}
-            case .vibrance:
-                return [0,0.06,0.16].map{Self.swatch(angle:175,lightness:0.68,chroma:$0)}
-            case .hueSaturation(let sector):
-                return [0,0.07,0.13,0.20].map{Self.swatch(angle:Double(sector)*30,lightness:0.65,chroma:$0)}
-            case .hueLuminance(let sector):
-                return [0.30,0.65,0.90].map{Self.swatch(angle:Double(sector)*30,lightness:$0,chroma:0.12)}
-            case .hueRotation(let sector):
-                return [-60,-30,0,30,60].map{Self.swatch(angle:Double(sector)*30+Double($0),lightness:0.65,chroma:0.12)}
+            case .neutral: (prefix, count) = ("slider.track", 2)
+            case .temperature: (prefix, count) = ("slider.warmth", 2)
+            case .tint: (prefix, count) = ("slider.tint", 2)
+            case .saturation: (prefix, count) = ("slider.saturation", 3)
+            case .vibrance: (prefix, count) = ("slider.vibrance", 3)
+            case .hueSaturation(let sector): (prefix, count) = ("hue.\(sector+1).saturation", 4)
+            case .hueLuminance(let sector): (prefix, count) = ("hue.\(sector+1).luminance", 3)
+            case .hueRotation(let sector): (prefix, count) = ("hue.\(sector+1).rotation", 5)
             }
+            return (1...count).map { UITheme.native("\(prefix).\($0)") }
         }
     }
     var palette:Palette = .neutral
     private var gradientCache:(palette:Palette,enabled:Bool,gradient:NSGradient)?
+
+    func themeDidChange() { gradientCache = nil }
 
     override func drawBar(inside rect:NSRect,flipped:Bool) {
         let height:CGFloat=2.5
@@ -99,7 +70,8 @@ final class PhotoAdjustmentSliderCell:NSSliderCell {
 
     override func drawKnob(_ knobRect:NSRect) {
         let rect=thumbRect(for:knobRect)
-        NSColor(white:isHighlighted ? 0.86:0.72,alpha:isEnabled ? 1:0.48).setFill()
+        UITheme.native(isHighlighted ? "slider.thumbTracking" : "slider.thumb")
+            .withAlphaComponent(isEnabled ? 1 : 0.48).setFill()
         NSBezierPath(roundedRect:rect,xRadius:rect.height/2,yRadius:rect.height/2).fill()
     }
 }
@@ -158,7 +130,13 @@ final class SelectableNSSlider:NSSlider {
         get {PhotoAdjustmentSliderCell.self}
         set {}
     }
+    private lazy var themeSubscription = UITheme.observe { [weak self] in
+        (self?.cell as? PhotoAdjustmentSliderCell)?.themeDidChange()
+        self?.needsDisplay = true
+    }
+
     func setPalette(for title:String,hueSector:Int?=nil) {
+        _ = themeSubscription
         guard let styled=cell as? PhotoAdjustmentSliderCell else{return}
         let palette=PhotoAdjustmentSliderCell.Palette.forTitle(title,hueSector:hueSector)
         if styled.palette != palette {styled.palette=palette;needsDisplay=true}

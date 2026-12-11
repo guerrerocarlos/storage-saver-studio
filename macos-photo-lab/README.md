@@ -20,6 +20,23 @@ external rendering subprocess.
 See the [photo benchmark record](../docs/PHOTO_BENCHMARK_2023.md) for
 the underlying pipeline. The updater checks GitHub at launch and hourly; see [In-app updates](../README.md#in-app-updates). Photo processing remains local.
 
+## UI colors
+
+Press **⌘,** or choose **Storage Saver Studio → Settings…** to open
+`~/Library/Application Support/Storage Saver Studio/UI Colors.txt` in the
+default text editor. The file starts with every app theme color and its
+default RGB hex value, including window and viewer surfaces, text, controls,
+status indicators, filmstrip, crop guides, curves, scopes, and each stop
+of the slider gradients.
+
+Set colors as `name = #RRGGBB` and save to apply them to the open app.
+Lines beginning with `#` are comments. Remove or comment out individual
+settings to restore their defaults. If a line is invalid, the app displays
+its line number and keeps the last valid palette until the file is fixed.
+Native macOS menus, dialogs and system cursors use the system appearance.
+Theme settings are local and affect UI drawing only.
+
+
 ## Browser integration
 
 Use the registered `sss://review?raw=…&processed=…` scheme with percent-encoded absolute local RAW and processed image paths. It selects the RAW in the filmstrip and attaches the processed JPEG as its comparison reference, respecting the photo’s explicit pane preference. No media write, export or network request is triggered.
