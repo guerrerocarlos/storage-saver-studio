@@ -20,19 +20,29 @@ struct AdaptiveSliderRanges:Codable,Equatable {
     }
     func range(for name:String,baseline:ClosedRange<Double>,current:Double?=nil)->ClosedRange<Double> {
         var lower=baseline.lowerBound,upper=baseline.upperBound
-        if let bounds=expanded[name],bounds.lower.isFinite,bounds.upper.isFinite,Float(bounds.lower).isFinite,Float(bounds.upper).isFinite,bounds.lower<=bounds.upper {
-            lower=min(lower,bounds.lower);upper=max(upper,bounds.upper)
+        func extend(_ requested:Double) {
+            guard !baseline.contains(requested),
+                  let value=SliderTypedInput.value(requested,for:name) else{return}
+            lower=min(lower,value);upper=max(upper,value)
+            // Keep both signs reachable, without shrinking the normal range
+            // or introducing an invalid endpoint on positive-only controls.
+            if let opposite=SliderTypedInput.value(-value,for:name) {
+                lower=min(lower,opposite);upper=max(upper,opposite)
+            }
         }
-        if let current,current.isFinite,Float(current).isFinite {
-            lower=min(lower,current);upper=max(upper,current)
+        if let bounds=expanded[name],bounds.lower<=bounds.upper {
+            // Also mirror ranges saved by the earlier one-sided implementation.
+            extend(bounds.lower);extend(bounds.upper)
         }
+        if let current {extend(current)}
         return lower...upper
     }
-    @discardableResult mutating func include(_ value:Double,for name:String,baseline:ClosedRange<Double>)->Bool {
-        guard value.isFinite,Float(value).isFinite else{return false}
+    @discardableResult mutating func include(_ requested:Double,for name:String,baseline:ClosedRange<Double>)->Bool {
+        guard let value=SliderTypedInput.value(requested,for:name) else{return false}
         let previous=range(for:name,baseline:baseline)
         guard !previous.contains(value) else{return false}
-        expanded[name]=Bounds(lower:min(value,previous.lowerBound),upper:max(value,previous.upperBound))
+        let next=range(for:name,baseline:baseline,current:value)
+        expanded[name]=Bounds(lower:next.lowerBound,upper:next.upperBound)
         return true
     }
     @discardableResult mutating func reset(_ name:String)->Bool {expanded.removeValue(forKey:name) != nil}
