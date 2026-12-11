@@ -503,6 +503,12 @@ import Darwin
             var rawOptions=options["raw_options"] as! [String:Any];rawOptions["raw_ev"]=0.56;changedRAW["raw_options"]=rawOptions
             let rawStage=try worker.request(["op":"preview","path":path,"advanced":changedRAW,"settings":settings])
             precondition(rawStage["development_cached"] as? Bool==false)
+            let withNeutral=try worker.request(["op":"load","path":path,"advanced":changedRAW,"original_options":options["raw_options"]!])
+            precondition(withNeutral["original_development_cached"] as? Bool==true && withNeutral["original_image"] as? Data==load["original_image"] as? Data,
+                         "An edited RAW can reuse independently developed neutral comparison pixels")
+            let activeEdited=try worker.request(["op":"preview","path":path,"advanced":changedRAW,"settings":settings])
+            precondition(activeEdited["development_cached"] as? Bool==true && activeEdited["image"] as? Data==rawStage["image"] as? Data,
+                         "Reading the neutral cache must not replace the active edited development")
             let estimate=try worker.request(["op":"auto_exposure","path":path,"advanced":changedRAW,"raw_stage":true])
             let initial=try worker.request(["op":"auto_exposure","path":path,"advanced":options,"raw_stage":true])
             precondition(estimate["ev"] as? Double==initial["ev"] as? Double,"RAW metering must ignore an existing RAW exposure")

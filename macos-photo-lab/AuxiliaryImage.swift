@@ -52,15 +52,15 @@ enum AuxiliaryMapKind:String,CaseIterable,Identifiable {
 enum AuxiliaryImage {
     static let hdrScale:Float=64
     private static let context=CIContext(options:[.workingColorSpace:CGColorSpace(name:CGColorSpace.extendedLinearSRGB)!,.cacheIntermediates:false,.priorityRequestLow:true])
-    static func hasHDR(_ url:URL)->Bool {
-        guard let source=CGImageSourceCreateWithURL(url as CFURL,nil) else{return false}
+    static func hasHDR(_ url:URL,source opened:CGImageSource?=nil)->Bool {
+        guard let source=opened ?? CGImageSourceCreateWithURL(url as CFURL,nil) else{return false}
         if CGImageSourceCopyAuxiliaryDataInfoAtIndex(source,0,kCGImageAuxiliaryDataTypeHDRGainMap) != nil{return true}
         if CGImageSourceCopyAuxiliaryDataInfoAtIndex(source,0,kCGImageAuxiliaryDataTypeISOGainMap) != nil{return true}
         return CIImage(contentsOf:url,options:[.auxiliaryHDRGainMap:true]) != nil
     }
     /// A map can be present without the calibration needed to reconstruct HDR.
-    static func calibratedHDR(_ url:URL)->CIImage? {
-        guard hasHDR(url) else{return nil}
+    static func calibratedHDR(_ url:URL,knownMap:Bool=false)->CIImage? {
+        guard knownMap || hasHDR(url) else{return nil}
         if let expanded=CIImage(contentsOf:url,options:[.expandToHDR:true,.applyOrientationProperty:true]),expanded.contentHeadroom>1.001{return expanded}
         if let base=CIImage(contentsOf:url,options:[.expandToHDR:false,.applyOrientationProperty:true]),
            let gain=CIImage(contentsOf:url,options:[.auxiliaryHDRGainMap:true,.applyOrientationProperty:true]) {
@@ -72,7 +72,7 @@ enum AuxiliaryImage {
     static func available(_ url:URL)->[AuxiliaryMapKind] {
         guard let source=CGImageSourceCreateWithURL(url as CFURL,nil) else{return []}
         return AuxiliaryMapKind.allCases.filter { kind in
-            if kind == .hdr {return hasHDR(url)}
+            if kind == .hdr {return hasHDR(url,source:source)}
             return CGImageSourceCopyAuxiliaryDataInfoAtIndex(source,0,kind.imageIOType) != nil
         }
     }
@@ -82,7 +82,11 @@ enum AuxiliaryImage {
             .transformed(by:CGAffineTransform(scaleX:CGFloat(width)/extent.width,y:CGFloat(height)/extent.height))
     }
     static func decodedPixels(_ url:URL,width:Int,height:Int,hdr:Bool)throws->NativePixels {
-        guard width>=2,height>=2,let image=(hdr ? calibratedHDR(url):CIImage(contentsOf:url,options:[.expandToHDR:false,.applyOrientationProperty:true])),!image.extent.isEmpty else {
+        let image=hdr ? calibratedHDR(url):CIImage(contentsOf:url,options:[.expandToHDR:false,.applyOrientationProperty:true])
+        return try decodedPixels(image,width:width,height:height,hdr:hdr)
+    }
+    static func decodedPixels(_ image:CIImage?,width:Int,height:Int,hdr:Bool)throws->NativePixels {
+        guard width>=2,height>=2,let image,!image.extent.isEmpty else {
             throw NSError(domain:"PhotoLab.Auxiliary",code:1,userInfo:[NSLocalizedDescriptionKey:"ImageIO could not decode the source rendition"])
         }
         let sample=fit(image,width:width,height:height)

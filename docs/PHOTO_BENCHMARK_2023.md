@@ -816,3 +816,23 @@ writes directly to the returned buffer rather than allocating a staging copy.
 Quality-only display work was ~8.2× faster in this run. The real encoded
 proxy is still recompressed independently; its new bytes reflect the new
 quality. Foreground preview/original SHA-256 digests match baseline.
+
+### Milestone 4 — reuse neutral RAW development and JPEG source information
+
+Neutral original/crop comparison can reuse an exact matching RAW sample
+without changing the active edited development. JPEG preview/export open
+one ImageIO source for dimensions, orientation, map detection and capture
+properties, and reuse the calibrated Core Image rendition rather than
+re-probing it. Calibration failures still use the existing SDR/error or
+original-container preservation behavior.
+
+| Operation | Before ms | After ms |
+|---|---:|---:|
+| Edited RAW load, already developed neutral comparison | 1822.96 | 1002.09 |
+| Cold Ultra HDR JPEG load | 102.01 | 85.83 |
+
+The RAW comparison workload primes the neutral sample, then times a load
+with changed RAW EV and neutral original requested. Run the JPEG workload
+with `./scripts/benchmark-preview.sh --hdr-fixtures` (two synthetic
+3840×2560 Ultra HDR JPEGs). All before/after preview and original SHA-256
+digests match within each workload.

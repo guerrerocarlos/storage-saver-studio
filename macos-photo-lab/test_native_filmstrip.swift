@@ -23,8 +23,9 @@ import AppKit
         window.layoutIfNeeded()
         precondition(view.mountedCount<15 && view.mountedCount>0,"Virtualize a long carousel")
         precondition(prefetched.contains(items[0].id) && prefetched.count<20 && !prefetched.contains(items[200].id))
-        // Real AppKit scroll-wheel delivery works with the scrollbar hidden.
-        let wheel=CGEvent(scrollWheelEvent2Source:nil,units:.pixel,wheelCount:2,wheel1:0,wheel2:-120,wheel3:0)!
+        // Real AppKit wheel delivery works with the scrollbar hidden.
+        // A discrete wheel packet does not require a trackpad gesture phase.
+        let wheel=CGEvent(scrollWheelEvent2Source:nil,units:.line,wheelCount:2,wheel1:0,wheel2:-4,wheel3:0)!
         view.scrollWheel(with:NSEvent(cgEvent:wheel)!)
         let deadline=Date().addingTimeInterval(0.08)
         while Date()<deadline {_=RunLoop.main.run(mode:.default,before:deadline)}
@@ -177,7 +178,7 @@ import AppKit
         precondition(!firstCell.interactive && firstCell.toolTip==nil && !firstCell.accessibilityPerformPress())
         firstCell.setHovered(true)
         precondition(firstCell.displayedImage===firstImage)
-        let staticWheel=CGEvent(scrollWheelEvent2Source:nil,units:.pixel,wheelCount:2,wheel1:0,wheel2:-120,wheel3:0)!
+        let staticWheel=CGEvent(scrollWheelEvent2Source:nil,units:.line,wheelCount:2,wheel1:0,wheel2:-4,wheel3:0)!
         staticView.scrollWheel(with:NSEvent(cgEvent:staticWheel)!)
         let staticDeadline=Date().addingTimeInterval(0.08)
         while Date()<staticDeadline {_=RunLoop.main.run(mode:.default,before:staticDeadline)}

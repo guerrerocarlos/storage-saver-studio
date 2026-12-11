@@ -325,3 +325,7 @@ Encoding-only adjustments reuse the current fitted display pixels. The
 encoded File preview still reflects the selected codec and quality after
 compression; changing HDR mapping updates the HDR display independently
 of the SDR base.
+
+Neutral RAW comparison reuses matching development samples without changing
+the active RAW edit. JPEG source metadata and gain-map calibration are
+reused within preview loads and exports without altering color or metadata.

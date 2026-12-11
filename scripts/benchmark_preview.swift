@@ -10,14 +10,29 @@ import CryptoKit
         let folder=fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try fm.createDirectory(at:folder,withIntermediateDirectories:true)
         defer {try? fm.removeItem(at:folder)}
-        let arguments=Array(CommandLine.arguments.dropFirst())
-        guard arguments.isEmpty || arguments.count==2 else {
-            throw NSError(domain:"Benchmark",code:1,userInfo:[NSLocalizedDescriptionKey:"Supply two local RAW or JPEG inputs, or omit both for synthetic JPEGs."])
+        var arguments=Array(CommandLine.arguments.dropFirst())
+        let hdrFixtures=arguments.first=="--hdr-fixtures"
+        if hdrFixtures {arguments.removeFirst()}
+        guard arguments.isEmpty || (!hdrFixtures && arguments.count==2) else {
+            throw NSError(domain:"Benchmark",code:1,userInfo:[NSLocalizedDescriptionKey:"Supply two local RAW/JPEG inputs, --hdr-fixtures, or omit arguments for synthetic SDR JPEGs."])
         }
+        var advanced=AdvancedSettings.defaults
+        advanced.outputFormat=hdrFixtures ? "jpeg_hdr":"jpeg_sdr"
+        let defaults=advanced.dictionary
+        let neutral=Controls().dictionary
         let sources:[URL]
         if arguments.isEmpty {
             sources=try (0..<2).map { index in
                 let url=folder.appendingPathComponent("synthetic-\(index).jpg")
+                if hdrFixtures {
+                    let raw=try NativePixels(pl_test_image(3840,2560))
+                    var controls=Controls();controls.exposure=Double(index)*(-0.3)
+                    let preset=NativePipeline.preset(settings:controls.dictionary,advanced:defaults,baseline:try NativePipeline.loadBaseline())
+                    let styled=try raw.styled(preset,stage:0).styled(preset,stage:1)
+                    let (data,_)=try NativePipeline.encode(raw:raw,styled:styled,preset:preset,format:"jpeg_hdr",allowFallback:false)
+                    try data.write(to:url)
+                    return url
+                }
                 let sample=try NativePixels(pl_test_image(6000,4000))
                 let image=try NativePipeline.bitmap(sample,gammaEncode:index==0)
                 guard let dest=CGImageDestinationCreateWithURL(url as CFURL,UTType.jpeg.identifier as CFString,1,nil) else {fatalError("Fixture destination")}
@@ -26,10 +41,6 @@ import CryptoKit
                 return url
             }
         } else {sources=arguments.map{URL(fileURLWithPath:$0).standardizedFileURL}}
-        var advanced=AdvancedSettings.defaults
-        advanced.outputFormat="jpeg_sdr"
-        let defaults=advanced.dictionary
-        let neutral=Controls().dictionary
         let worker=try Worker()
         // Warm shader compilation independently of the measured cold source load.
         _=try NativePixels(pl_test_image(64,64)).resized(32,32)
@@ -56,8 +67,15 @@ import CryptoKit
             try measure("edited_thumbnail") {try request("filmstrip_thumbnail",sources[1])}
             _=try request("preview",sources[1])
             try measure("return_to_photo") {try request("preview",sources[0],edit)}
+            if !NativePipeline.isJPEGSource(sources[0]) {
+                var editedRAW=advanced;editedRAW.rawEV=0.5
+                try measure("raw_edit_and_neutral") {
+                    try cold.request(["op":"load","path":sources[0].path,"advanced":editedRAW.dictionary,"original_options":defaults["raw_options"]!])
+                }
+            }
         }
-        print("Inputs: \(arguments.isEmpty ? "two synthetic 6000x4000 JPEGs":"two local sources"); Metal: \(pl_metal_available()==1)")
+        let fixture=hdrFixtures ? "two synthetic 3840x2560 Ultra HDR JPEGs" : "two synthetic 6000x4000 SDR JPEGs"
+        print("Inputs: \(arguments.isEmpty ? fixture:"two local sources"); Metal: \(pl_metal_available()==1)")
         for key in readings.keys.sorted() {
             let values=readings[key]!.sorted()
             print(String(format:"%-24@ median %8.2f ms  min %8.2f  max %8.2f",key as NSString,values[values.count/2],values.first!,values.last!))
