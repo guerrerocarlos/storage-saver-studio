@@ -456,6 +456,24 @@ import Darwin
         if let path=ProcessInfo.processInfo.environment["PHOTO_LAB_TEST_RAW"] {
             try awaitBackground {
             let worker=try Worker(),options=AdvancedSettings.defaults.dictionary,settings=Controls().dictionary
+            let miniRequest:[String:Any]=["op":"filmstrip_thumbnail","path":path,"advanced":options,"settings":settings]
+            let fastMini=try worker.request(miniRequest)
+            var exactRequest=miniRequest;exactRequest["exact_thumbnail"]=true
+            let exactMini=try worker.request(exactRequest)
+            let fast=(fastMini["raster"] as! CarouselRaster).image,exact=(exactMini["raster"] as! CarouselRaster).image
+            precondition(fast.width==exact.width && fast.height==exact.height)
+            let fastBytes=fast.dataProvider!.data! as Data,exactBytes=exact.dataProvider!.data! as Data
+            precondition(fastBytes.count==exactBytes.count)
+            let mse=zip(fastBytes,exactBytes).reduce(0.0){sum,pair in
+                let delta=Double(pair.0)-Double(pair.1);return sum+delta*delta
+            }/Double(fastBytes.count)
+            let psnr=mse==0 ? Double.infinity:10*log10(255*255/mse)
+            precondition(psnr>30,"Reduced miniature must stay visually close to exact rendering")
+            print("Real RAW miniature reduced development: \(fastMini["reduced_development"]!), PSNR vs exact: \(psnr) dB")
+            var custom=options;var customRaw=custom["raw_options"] as! [String:Any];customRaw["raw_ev"]=0.3;custom["raw_options"]=customRaw
+            var customRequest=miniRequest;customRequest["advanced"]=custom
+            let customMini=try worker.request(customRequest)
+            precondition(customMini["reduced_development"] as? Bool==false,"Custom RAW settings must use full development")
             let load=try worker.request(["op":"load","path":path,"advanced":options,"original_options":options["raw_options"]!])
             precondition(load["original_image"] is Data)
             let first=try worker.request(["op":"preview","path":path,"advanced":options,"settings":settings])

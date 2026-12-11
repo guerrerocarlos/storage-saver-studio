@@ -151,6 +151,20 @@ enum NativePipeline {
         let p=try NativePixels(url.path.withCString{path in text.withCString{pl_develop(path,$0,Int32(edge),&w,&h)}})
         return(p,Int(w),Int(h))
     }
+    /// Approximate reduced sensor development is restricted to display-only
+    /// miniatures with neutral RAW options and compatible Bayer geometry.
+    static func developMiniature(_ url:URL,options:[String:Any])throws->(NativePixels,Int,Int,Bool) {
+        if !isJPEGSource(url),try jsonData(options)==jsonData(dictionary(AdvancedSettings.defaults.dictionary,"raw_options")) {
+            let text=try jsonString(options)
+            var w:Int32=0,h:Int32=0
+            let reduced=url.path.withCString{path in text.withCString{pl_develop_miniature(path,$0,384,&w,&h)}}
+            if let reduced {
+                return (try NativePixels(reduced),Int(w),Int(h),true)
+            }
+        }
+        let (pixels,w,h)=try develop(url,options:options,edge:384)
+        return (pixels,w,h,false)
+    }
     static func bitmap(_ p:NativePixels,gammaEncode:Bool=false)throws->CGImage {
         let rgb=try data(pl_rgb8(p.pointer,gammaEncode ? 1:0))
         guard let provider=CGDataProvider(data:rgb as CFData),
@@ -693,7 +707,13 @@ final class Worker {
             // HDR reconstruction, nor a 1440px original/comparison proxy.
             let crop=CropSettings(dictionary:dictionary(preset,"crop"))
             let options=NativePipeline.isJPEGSource(url) ? [:]:dictionary(preset,"raw_options")
-            let (developed,w,h)=try NativePipeline.develop(url,options:options,edge:crop.isIdentity ? 384:0)
+            let developed:NativePixels,w:Int,h:Int,reduced:Bool
+            if crop.isIdentity && q["exact_thumbnail"] as? Bool != true {
+                (developed,w,h,reduced)=try NativePipeline.developMiniature(url,options:options)
+            } else {
+                (developed,w,h)=try NativePipeline.develop(url,options:options,edge:crop.isIdentity ? 384:0)
+                reduced=false
+            }
             let sample=try NativePipeline.cropSample(developed,crop:crop,edge:384)
             let styled=try style(raw:sample,preset:preset,cache:false)
             let (cw,ch)=crop.nativeDimensions(width:w,height:h)
@@ -701,7 +721,7 @@ final class Worker {
             let (pw,ph)=NativePipeline.fit(styled.width,styled.height,boxWidth:min(384,tw),boxHeight:min(384,th))
             let image=try NativePipeline.bitmap(styled.resized(pw,ph))
             let original=q["include_original"] as? Bool==true ? try? NativePipeline.thumbnailBitmap(url,options:dictionary(q,"original_options")):nil
-            return ["raster":CarouselRaster(image:image,original:original)]
+            return ["raster":CarouselRaster(image:image,original:original),"reduced_development":reduced]
         case "crop_preview":
             guard let url=url else{throw nativeFailure("Open a RAW photo first")}
             _=try ensure(url,preset:preset,edge:1440)

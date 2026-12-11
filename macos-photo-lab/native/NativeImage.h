@@ -20,6 +20,7 @@ int pl_height(const PLImage *image);
 PLImage *pl_from_srgb8(const unsigned char *rgba,int width,int height);
 PLImage *pl_from_linear_rgba(const float *rgba,int width,int height,float scale);
 PLImage *pl_develop(const char *path, const char *options, int edge, int *fullWidth, int *fullHeight);
+PLImage *pl_develop_miniature(const char *path, const char *options, int edge, int *fullWidth, int *fullHeight);
 PLImage *pl_resize(const PLImage *image,int width,int height);
 PLImage *pl_crop_rotate(const PLImage *image,double x,double y,double cropWidth,double cropHeight,double angle,int quarterTurns,int width,int height);
 PLImage *pl_style(const PLImage *image,const char *preset,int stage);

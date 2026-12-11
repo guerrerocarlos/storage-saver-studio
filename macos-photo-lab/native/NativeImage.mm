@@ -176,19 +176,40 @@ extern "C" PLImage *pl_from_linear_rgba(const float *rgba,int w,int h,float scal
         return out.release();
     }catch(const std::exception&e){lastError=e.what();return nullptr;}
 }
-extern "C" PLImage *pl_develop(const char *path,const char *options,int edge,int *fw,int *fh){
+static PLImage *developImage(const char *path,const char *options,int edge,int *fw,int *fh,bool miniature){
     @autoreleasepool{try{
         configureLibRawThreads();NSDictionary *d=json(options);auto rawOwner=std::make_unique<LibRaw>();auto &raw=*rawOwner;checkRaw(raw.open_file(path));auto &p=raw.imgdata.params;
         NSString *wb=str(d,@"wb",@"camera");p.use_camera_wb=[wb isEqual:@"camera"];p.use_auto_wb=[wb isEqual:@"auto"];p.output_color=1;p.gamm[0]=1;p.gamm[1]=1;p.output_bps=16;p.no_auto_bright=!num(d,@"auto_bright");p.highlight=num(d,@"highlight_mode",2);p.fbdd_noiserd=num(d,@"fbdd");p.med_passes=num(d,@"median");p.threshold=num(d,@"noise");p.user_qual=num(d,@"demosaic",-1);p.adjust_maximum_thr=num(d,@"raw_maximum",.75);p.aber[0]=num(d,@"ca_red",1);p.aber[2]=num(d,@"ca_blue",1);p.exp_shift=exp2(num(d,@"raw_ev"));p.exp_correc=num(d,@"raw_ev")!=0;p.exp_preser=num(d,@"raw_preserve");
-        auto sizes=raw.imgdata.sizes;checkRaw(raw.unpack());checkRaw(raw.dcraw_process());int status=0;std::unique_ptr<libraw_processed_image_t,decltype(&LibRaw::dcraw_clear_mem)> bitmap(raw.dcraw_make_mem_image(&status),LibRaw::dcraw_clear_mem);checkRaw(status);
+        auto sizes=raw.imgdata.sizes;
+        // Half-size development is an approximation only for small
+        // display-only miniatures. Restrict it to ordinary, even Bayer
+        // geometry, where the full-size framing is unambiguous.
+        if(miniature){
+            auto &id=raw.imgdata.idata;
+            if(edge<=0||edge>384||id.filters<1000||id.colors!=3||sizes.flip!=0||
+               sizes.pixel_aspect!=1.0||sizes.width%2||sizes.height%2)return nullptr;
+            p.half_size=1;
+        }
+        checkRaw(raw.unpack());checkRaw(raw.dcraw_process());int status=0;std::unique_ptr<libraw_processed_image_t,decltype(&LibRaw::dcraw_clear_mem)> bitmap(raw.dcraw_make_mem_image(&status),LibRaw::dcraw_clear_mem);checkRaw(status);
         if(!bitmap||bitmap->type!=LIBRAW_IMAGE_BITMAP||bitmap->colors!=3||bitmap->bits!=16)throw std::runtime_error("Expected 16-bit RGB LibRaw image");
         int w=bitmap->width,h=bitmap->height,x=0,y=0;auto crop=sizes.raw_inset_crops[0];
-        if(sizes.flip==0&&crop.cwidth>0&&crop.cheight>0){int cx=int(crop.cleft)-sizes.left_margin,cy=int(crop.ctop)-sizes.top_margin;if(cx>=0&&cy>=0&&cx+crop.cwidth<=w&&cy+crop.cheight<=h){x=cx;y=cy;w=crop.cwidth;h=crop.cheight;}}
-        *fw=w;*fh=h;auto src=std::make_unique<PLImage>(w,h);auto q=src.get();auto pixels=reinterpret_cast<const uint16_t*>(bitmap->data);int stride=bitmap->width;
+        int divisor=miniature?2:1;
+        if(miniature&&(w*2!=sizes.width||h*2!=sizes.height))return nullptr;
+        if(sizes.flip==0&&crop.cwidth>0&&crop.cheight>0){
+            int cx=int(crop.cleft)-sizes.left_margin,cy=int(crop.ctop)-sizes.top_margin;
+            if(cx>=0&&cy>=0&&cx+crop.cwidth<=w*divisor&&cy+crop.cheight<=h*divisor){
+                if(miniature&&(cx%2||cy%2||crop.cwidth%2||crop.cheight%2))return nullptr;
+                x=cx/divisor;y=cy/divisor;w=crop.cwidth/divisor;h=crop.cheight/divisor;
+            }
+        }
+        if(miniature&&std::max(w,h)<edge)return nullptr;
+        *fw=w*divisor;*fh=h*divisor;auto src=std::make_unique<PLImage>(w,h);auto q=src.get();auto pixels=reinterpret_cast<const uint16_t*>(bitmap->data);int stride=bitmap->width;
         rows(h,^(int j){for(int i=0;i<w;i++){auto a=pixels+(size_t(j+y)*stride+i+x)*3;q->pixels[size_t(j)*w+i]={a[0]/65535.f,a[1]/65535.f,a[2]/65535.f};}});
         double scale=edge>0?std::min(1.,double(edge)/std::max(w,h)):1.;int nw=even(w*scale,w),nh=even(h*scale,h);if(nw==w&&nh==h)return src.release();return resizeImage(src.get(),nw,nh);
     }catch(const std::exception&e){lastError=e.what();return nullptr;}}
 }
+extern "C" PLImage *pl_develop(const char *path,const char *options,int edge,int *fw,int *fh){return developImage(path,options,edge,fw,fh,false);}
+extern "C" PLImage *pl_develop_miniature(const char *path,const char *options,int edge,int *fw,int *fh){return developImage(path,options,edge,fw,fh,true);}
 extern "C" PLBytes pl_thumbnail(const char *path){try{auto owner=std::make_unique<LibRaw>();auto &r=*owner;checkRaw(r.open_file(path));checkRaw(r.unpack_thumb());int err=0;std::unique_ptr<libraw_processed_image_t,decltype(&LibRaw::dcraw_clear_mem)> im(r.dcraw_make_mem_thumb(&err),LibRaw::dcraw_clear_mem);checkRaw(err);if(!im||im->type!=LIBRAW_IMAGE_JPEG)return {};return bytes(im->data,im->data_size);}catch(const std::exception&e){lastError=e.what();return {};}}
 extern "C" PLBytes pl_rgb8(const PLImage *p,int encode){try{std::vector<unsigned char> b(p->pixels.size()*3);auto q=b.data();rows(p->h,^(int y){for(int x=0;x<p->w;x++){size_t i=size_t(y)*p->w+x;auto v=encode?gam(p->pixels[i]):p->pixels[i];q[3*i]=lrintf(clip(v.r)*255);q[3*i+1]=lrintf(clip(v.g)*255);q[3*i+2]=lrintf(clip(v.b)*255);}});return bytes(b.data(),b.size());}catch(const std::exception&e){lastError=e.what();return {};}}
 static bool metalBaseline(const PLImage *src,PLImage *dst,const std::vector<double>& x,const std::vector<double>& y,const std::vector<RGB>& matrix,const std::vector<float>& hue,float tone,float strength,float limit) {

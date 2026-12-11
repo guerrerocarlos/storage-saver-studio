@@ -773,3 +773,26 @@ Return-to-photo development is eliminated on a cache hit (~94× faster in
 this run). The four emitted preview/original SHA-256 digests match baseline.
 Regression coverage includes JPEG source switches, modification invalidation,
 crop and RAW settings changes, byte-identical revisits, and a local CR3.
+
+### Milestone 2 — reduced development for background RAW miniatures
+
+If the RAW options are neutral, crop is identity and LibRaw reports
+compatible evenly aligned Bayer geometry, a display-only miniature uses
+half-size sensor development before the normal styling and Lanczos fit.
+Other RAW options, cropped photos, nonstandard geometry, foreground previews
+and exports retain the exact full-development path. This approximation is
+never used for exported pixels. The optional real-RAW regression test
+compares the fast and exact miniature geometry and PSNR, and verifies custom
+RAW options bypass the fast path.
+
+| Operation | Milestone 1 ms | Milestone 2 ms |
+|---|---:|---:|
+| Cold load | 958.41 | 972.95 |
+| Edited thumbnail | 873.22 | 177.06 |
+| Live adjustment | 5.34 | 5.79 |
+| Quality change (display only) | 3.16 | 3.43 |
+| Return to photo | 9.47 | 9.30 |
+
+The sampled CR3 miniature was ~4.9× faster, with 56.33 dB PSNR against
+the exact 384px render. Foreground preview/original SHA-256 digests are
+unchanged from baseline.

@@ -314,3 +314,9 @@ invalidates the sample; styling and compression retain independent settings.
 Full-resolution exports remain independently developed. Reproduce worker
 timings with `./scripts/benchmark-preview.sh [SOURCE_A SOURCE_B]` from the
 repository root; see the [optimization benchmarks](../docs/PHOTO_BENCHMARK_2023.md#optimization-milestones-2026-12-11).
+
+Background edited RAW thumbnails can use reduced sensor development when
+the photo has neutral RAW options, no crop and compatible Bayer geometry.
+The miniature retains the same framing and creative styling; other cases
+use exact full RAW development. This optimization is display-only and
+does not affect the foreground preview, original comparison or exports.
