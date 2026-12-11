@@ -105,19 +105,19 @@ import AppKit
         precondition(cell.showsSavedBadge,"Successful exports show the saved badge")
         cell.layout()
         let images=cell.subviews.compactMap{$0 as? NSImageView}
-        let thumbnail=images[0],reviewMark=images[1],diskette=images[2]
-        precondition(diskette.frame.maxX==thumbnail.frame.maxX-6 &&
-                     diskette.frame.maxY==thumbnail.frame.maxY-6)
+        let thumbnail=images[0],reviewMark=images[1],checkmark=images[2]
+        precondition(checkmark.frame.maxX==thumbnail.frame.maxX-6 &&
+                     checkmark.frame.maxY==thumbnail.frame.maxY-6)
         let picked=FilmstripPresentationItem(id:id,source:saved.source,name:saved.name,original:saved.original,
             preview:saved.preview,exported:true,phase:.complete,rendered:true,disposition:.picked,
             selected:true,active:true,exportedURL:exportedURL)
         cell.update(picked,height:128)
         cell.layout()
-        precondition(!reviewMark.isHidden && reviewMark.frame.maxX<diskette.frame.minX &&
-                     reviewMark.frame.maxY==diskette.frame.maxY)
+        precondition(!reviewMark.isHidden && reviewMark.frame.maxX<checkmark.frame.minX &&
+                     reviewMark.frame.maxY==checkmark.frame.maxY)
         cell.setFrameSize(NSSize(width:40,height:156))
         cell.layout()
-        precondition(thumbnail.frame.contains(reviewMark.frame) && thumbnail.frame.contains(diskette.frame))
+        precondition(thumbnail.frame.contains(reviewMark.frame) && thumbnail.frame.contains(checkmark.frame))
         cell.setFrameSize(NSSize(width:200,height:156))
         for modifiers:NSEvent.ModifierFlags in [[],.command,.shift,[.shift,.command]] {
             let click=NSEvent.mouseEvent(with:.leftMouseDown,location:.zero,modifierFlags:modifiers,

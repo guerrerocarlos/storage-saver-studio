@@ -100,6 +100,7 @@ final class FilmstripNativeCell:NSView {
         mark.imageScaling = .scaleProportionallyUpOrDown
         mark.contentTintColor = .white
         savedBadge.imageScaling = .scaleProportionallyUpOrDown
+        savedBadge.contentTintColor = .white
         savedBadge.image=Self.savedBadgeImage
         savedBadge.isHidden=true
         for view in [picture,caption,dot,mark,savedBadge] {addSubview(view)}
@@ -126,19 +127,7 @@ final class FilmstripNativeCell:NSView {
         toolTip=interactive ? next.name+(next.exported ? " — Exported":" — Queued")+"; hover for original · P: Pick · X: Reject · ⇧ click: Select range · ⌘ click: Toggle selection · Double-click: Show original in Finder · ⇧ or ⌘ double-click: Show latest saved file":nil
         updatePicture();needsLayout=true
     }
-    private static let savedBadgeImage=NSImage(size:NSSize(width:20,height:20),flipped:false){_ in
-        NSColor.white.setStroke()
-        let disk=NSBezierPath()
-        disk.move(to:NSPoint(x:2,y:2));disk.line(to:NSPoint(x:2,y:18))
-        disk.line(to:NSPoint(x:15,y:18));disk.line(to:NSPoint(x:18,y:15))
-        disk.line(to:NSPoint(x:18,y:2));disk.close()
-        disk.lineWidth=1.5;disk.lineJoinStyle = .round;disk.stroke()
-        let shutter=NSBezierPath(rect:NSRect(x:5,y:11,width:8,height:7))
-        shutter.lineWidth=1;shutter.stroke()
-        let label=NSBezierPath(rect:NSRect(x:5,y:2,width:10,height:6))
-        label.lineWidth=1;label.stroke()
-        return true
-    }
+    private static let savedBadgeImage=NSImage(systemSymbolName:"checkmark",accessibilityDescription:nil)
     private static let placeholder=NSImage(systemSymbolName:"photo.on.rectangle.angled",accessibilityDescription:nil)?.withSymbolConfiguration(.init(pointSize:28,weight:.regular))
     private func updatePicture() {
         guard let item=item else{return}
