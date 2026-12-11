@@ -751,3 +751,25 @@ These are sample timings, not performance guarantees.
 
 RAW development dominates both thumbnail generation and returning to a
 previous image. The existing live creative-edit pipeline is already fast.
+
+### Milestone 1 — bounded developed-preview cache
+
+The serial preview worker now retains up to four developed samples within
+96 MiB, including any calibrated source HDR partner. The cache key includes
+source path, size, modification timestamp, effective RAW options, sample
+edge and sanitized crop. A hit restores only immutable development pixels;
+styling is independently invalidated. Exports still develop full-resolution
+sources independently. The same local CR3 inputs and benchmark workload:
+
+| Operation | Baseline ms | Cache ms |
+|---|---:|---:|
+| Cold load | 960.79 | 958.41 |
+| Edited thumbnail | 868.61 | 873.22 |
+| Live adjustment | 5.77 | 5.34 |
+| Quality change (display only) | 3.45 | 3.16 |
+| Return to photo | 893.18 | 9.47 |
+
+Return-to-photo development is eliminated on a cache hit (~94× faster in
+this run). The four emitted preview/original SHA-256 digests match baseline.
+Regression coverage includes JPEG source switches, modification invalidation,
+crop and RAW settings changes, byte-identical revisits, and a local CR3.

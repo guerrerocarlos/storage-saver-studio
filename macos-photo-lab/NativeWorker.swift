@@ -486,34 +486,85 @@ final class Worker {
     private var sampleCrop=CropSettings.identity
     private struct ComparisonKey:Equatable {
         let source:URL
+        let size:Int64
+        let modified:Date?
         let crop:CropSettings
         let options:Data
         let width:Int
         let height:Int
     }
     private var comparisonCache:(key:ComparisonKey,data:Data)?
+    // Only developed preview samples are retained, never full-size export RAWs.
+    // The worker owns this small LRU exclusively on its serial queue.
+    private struct SampleKey:Equatable {
+        let source:URL
+        let size:Int64
+        let modified:Date?
+        let options:Data
+        let edge:Int
+        let crop:CropSettings
+    }
+    private struct Sample {
+        let key:SampleKey
+        let pixels:NativePixels
+        let hdr:NativePixels?
+        let uncalibratedHDR:Bool
+        let width:Int
+        let height:Int
+        let developmentMS:Int
+        var cost:Int {pixels.width*pixels.height*12+(hdr.map{$0.width*$0.height*12} ?? 0)}
+    }
+    private var samples:[Sample]=[]
+    private var activeSampleKey:SampleKey?
+    private let sampleBudget=96*1024*1024
+    private func sampleKey(_ url:URL,options:[String:Any],edge:Int,crop:CropSettings)throws->SampleKey {
+        let attrs=try FileManager.default.attributesOfItem(atPath:url.path)
+        return SampleKey(source:url,size:(attrs[.size] as? NSNumber)?.int64Value ?? 0,
+                         modified:attrs[.modificationDate] as? Date,
+                         options:try jsonData(NativePipeline.isJPEGSource(url) ? [:]:options),
+                         edge:edge,crop:crop.sanitized)
+    }
+    private func activate(_ sample:Sample) {
+        let key=sample.key
+        source=key.source;raw=sample.pixels;sourceHDR=sample.hdr;sourceHasUncalibratedHDR=sample.uncalibratedHDR
+        width=sample.width;height=sample.height;edge=key.edge;sampleCrop=key.crop
+        rawKey=key.options;baseKey=Data();editKey=Data();baselinePixels=nil;edited=nil
+        developMS=sample.developmentMS;activeSampleKey=key
+    }
+    private func remember(_ sample:Sample) {
+        samples.removeAll{$0.key==sample.key}
+        guard sample.key.edge>0,sample.cost<=sampleBudget else{return}
+        samples.append(sample)
+        while samples.count>4 || samples.reduce(0,{$0+$1.cost})>sampleBudget {samples.removeFirst()}
+    }
     init(quality:QualityOfService = .userInitiated,cpuBudget:Int?=nil)throws {
         baseline=try NativePipeline.loadBaseline()
         let cores=ProcessInfo.processInfo.activeProcessorCount
         self.cpuBudget=cpuBudget ?? ((quality == .utility || quality == .background) ? max(1,cores/2):cores)
     }
     private func size(_ url:URL)throws->Int64 {try FileManager.default.attributesOfItem(atPath:url.path)[.size] as? Int64 ?? 0}
-    private func load(_ url:URL,options:[String:Any],edge:Int,crop:CropSettings = .identity)throws {
+    @discardableResult private func load(_ url:URL,options:[String:Any],edge:Int,crop:CropSettings = .identity)throws->Bool {
+        let key=try sampleKey(url,options:options,edge:edge,crop:crop)
+        if activeSampleKey==key,raw != nil{return true}
+        if let index=samples.firstIndex(where:{$0.key==key}) {
+            let sample=samples.remove(at:index);samples.append(sample);activate(sample)
+            return true
+        }
         let start=now,crop=crop.sanitized
         let options=NativePipeline.isJPEGSource(url) ? [:]:options
         let (pixels,w,h)=try NativePipeline.develop(url,options:options,edge:crop.isIdentity ? edge:0)
         let sample=crop.isIdentity ? pixels:try NativePipeline.cropSample(pixels,crop:crop,edge:edge)
-        sourceHDR=nil;sourceHasUncalibratedHDR=false
+        var hdr:NativePixels?,uncalibrated=false
         if NativePipeline.isJPEGSource(url),AuxiliaryImage.hasHDR(url) {
-            sourceHasUncalibratedHDR=AuxiliaryImage.calibratedHDR(url)==nil
+            uncalibrated=AuxiliaryImage.calibratedHDR(url)==nil
+            if !uncalibrated {
+                let original=try AuxiliaryImage.decodedPixels(url,width:pixels.width,height:pixels.height,hdr:true)
+                hdr=crop.isIdentity ? original:try NativePipeline.cropSample(original,crop:crop,edge:edge)
+            }
         }
-        if NativePipeline.isJPEGSource(url),AuxiliaryImage.hasHDR(url),!sourceHasUncalibratedHDR {
-            let original=try AuxiliaryImage.decodedPixels(url,width:pixels.width,height:pixels.height,hdr:true)
-            sourceHDR=crop.isIdentity ? original:try NativePipeline.cropSample(original,crop:crop,edge:edge)
-        }
-        source=url;raw=sample;width=w;height=h;self.edge=edge;sampleCrop=crop
-        rawKey=try jsonData(options);baseKey=Data();editKey=Data();baselinePixels=nil;edited=nil
-        developMS=milliseconds(start)
+        let entry=Sample(key:key,pixels:sample,hdr:hdr,uncalibratedHDR:uncalibrated,width:w,height:h,developmentMS:milliseconds(start))
+        activate(entry);remember(entry)
+        return false
     }
     private func original(options:[String:Any])throws->Data {
         guard let source=source,let raw=raw else{throw nativeFailure("Open a RAW photo first")}
@@ -526,7 +577,8 @@ final class Worker {
     private func comparison(options:[String:Any],crop:CropSettings,width:Int,height:Int)throws->Data {
         guard let source=source,let raw=raw else{throw nativeFailure("Open a photo first")}
         let options=NativePipeline.isJPEGSource(source) ? [:]:options
-        let key=ComparisonKey(source:source,crop:crop,options:try jsonData(options),width:width,height:height)
+        let version=try sampleKey(source,options:options,edge:edge,crop:crop)
+        let key=ComparisonKey(source:source,size:version.size,modified:version.modified,crop:crop,options:version.options,width:width,height:height)
         if let cached=comparisonCache,cached.key==key {return cached.data}
         let sample:NativePixels
         if rawKey==key.options && sampleCrop==crop {
@@ -540,10 +592,7 @@ final class Worker {
         return data
     }
     private func ensure(_ url:URL,preset:[String:Any],edge:Int,crop:CropSettings = .identity)throws->Bool {
-        let options=NativePipeline.isJPEGSource(url) ? [:]:dictionary(preset,"raw_options"),key=try jsonData(options)
-        if raw != nil,source==url,rawKey==key,self.edge==edge,sampleCrop==crop.sanitized{return true}
-        try load(url,options:options,edge:edge,crop:crop)
-        return false
+        try load(url,options:dictionary(preset,"raw_options"),edge:edge,crop:crop)
     }
     private func style(raw:NativePixels,preset:[String:Any],cache:Bool)throws->NativePixels {
         let baseNames=["tone_in","tone_out","tone_bezier","color_coefficients","tone_strength","color_strength","residual_limit","chroma_refinement"]

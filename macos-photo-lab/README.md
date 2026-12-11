@@ -303,3 +303,14 @@ Slider numeric fields accept typed values in their displayed units; Return or le
 ### CLI concurrency benchmark
 
 The command-line exporter accepts optional `--jobs 1–4` and `--threads N` flags for controlled concurrency tests. Without flags the existing RAM/CPU-adaptive worker budget is unchanged. With both flags, effective jobs × threads must fit available CPU cores. The UI remains on its existing automatic budget. On two 8-core/16 GiB Apple Silicon Macs, eight identical RAWs rendered faster at two jobs × three CPU threads than at three × two or four × two; all JPEGs were byte-identical and four jobs used approximately 3.8 GiB peak footprint.
+
+### Developed preview sample cache
+
+The foreground worker keeps up to four recent developed preview samples
+within a 96 MiB pixel budget, including calibrated source HDR pixels. Returning
+to a photo or an equivalent virtual copy reuses the matching source, effective
+RAW settings, crop and preview size. A source size or modification-date change
+invalidates the sample; styling and compression retain independent settings.
+Full-resolution exports remain independently developed. Reproduce worker
+timings with `./scripts/benchmark-preview.sh [SOURCE_A SOURCE_B]` from the
+repository root; see the [optimization benchmarks](../docs/PHOTO_BENCHMARK_2023.md#optimization-milestones-2026-12-11).
