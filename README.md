@@ -101,7 +101,7 @@ the build does not remove the old app bundle.
 - [Learned profiles](profiles/)
 - [Development handoff](AGENTS.md)
 
-Save (⌘S) writes a photo into the chosen folder and its format-specific settings sidecar (e.g. `IMG_1234.jpg.sss.json`) into the hidden `.sss/` subfolder; subsequent saves reuse the folder and replace that session’s exported pair. Use ⌘⇧S (Save As) to choose a destination again and save selected photos. The Save dropdown offers Set Save Path (choose a folder without writing files) and Save All (save every carousel photo without changing the selection). Drop the sidecar onto the viewer to reuse the settings, or drop an exported JPEG/HEIC with its matching sidecar to reopen the original source photo and restore its edits. New sidecars include the original local source path.
+Save (⌘S) writes a photo into the chosen folder and its format-specific settings sidecar (e.g. `IMG_1234.jpg.sss.json`) into the hidden `.sss/` subfolder; subsequent saves reuse the folder and replace that session’s exported pair. A floating top-of-image notice confirms the actual saved destination without resizing the preview. Use ⌘⇧S (Save As) to choose a destination again and save selected photos. The Save dropdown offers Set Save Path (choose a folder without writing files) and Save All (save every carousel photo without changing the selection). Drop the sidecar onto the viewer to reuse the settings, or drop an exported JPEG/HEIC with its matching sidecar to reopen the original source photo and restore its edits. New sidecars include the original local source path.
 
 ### Folder defaults
 

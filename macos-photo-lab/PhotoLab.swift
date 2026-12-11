@@ -418,34 +418,27 @@ final class Model: ObservableObject {
         }
         for entry in changed {queueBackgroundPreview(entry,state:entry.state)}
     }
-    @Published private(set) var clipboardMessage:String?
-    private var clipboardMessageID=UUID()
-    private func showClipboardMessage(_ message:String) {
-        clipboardMessage=message
-        let id=UUID();clipboardMessageID=id
-        DispatchQueue.main.asyncAfter(deadline:.now()+3) {[weak self] in
-            guard self?.clipboardMessageID==id else{return}
-            self?.clipboardMessage=nil
-        }
-    }
+    let notices=PreviewNoticeCenter()
+    private func showMessage(_ message:String) {notices.show(message)}
+    func showError(_ message:String) {notices.show(message,isError:true)}
     private func clipboardSettings()->UnsavedSettings? {
         PhotoSettingsClipboard.read(from:.general)
     }
     var canPastePhotoSettings:Bool {clipboardSettings() != nil}
     func copyPhotoSettings() {
         guard let source=filmstrip.clipboardSource(activeState:editState,preferredID:pendingFilmstripSelection) else {
-            showClipboardMessage("Select a photo to copy adjustments");return
+            showMessage("Select a photo to copy adjustments");return
         }
         let state=source.state
         let snapshot=UnsavedSettings(controls:state.controls,advanced:state.advanced,editTouched:state.editTouched,curvesTouched:state.curvesTouched)
         let calibration=AutoExposureCalibration(target:autoExposureTarget,highlightCeiling:autoExposureHighlightCeiling)
         if PhotoSettingsClipboard.write(snapshot,calibration:calibration,to:.general) {
-            showClipboardMessage("Copied adjustments from "+source.entry.displayName)
-        }else{showClipboardMessage("Could not copy adjustments")}
+            showMessage("Copied adjustments from "+source.entry.displayName)
+        }else{showError("Could not copy adjustments")}
     }
     func pastePhotoSettings(mergeOnly:Bool=false) {
-        guard !filmstrip.selectedIDs.isEmpty else{showClipboardMessage("Select a photo to paste adjustments");return}
-        guard let full=clipboardSettings() else{showClipboardMessage("Clipboard has no photo settings");return}
+        guard !filmstrip.selectedIDs.isEmpty else{showMessage("Select a photo to paste adjustments");return}
+        guard let full=clipboardSettings() else{showMessage("Clipboard has no photo settings");return}
         let text=NSPasteboard.general.string(forType:.string)?.data(using:.utf8)
         let compact=text.flatMap{(try? CompactPhotoSettings.decode($0)) != nil ? $0:nil}
         let calibration=AutoExposureCalibration(target:autoExposureTarget,highlightCeiling:autoExposureHighlightCeiling)
@@ -484,7 +477,7 @@ final class Model: ObservableObject {
             autoExposureTarget=newCalibration.target;autoExposureHighlightCeiling=newCalibration.highlightCeiling
         }
         historyRevision+=1
-        showClipboardMessage((mergeOnly ? "Merged":"Pasted")+" adjustments to "+(destinationCount==1 ? "selected photo":"\(destinationCount) photos"))
+        showMessage((mergeOnly ? "Merged":"Pasted")+" adjustments to "+(destinationCount==1 ? "selected photo":"\(destinationCount) photos"))
     }
     private func queueOriginalThumbnail(_ entry:FilmstripSession<EditState>.Entry) {
         let id=entry.id
@@ -548,7 +541,7 @@ final class Model: ObservableObject {
         // browser-supplied paths on the main/UI or settings queues.
         browserReviewQueue.async {
             guard let pair=BrowserReviewLink(url) else {
-                DispatchQueue.main.async {self.error="Review link is invalid or the two local photo files are unavailable."}
+                DispatchQueue.main.async {self.showError("Review link is invalid or the two local photo files are unavailable.")}
                 return
             }
             DispatchQueue.main.async {
@@ -609,7 +602,7 @@ final class Model: ObservableObject {
                     }
                 }
                 self.applyReopenedExports(resolved,hdrSources:hdrSources,folderDefaults:folderDefaults,completion:completion)
-                if !failures.isEmpty {self.error=failures.joined(separator:"\n")}
+                if !failures.isEmpty {self.showError(failures.joined(separator:"\n"))}
             }
         }
         return true
@@ -1079,7 +1072,6 @@ final class Model: ObservableObject {
     @Published var activeSavedProfile:UUID?
     private(set) var lastUnsaved:UnsavedSettings?
     @Published var savingProfile=false
-    @Published var profileMessage=""
     var profileFolder:URL {
         FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support/SS Photo Lab/Saved Settings",isDirectory:true)
     }
@@ -1113,7 +1105,7 @@ final class Model: ObservableObject {
             editTouched=snapshot.editTouched;curvesTouched=snapshot.curvesTouched
             UserDefaults.standard.set(UnsavedSettings.selectionID.uuidString,forKey:"savedProfileID")
         }
-        profileMessage="Loaded "+UnsavedSettings.name
+        showMessage("Loaded "+UnsavedSettings.name)
     }
     func loadLibrary() {
         do {
@@ -1132,7 +1124,7 @@ final class Model: ObservableObject {
             savedProfiles=profiles
             activeSavedProfile=UserDefaults.standard.string(forKey:"savedProfileID").flatMap(UUID.init(uuidString:))
             ensureBuiltIns([.learned,.neutral])
-        } catch { self.error="Cannot open saved settings: "+error.localizedDescription }
+        } catch { self.showError("Cannot open saved settings: "+error.localizedDescription) }
     }
     private func ensureBuiltIns(_ items:[SavedSettings]) {
         guard let candidate=items.first else{return}
@@ -1156,7 +1148,7 @@ final class Model: ObservableObject {
             editTouched=false;curvesTouched=false
             UserDefaults.standard.set(profile.id.uuidString,forKey:"savedProfileID")
         }
-        profileMessage="Loaded "+profile.name
+        showMessage("Loaded "+profile.name)
     }
     func importSettings(from url:URL) {
         guard !busy && !exporting else{return}
@@ -1177,6 +1169,7 @@ final class Model: ObservableObject {
                             UserDefaults.standard.set(UnsavedSettings.selectionID.uuidString,forKey:"savedProfileID")
                         }
                         self.historyRevision+=1
+                        self.showMessage("Loaded settings from "+settingsURL.lastPathComponent)
                     }
                 } else {
                     let legacy=try JSONDecoder().decode(SavedSettings.self,from:data)
@@ -1185,7 +1178,7 @@ final class Model: ObservableObject {
                         self.loadProfile(legacy);self.historyRevision+=1
                     }
                 }
-            } catch {DispatchQueue.main.async {self.error="Cannot load settings: "+error.localizedDescription}}
+            } catch {DispatchQueue.main.async {self.showError("Cannot load settings: "+error.localizedDescription)}}
         }
     }
     func saveFolderDefaults() {
@@ -1217,15 +1210,15 @@ final class Model: ObservableObject {
                         replace.addButton(withTitle:"Replace");replace.addButton(withTitle:"Cancel")
                         guard replace.runModal() == .alertFirstButtonReturn else{return}
                         self.profileQueue.async {
-                            do {try data.write(to:file,options:.atomic);DispatchQueue.main.async{self.showClipboardMessage("Folder defaults saved")}}
-                            catch {DispatchQueue.main.async{self.error="Cannot save folder defaults: "+error.localizedDescription}}
+                            do {try data.write(to:file,options:.atomic);DispatchQueue.main.async{self.showMessage("Saved to "+file.path)}}
+                            catch {DispatchQueue.main.async{self.showError("Cannot save folder defaults: "+error.localizedDescription)}}
                         }
                     }
                 } else {
                     try data.write(to:file,options:.withoutOverwriting)
-                    DispatchQueue.main.async{self.showClipboardMessage("Folder defaults saved")}
+                    DispatchQueue.main.async{self.showMessage("Saved to "+file.path)}
                 }
-            } catch {DispatchQueue.main.async{self.error="Cannot save folder defaults: "+error.localizedDescription}}
+            } catch {DispatchQueue.main.async{self.showError("Cannot save folder defaults: "+error.localizedDescription)}}
         }
     }
     func openSettings() {
@@ -1245,7 +1238,7 @@ final class Model: ObservableObject {
             let canonical=profileFolder.appendingPathComponent(item.folderName,isDirectory:true)
             let dir=destination ?? canonical
             guard !fm.fileExists(atPath:dir.path) else {
-                error="Choose a new settings folder name. Existing files and folders are not overwritten."
+                showError("Choose a new settings folder name. Existing files and folders are not overwritten.")
                 return
             }
             try fm.createDirectory(at:dir,withIntermediateDirectories:false)
@@ -1255,7 +1248,7 @@ final class Model: ObservableObject {
             // the dropdown survives restarts and unavailable external volumes.
             let libraryCopy=parent != library || dir.lastPathComponent.hasPrefix(".") ? canonical:nil
             compileProfile(item,folder:dir,select:select,insert:true,libraryCopy:libraryCopy,completion:completion)
-        } catch {self.error="Cannot save profile: "+error.localizedDescription}
+        } catch {self.showError("Cannot save profile: "+error.localizedDescription)}
     }
     func compileProfile(_ item:SavedSettings,folder:URL,select:Bool,insert:Bool,libraryCopy:URL?=nil,completion:(()->Void)?=nil) {
         savingProfile=true
@@ -1279,10 +1272,11 @@ final class Model: ObservableObject {
                         if self.advanced.curvesMatch(item.advanced) {self.curvesTouched=false}
                         self.persistSettings()
                     }
-                    self.savingProfile=false;self.profileMessage="Saved "+item.name
+                    self.savingProfile=false
+                    if select {self.showMessage("Saved to "+folder.path)}
                     completion?()
                 }
-            } catch {DispatchQueue.main.async {self.savingProfile=false;self.error="Cannot save settings: "+error.localizedDescription}}
+            } catch {DispatchQueue.main.async {self.savingProfile=false;self.showError("Cannot save settings: "+error.localizedDescription)}}
         }
     }
     func showProfileFolder() {
@@ -1290,7 +1284,7 @@ final class Model: ObservableObject {
     }
     private var filmstripPersistenceEnabled=true
     private lazy var settingsWriter=SettingsWriter(filmstripURL:PersistedFilmstrip.localURL,onFilmstripError:{[weak self] error in
-        DispatchQueue.main.async {self?.error="Cannot remember carousel: "+error.localizedDescription}
+        DispatchQueue.main.async {self?.showError("Cannot remember carousel: "+error.localizedDescription)}
     })
     private let settingsSnapshotDebouncer=PreviewDebouncer()
     private var settingsSnapshotDeferredForMotion=false
@@ -1311,9 +1305,7 @@ final class Model: ObservableObject {
         helper.arguments=["-c","while kill -0 \"$1\" 2>/dev/null; do sleep 0.1; done; exec /usr/bin/open -n \"$2\"","restart",String(ProcessInfo.processInfo.processIdentifier),Bundle.main.bundlePath]
         do {try helper.run();NSApp.terminate(nil)}
         catch {
-            let alert=NSAlert(error:error)
-            alert.messageText="Unable to restart Storage Saver Studio"
-            alert.runModal()
+            showError("Unable to restart Storage Saver Studio: "+error.localizedDescription)
         }
     }
     func flushSettings(){flushScrollAdjustment?();finishSliderDraft();persistSettings();settingsWriter.flush()}
@@ -1582,11 +1574,22 @@ final class Model: ObservableObject {
     }
     var sourceIsJPEG:Bool {filmstrip.selectedID.flatMap{id in filmstrip.entries.first(where:{$0.id==id})}.map{NativePipeline.isJPEGSource($0.source)} ?? false}
     @Published var name = "No photo selected"
-    @Published var status = "Drop a photo to start"
+    private var previewWarning:(owner:UUID?,message:String)?
+    private var status = "Drop a photo to start" {
+        didSet {
+            if status=="Encoded preview" {previewWarning=nil}
+            else if status=="HDR unavailable · SDR fallback" || status=="Encoded preview unavailable" {
+                let owner=filmstrip.selectedID
+                if previewWarning?.owner != owner || previewWarning?.message != status {
+                    previewWarning=(owner,status)
+                    if notices.notice?.isError != true {notices.show(status,duration:5)}
+                }
+            }
+        }
+    }
     @Published var busy = false
     @Published var ready = false
     @Published var exporting = false
-    @Published var error: String?
     @Published var lastOutput: URL?
     @Published var lastJPEG: URL?
     @Published var hdrDisplay = true
@@ -1840,7 +1843,7 @@ final class Model: ObservableObject {
             }
         } catch {
             filmstripPersistenceEnabled=false
-            self.error="Cannot restore carousel; the original manifest was preserved. "+error.localizedDescription
+            self.showError("Cannot restore carousel; the original manifest was preserved. "+error.localizedDescription)
         }
         if !restored {
             if let requestedURL=requestedURL {_=queueRawFiles([requestedURL])}
@@ -1922,7 +1925,7 @@ final class Model: ObservableObject {
             } catch {DispatchQueue.main.async {
                 self.busy=false
                 if let id=itemID,!FileManager.default.fileExists(atPath:url.path),!self.exporting {self.removeCarouselPhotos([id]);return}
-                self.error=error.localizedDescription;self.status="Photo load failed";self.sizesPending=false
+                self.showError(error.localizedDescription);self.status="Photo load failed";self.sizesPending=false
                 if let id=itemID,let revision=loadRevision {self.filmstripThumbnails[id,default:FilmstripThumbnail()].renderState.failed(revision)}
                 _=self.selectPendingFilmstrip()
             }}
@@ -1946,7 +1949,7 @@ final class Model: ObservableObject {
             editTouched=false;curvesTouched=false
             UserDefaults.standard.set(SavedSettings.defaultID.uuidString,forKey:"savedProfileID")
         }
-        profileMessage="Adjustments reset; output and HDR retained"
+        showMessage("Adjustments reset; output and HDR retained")
     }
     func resetHDR() {
         let transform:(EditState)->EditState={$0.resettingHDR()}
@@ -1954,6 +1957,7 @@ final class Model: ObservableObject {
             let next=transform(editState)
             controls=next.controls;advanced=next.advanced
         }
+        showMessage("HDR adjustments reset")
     }
     private var sliderDraft:SliderDraft?
     private var sliderDraftOwner:UUID?
@@ -2116,7 +2120,7 @@ final class Model: ObservableObject {
                     }
                     if self.sliderDraft != nil {self.render();return}
                     self.sliderDraftImage=nil;self.sliderDraftSDR=nil;self.onDragScope?(nil)
-                    self.error=error.localizedDescription;self.status="Preview failed";self.sizesPending=false
+                    self.showError(error.localizedDescription);self.status="Preview failed";self.sizesPending=false
                     if let itemID=itemID,let revision=thumbnailRevision {self.filmstripThumbnails[itemID,default:FilmstripThumbnail()].renderState.failed(revision)}
                 }
                 self.render()
@@ -2206,7 +2210,7 @@ final class Model: ObservableObject {
         exportQueue.async {
             let workers=PerformanceBudget.exportWorkers(jobs:jobs.count)
             let threads=PerformanceBudget.exportCPUThreads(workers:workers)
-            let results=BoundedBatch.run(jobs,workers:workers){job -> Result<URL?,Error> in
+            let results=BoundedBatch.run(jobs,workers:workers){job -> Result<URL,Error> in
                     DispatchQueue.main.async {self.filmstripThumbnails[job.id,default:FilmstripThumbnail()].renderState.exportActivity = .rendering}
                     do {
                         let worker=try Worker(quality:.utility,cpuBudget:threads)
@@ -2216,14 +2220,13 @@ final class Model: ObservableObject {
                         if let virtualCopy=job.virtualCopy {request["virtual_copy"]=virtualCopy}
                         if let overwrite=job.overwrite {request["overwrite"]=overwrite.dictionary}
                         let r=try worker.request(request)
-                        let exportedURL=(r["file"] as? String).map{URL(fileURLWithPath:$0)}
+                        guard let file=r["file"] as? String,let sidecar=r["sidecar"] as? String,!file.isEmpty,!sidecar.isEmpty else{throw CocoaError(.fileWriteUnknown)}
+                        let exportedURL=URL(fileURLWithPath:file)
                         DispatchQueue.main.async {
-                            if let photo=exportedURL,let path=r["sidecar"] as? String {
-                                self.exportSession.remember(source:job.source,folder:url,family:job.family,copyID:job.virtualCopy?.id,file:photo,sidecar:URL(fileURLWithPath:path))
-                            }
+                            self.exportSession.remember(source:job.source,folder:url,family:job.family,copyID:job.virtualCopy?.id,file:exportedURL,sidecar:URL(fileURLWithPath:sidecar))
                             self.filmstripThumbnails[job.id,default:FilmstripThumbnail()].exportedURL=exportedURL
                             self.filmstripThumbnails[job.id,default:FilmstripThumbnail()].renderState.exported()
-                            if let photo=exportedURL,self.wantedThumbnail(job.id) {self.queueStoredExportThumbnail(id:job.id,url:photo)}
+                            if self.wantedThumbnail(job.id) {self.queueStoredExportThumbnail(id:job.id,url:exportedURL)}
                             self.persistSettings()
                             if let ms=(r["export_ms"] as? NSNumber)?.intValue {
                                 self.exportTimings.removeAll(where:{$0.key==job.key})
@@ -2233,7 +2236,7 @@ final class Model: ObservableObject {
                             }
                             if self.timingKey==job.key {self.acceptSizes(r,exact:true)}
                             if let folder=r["folder"] as? String {self.lastOutput=URL(fileURLWithPath:folder)}
-                            if let exportedURL=exportedURL {self.lastJPEG=exportedURL}
+                            self.lastJPEG=exportedURL
                         }
                         return .success(exportedURL)
                     } catch {
@@ -2249,10 +2252,7 @@ final class Model: ObservableObject {
                 self.exporting=false
                 self.startBackgroundPreview()
                 for job in jobs {self.filmstripThumbnails[job.id,default:FilmstripThumbnail()].renderState.exportActivity=nil}
-                if !self.sizesPending {
-                    self.status=errors.isEmpty ? (jobs.count==1 ? "Photo saved":"\(outputs.count) photos saved") : "Save failed"
-                }
-                if !errors.isEmpty {self.error=errors.joined(separator:"\n")}
+                self.notices.reportSave(outputs:outputs,folder:url,errors:errors)
                 if requestedPicker && !outputs.isEmpty {
                     NSWorkspace.shared.open(url)
                     if jobs.count==1,let output=outputs.first {
@@ -2754,13 +2754,12 @@ struct ContentView: View {
              m.installHistoryMonitor();navigation.install();updateOutputNavigation()
          }
          .onDisappear { navigation.finishScroll();m.flushScrollAdjustment=nil;m.finishSliderDraft();m.onDragScope=nil;m.cropApplyAction=nil;m.removeSpaceMonitor();m.removeHistoryMonitor();navigation.remove() }
-         .alert("Storage Saver Studio",isPresented:Binding(get:{m.error != nil},set:{if !$0 {m.error=nil}})) { Button("OK"){m.error=nil} } message:{Text(m.error ?? "")}
     }
     func selectSidebar(_ requested:SidebarMode) {
         let mode=sidebarMode.toggling(requested)
         if mode == .curves && baseline==nil {
             do {baseline=try LearnedBaseline.load()}
-            catch {m.error=error.localizedDescription;return}
+            catch {m.showError(error.localizedDescription);return}
         }
         if mode != .curves {
             navigation.graphHovering=false
@@ -3432,7 +3431,7 @@ struct ContentView: View {
             guard let url=urls.first(where:{$0.isFileURL}),let owner=m.filmstrip.selectedID else{return false}
             referencePhoto.activate(owner:owner,reference:m.reference(for:owner))
             return referencePhoto.load(url,for:owner,onSuccess:{[weak m] id,link in m?.setReference(link,for:id)},
-                                       onFailure:{[weak m] message in m?.error=message})
+                                       onFailure:{[weak m] message in m?.showError(message)})
         }
     }
     private var referencePane:some View {
@@ -3529,18 +3528,7 @@ struct ContentView: View {
                             }
                         }
                         .frame(width:width-referenceWidth,height:height).clipped()
-                        .overlay(alignment:.top) {
-                            if let message=m.clipboardMessage {
-                                Text(message)
-                                    .font(.caption.weight(.medium))
-                                    .foregroundStyle(.white)
-                                    .lineLimit(1).truncationMode(.middle)
-                                    .padding(.horizontal,14).padding(.vertical,7)
-                                    .background(Color(white:0.065).opacity(0.92),in:Capsule())
-                                    .padding(.horizontal,12).padding(.top,12)
-                                    .allowsHitTesting(false)
-                            }
-                        }
+                        .overlay(alignment:.top) {PreviewNoticeOverlay(center:m.notices)}
                 }
                 .frame(width:width,height:height)
                 .contentShape(Rectangle())
@@ -3645,23 +3633,13 @@ private struct PreviewFooterBar:View {
                 .accessibilityLabel(rendering ? "Rendering":"Idle")
         }
     }
-    var outputStatusSummary:some View {
-        Group {
-            if !m.sizesPending && !m.exporting && !draftIndicator.active && m.status != "Encoded preview" && m.status != "Encoding estimate unavailable" {
-                Text(m.status).lineLimit(1)
-            }
-        }
-    }
     var previewFileSummary:some View {
-        VStack(spacing:3) {
-            HStack(spacing:4) {
+        HStack(spacing:4) {
                 originalFileSummary.frame(maxWidth:.infinity,alignment:.leading)
                 previewPill(.adjustments,enabled:m.filmstrip.selectedID != nil) {
                     Text("Adjustments Preview").fixedSize(horizontal:true,vertical:false)
                 }.help("Uncompressed live adjustment preview, before JPEG or HEIC encoding.")
                 outputFileSummary.frame(maxWidth:.infinity,alignment:.trailing)
-            }
-            outputStatusSummary
         }.font(.caption2).foregroundStyle(.secondary).lineLimit(1).minimumScaleFactor(0.75)
     }
 }
