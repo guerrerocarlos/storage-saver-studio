@@ -3101,8 +3101,11 @@ struct ContentView: View {
                         }
                 }.fixedSize(horizontal:true,vertical:false).focusEffectDisabled()
     }
-    private func photoToolPill(_ title:String,icon:String,selected:Bool)->some View {
-        Label(title,systemImage:icon)
+    private func photoToolPill(_ title:String,icon:String,selected:Bool,iconOnly:Bool=false)->some View {
+        Group {
+            if iconOnly {Label(title,systemImage:icon).labelStyle(.iconOnly)}
+            else {Label(title,systemImage:icon)}
+        }
             .font(.system(size:12,weight:.medium))
             .padding(.horizontal,8).frame(height:28)
             .background(Color.white.opacity(selected ? 0.25:0.06),in:Capsule())
@@ -3130,9 +3133,10 @@ struct ContentView: View {
                     referencePhoto.activate(owner:id,reference:m.reference(for:id))
                     if let link=referencePhoto.setVisible(!referencePhoto.isVisible,for:id),let id=id {m.setReference(link,for:id)}
                 } label:{
-                    photoToolPill("Reference",icon:"rectangle.split.2x1",selected:referenceOwnerMatches && referencePhoto.isVisible)
+                    photoToolPill("Reference",icon:"rectangle.split.2x1",selected:referenceOwnerMatches && referencePhoto.isVisible,iconOnly:true)
                 }.buttonStyle(.plain).focusEffectDisabled().pointingCursor(allowed:m.filmstrip.selectedID != nil)
                  .disabled(m.filmstrip.selectedID==nil)
+                 .accessibilityLabel("Reference")
                  .accessibilityAddTraits(referenceOwnerMatches && referencePhoto.isVisible ? .isSelected:[])
                  .help(m.filmstrip.selectedID==nil ? "Select a photo to enable its reference pane." : "Show or hide the left reference pane for this photo. Drop an image there to attach it; hold ⌃Space when a reference is hidden.")
         }.fixedSize(horizontal:true,vertical:false)
