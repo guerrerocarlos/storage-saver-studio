@@ -4,8 +4,8 @@ import SwiftUI
 
 enum LiveViewerDropTarget:Equatable {
     case reference,photos
-    static func route(x:CGFloat,width:CGFloat,referenceEnabled:Bool)->Self {
-        referenceEnabled && width>0 && x<width/2 ? .reference:.photos
+    static func route(x:CGFloat,width:CGFloat,referenceEnabled:Bool,optionHeld:Bool)->Self {
+        referenceEnabled && optionHeld && width>0 && x<width/2 ? .reference:.photos
     }
 }
 

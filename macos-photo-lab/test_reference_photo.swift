@@ -4,12 +4,14 @@ import UniformTypeIdentifiers
 
 @main struct ReferencePhotoTests {
     @MainActor static func main() async throws {
-        precondition(LiveViewerDropTarget.route(x:0,width:800,referenceEnabled:true) == .reference)
-        precondition(LiveViewerDropTarget.route(x:399.9,width:800,referenceEnabled:true) == .reference)
-        precondition(LiveViewerDropTarget.route(x:400,width:800,referenceEnabled:true) == .photos)
-        precondition(LiveViewerDropTarget.route(x:799,width:800,referenceEnabled:true) == .photos)
-        precondition(LiveViewerDropTarget.route(x:0,width:800,referenceEnabled:false) == .photos)
-        precondition(LiveViewerDropTarget.route(x:0,width:0,referenceEnabled:true) == .photos)
+        precondition(LiveViewerDropTarget.route(x:0,width:800,referenceEnabled:true,optionHeld:false) == .photos)
+        precondition(LiveViewerDropTarget.route(x:400,width:800,referenceEnabled:true,optionHeld:false) == .photos)
+        precondition(LiveViewerDropTarget.route(x:0,width:800,referenceEnabled:true,optionHeld:true) == .reference)
+        precondition(LiveViewerDropTarget.route(x:399.9,width:800,referenceEnabled:true,optionHeld:true) == .reference)
+        precondition(LiveViewerDropTarget.route(x:400,width:800,referenceEnabled:true,optionHeld:true) == .photos)
+        precondition(LiveViewerDropTarget.route(x:799,width:800,referenceEnabled:true,optionHeld:true) == .photos)
+        precondition(LiveViewerDropTarget.route(x:0,width:800,referenceEnabled:false,optionHeld:true) == .photos)
+        precondition(LiveViewerDropTarget.route(x:0,width:0,referenceEnabled:true,optionHeld:true) == .photos)
         let dir=FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at:dir,withIntermediateDirectories:true)
         defer {try? FileManager.default.removeItem(at:dir)}

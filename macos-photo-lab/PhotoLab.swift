@@ -2839,6 +2839,8 @@ struct ContentView: View {
          .background(Color(white:0.065))
          .background(RememberWindowPlacement().allowsHitTesting(false))
          .ignoresSafeArea(.container,edges:.top)
+         .contentShape(Rectangle())
+         .dropDestination(for:URL.self) {urls,_ in handleFileDrop(urls)}
          .defaultFocus($exportFocused,true)
          .onChange(of:m.ready,initial:true){_,ready in
              if ready && !initialExportFocusApplied {
@@ -3577,11 +3579,11 @@ struct ContentView: View {
                 return handleFileDrop(urls)
             }
         }
-        switch LiveViewerDropTarget.route(x:location.x,width:width,referenceEnabled:referenceDropEnabled) {
+        switch LiveViewerDropTarget.route(x:location.x,width:width,referenceEnabled:referenceDropEnabled,optionHeld:NSEvent.modifierFlags.contains(.option)) {
         case .photos:return handleFileDrop(urls)
         case .reference:
             // The left pane is a single reference, not a batch import.
-            guard let url=urls.first(where:{$0.isFileURL}),let owner=m.filmstrip.selectedID else{return false}
+            guard urls.count==1,let url=urls.first,url.isFileURL,let owner=m.filmstrip.selectedID else{return handleFileDrop(urls)}
             referencePhoto.activate(owner:owner,reference:m.reference(for:owner),visible:m.referenceVisible(for:owner))
             return referencePhoto.load(url,for:owner,onSuccess:{[weak m] id,link in m?.setReference(link,for:id)},
                                        onFailure:{[weak m] message in m?.showError(message)})
@@ -3602,8 +3604,8 @@ struct ContentView: View {
             } else if referencePhoto.photo==nil {
                 VStack(spacing:8) {
                     Image(systemName:"rectangle.lefthalf.inset.filled").font(.system(size:32))
-                    Text(m.filmstrip.selectedID==nil ? "Select a photo to compare":"Drop reference image here").font(.callout.weight(.semibold))
-                    Text(m.filmstrip.selectedID==nil ? "Import a photo first, then drop a reference on the left.":"Display only · not added to the carousel or export")
+                    Text(m.filmstrip.selectedID==nil ? "Select a photo to compare":"Option-drop a reference here").font(.callout.weight(.semibold))
+                    Text(m.filmstrip.selectedID==nil ? "Import a photo first, then Option-drop a reference on the left.":"Display only · not added to the carousel or export")
                         .font(.caption2).multilineTextAlignment(.center)
                 }.foregroundStyle(.secondary).padding(16)
                  .accessibilityElement(children:.combine)
@@ -3617,23 +3619,6 @@ struct ContentView: View {
                 .allowsHitTesting(false)
         }
         .clipped()
-    }
-    private var dropSplitOverlay:some View {
-        HStack(spacing:0) {
-            dropZone("Reference only",icon:"rectangle.lefthalf.inset.filled",detail:"Does not import")
-            Rectangle().fill(Color.white.opacity(0.75)).frame(width:1)
-            dropZone("Import photos",icon:"photo.on.rectangle.angled",detail:"Add to carousel")
-        }.background(Color.black.opacity(0.55))
-         .overlay {Rectangle().strokeBorder(Color.white.opacity(0.8),lineWidth:1)}
-         .allowsHitTesting(false)
-         .accessibilityHidden(true)
-    }
-    private func dropZone(_ title:String,icon:String,detail:String)->some View {
-        VStack(spacing:6) {
-            Image(systemName:icon).font(.system(size:24))
-            Text(title).font(.callout.weight(.semibold))
-            Text(detail).font(.caption).foregroundStyle(.secondary)
-        }.foregroundStyle(Color.white).frame(maxWidth:.infinity,maxHeight:.infinity)
     }
     private func editedImagePane(_ presentation:PreviewPresentation?)->some View {
         ZStack {
@@ -3686,8 +3671,7 @@ struct ContentView: View {
                 .frame(width:width,height:height)
                 .contentShape(Rectangle())
                 .overlay {
-                    if rawDropTargeted && referenceDropEnabled {dropSplitOverlay}
-                    else if rawDropTargeted {Rectangle().strokeBorder(Color.white,lineWidth:2).allowsHitTesting(false)}
+                    if rawDropTargeted {Rectangle().strokeBorder(Color.white,lineWidth:2).allowsHitTesting(false)}
                 }
                 .dropDestination(for:URL.self) {urls,location in
                     rawDropTargeted=false
