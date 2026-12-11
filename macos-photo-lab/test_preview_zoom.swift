@@ -29,6 +29,29 @@ import AppKit
         close(frame().width,600)
         let resized=g.frame(pixels:pixels,viewport:CGSize(width:300,height:500),backing:2)
         close(resized.width,300);close(resized.height,200)
+        // Linked zoom compares normalized framing, not source pixel counts.
+        let smaller=CGSize(width:720,height:480)
+        precondition(PreviewZoomGeometry.compatibleAspect(pixels,smaller))
+        precondition(PreviewZoomGeometry.compatibleAspect(pixels,CGSize(width:1500,height:1000)))
+        precondition(PreviewZoomGeometry.compatibleAspect(pixels,CGSize(width:1460,height:960)))
+        precondition(!PreviewZoomGeometry.compatibleAspect(pixels,CGSize(width:960,height:1440)))
+        precondition(!PreviewZoomGeometry.compatibleAspect(pixels,CGSize(width:1600,height:960)))
+        g.select(.multiple(3));g.pan(by:CGSize(width:83,height:-47),pixels:pixels,viewport:viewport,backing:2)
+        var linked=PreviewZoomGeometry()
+        linked.applyLinked(g.linkedTransform(pixels:pixels,viewport:viewport,backing:2),
+            pixels:smaller,viewport:viewport,backing:2)
+        let linkedFrame=linked.frame(pixels:smaller,viewport:viewport,backing:2)
+        close(linkedFrame.width,frame().width);close(linkedFrame.height,frame().height)
+        close(linkedFrame.minX,frame().minX);close(linkedFrame.minY,frame().minY)
+        linked.pan(by:CGSize(width:-33,height:71),pixels:smaller,viewport:viewport,backing:2)
+        g.applyLinked(linked.linkedTransform(pixels:smaller,viewport:viewport,backing:2),
+            pixels:pixels,viewport:viewport,backing:2)
+        let reverseFrame=linked.frame(pixels:smaller,viewport:viewport,backing:2)
+        close(frame().minX,reverseFrame.minX);close(frame().minY,reverseFrame.minY)
+        g.select(.fit)
+        linked.applyLinked(g.linkedTransform(pixels:pixels,viewport:viewport,backing:2),
+            pixels:smaller,viewport:viewport,backing:2)
+        precondition(linked.magnification==nil)
         let image=NSImage(size:CGSize(width:100,height:80)),reference=NSImage(size:CGSize(width:100,height:80))
         let id=UUID(),controller=PreviewZoomController()
         let preview=ZoomablePreview(image:image,reference:reference,hdr:true,source:id,controller:controller)
@@ -37,6 +60,7 @@ import AppKit
         precondition(preview != ZoomablePreview(image:NSImage(size:image.size),reference:reference,hdr:true,source:id,controller:controller))
         precondition(preview != ZoomablePreview(image:image,reference:reference,hdr:true,source:UUID(),controller:controller))
         precondition(preview != ZoomablePreview(image:image,reference:reference,hdr:true,source:id,controller:controller,mode:.encoded))
-        print("Fit, actual pixel size, 2×–8×, anchored zoom, bounded pan and stable preview identity verified")
+        precondition(preview != ZoomablePreview(image:image,reference:reference,hdr:true,source:id,controller:controller,role:.reference))
+        print("Fit, actual pixel size, 2×–8×, anchored zoom, aspect pairing, normalized linked transforms and stable preview identity verified")
     }
 }

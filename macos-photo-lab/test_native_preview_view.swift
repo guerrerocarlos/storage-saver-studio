@@ -73,6 +73,62 @@ import AppKit
         assertRaster(encoded,mode:.encoded,channel:2)
         selected = .init(image:adjustment,reference:adjustment,hdr:false,source:source,mode:.adjustments)
         assertRaster(adjustment,mode:.adjustments,channel:1)
+        // A second native pane with half the pixel dimensions must frame
+        // the same composition, and user interactions work both ways.
+        let referenceView=ZoomablePreviewView(frame:CGRect(x:0,y:0,width:550,height:430))
+        root.addSubview(referenceView)
+        controller.attach(referenceView,role:.reference)
+        let small=NSImage(size:CGSize(width:600,height:400))
+        referenceView.update(image:small,hdr:false,reference:small,source:source)
+        func closeFrames() {
+            let a=view.imageFrame,b=referenceView.imageFrame
+            precondition(abs(a.width-b.width)<0.0001 && abs(a.height-b.height)<0.0001)
+            precondition(abs(a.minX-b.minX)<0.0001 && abs(a.minY-b.minY)<0.0001)
+        }
+        closeFrames()
+        controller.select(.multiple(3));closeFrames()
+        view.pan(by:CGSize(width:64,height:-55));closeFrames()
+        referenceView.zoom(by:1.25,at:CGPoint(x:190,y:175));closeFrames()
+        referenceView.pan(by:CGSize(width:-95,height:35));closeFrames()
+        view.zoom(by:0.9,at:CGPoint(x:270,y:190));closeFrames()
+        // A panel resize recomputes the linked fit-relative scale without
+        // moving or resetting the authoritative live view.
+        let beforeResize=view.imageFrame
+        referenceView.setFrameSize(CGSize(width:400,height:430))
+        referenceView.layout()
+        precondition(view.imageFrame==beforeResize)
+        precondition(abs(view.linkedTransform.fitMultiple!-referenceView.linkedTransform.fitMultiple!)<0.0001)
+        referenceView.setFrameSize(view.bounds.size);referenceView.layout();closeFrames()
+        referenceView.select(.fit);closeFrames()
+        let similar=NSImage(size:CGSize(width:610,height:400))
+        referenceView.update(image:similar,hdr:false,reference:similar,source:source)
+        referenceView.zoom(by:2,at:CGPoint(x:250,y:200))
+        precondition(view.hasOverflow)
+        precondition(abs(view.linkedTransform.fitMultiple!-referenceView.linkedTransform.fitMultiple!)<0.0001)
+        referenceView.update(image:small,hdr:false,reference:small,source:source);closeFrames()
+        referenceView.select(.fit);closeFrames()
+        precondition(!view.hasOverflow && !referenceView.hasOverflow)
+        // A newly mounted reference aligns to existing live zoom, not vice versa.
+        controller.detach(referenceView)
+        controller.select(.multiple(4));view.pan(by:CGSize(width:30,height:50))
+        let retained=view.imageFrame
+        controller.attach(referenceView,role:.reference)
+        controller.geometryChanged(referenceView)
+        closeFrames();precondition(view.imageFrame==retained)
+        let portrait=NSImage(size:CGSize(width:400,height:600))
+        referenceView.update(image:portrait,hdr:false,reference:portrait,source:source)
+        referenceView.zoom(by:2,at:CGPoint(x:220,y:175))
+        precondition(view.imageFrame==retained,"Incompatible framing must remain independent")
+        let independent=referenceView.imageFrame
+        view.pan(by:CGSize(width:12,height:20))
+        precondition(referenceView.imageFrame==independent)
+        referenceView.update(image:small,hdr:false,reference:small,source:UUID())
+        let newOwner=referenceView.imageFrame
+        view.pan(by:CGSize(width:10,height:10))
+        precondition(referenceView.imageFrame==newOwner,"Stale references cannot drive a different photo")
+        controller.detach(referenceView)
+        precondition(controller.view===view && controller.referenceView==nil)
+        print("Native bidirectional pan and zoom, different pixel sizes, fit shortcuts, remount alignment, incompatible aspect and owner isolation verified")
         controller.presentationProvider={nil}
         controller.refresh(fallback:stale)
         precondition(view.displayImage==nil,"A cleared model cannot be replaced by a stale snapshot")

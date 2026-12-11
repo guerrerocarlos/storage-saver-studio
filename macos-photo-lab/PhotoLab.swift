@@ -3439,7 +3439,9 @@ struct ContentView: View {
         ZStack {
             Color.black
             if let photo=referencePhoto.photo {
-                Image(nsImage:photo.image).resizable().interpolation(.high).scaledToFit()
+                ZoomablePreview(image:photo.image,reference:photo.image,hdr:false,
+                    source:referencePhoto.activeOwner,controller:m.previewZoom,role:.reference)
+                    .equatable()
                     .accessibilityLabel("Reference image: "+photo.source.lastPathComponent)
             }
             if referencePhoto.isLoading {
@@ -3523,7 +3525,7 @@ struct ContentView: View {
                     editedImagePane(presentation)
                         .overlay {
                             if m.showsReferenceComparison && referenceIsCurrent && !showsReference && !m.cropEditing && referencePhoto.photo != nil {
-                                referencePane
+                                referencePane.allowsHitTesting(false)
                             }
                         }
                         .frame(width:width-referenceWidth,height:height).clipped()
