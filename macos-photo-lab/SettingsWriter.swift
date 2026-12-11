@@ -336,6 +336,37 @@ enum FolderPhotoDefaults {
     static func url(for source:URL)->URL {
         source.deletingLastPathComponent().appendingPathComponent(".sss",isDirectory:true).appendingPathComponent("default.sss.json")
     }
+    /// Invert the native compiled RAW recipe into editable values. A recorded
+    /// per-photo meter result freezes the actual EV used by adaptive CLI export.
+    static func recipeSnapshot(_ p:[String:Any],meter:[String:Any]?=nil,requireMeter:Bool=false)throws->UnsavedSettings {
+        func dict(_ key:String)->[String:Any] {p[key] as? [String:Any] ?? [:]}
+        func n(_ d:[String:Any],_ key:String,_ fallback:Double)->Double {let v=(d[key] as? NSNumber)?.doubleValue ?? fallback;return v.isFinite && abs(v)<1e8 ? v:fallback}
+        func b(_ d:[String:Any],_ key:String,_ fallback:Bool)->Bool {d[key] as? Bool ?? fallback}
+        var a=AdvancedSettings.defaults,c=Controls()
+        guard let x=p["tone_in"] as? [Double],let y=p["tone_out"] as? [Double],
+              x.count==y.count,x.count>=2,let coeff=p["color_coefficients"] as? [[Double]],
+              coeff.count==13,coeff.allSatisfy({$0.count==3}) else {throw CocoaError(.coderInvalidValue)}
+        a.defaultToneIn=x;a.defaultToneOut=y;a.defaultCoefficients=coeff
+        a.toneStrength=n(p,"tone_strength",1);a.colorStrength=n(p,"color_strength",1);a.residualLimit=n(p,"residual_limit",0.18)
+        let l=dict("live_light"),v=dict("slider_approximation"),raw=dict("raw_options"),hue=dict("hue_adjustments"),detail=dict("detail_options"),ex=dict("export_options"),hdr=dict("hdr_options"),auto=dict("auto_exposure")
+        c.exposure=n(l,"exposure",0);c.contrast=n(l,"contrast",0);c.highlights=n(l,"highlights",0);c.shadows=n(l,"shadows",0);c.warmth=n(l,"warmth",0);c.tint=n(l,"tint",0)
+        c.saturation=n(v,"saturation_response",0)*0.16;c.vibrance=n(v,"vibrance_response",0)*0.26;c.hdr=n(p,"hdr_strength",1)
+        a.wb=raw["wb"] as? String ?? a.wb;a.demosaic=Int(n(raw,"demosaic",Double(a.demosaic)));a.highlightMode=Int(n(raw,"highlight_mode",Double(a.highlightMode)));a.fbdd=Int(n(raw,"fbdd",Double(a.fbdd)))
+        a.noise=n(raw,"noise",a.noise);a.median=n(raw,"median",a.median);a.rawEV=n(raw,"raw_ev",a.rawEV);a.rawPreserve=n(raw,"raw_preserve",a.rawPreserve);a.rawMaximum=n(raw,"raw_maximum",a.rawMaximum);a.caRed=n(raw,"ca_red",a.caRed);a.caBlue=n(raw,"ca_blue",a.caBlue);a.autoBright=b(raw,"auto_bright",a.autoBright)
+        if b(auto,"creative",false) {
+            if let m=meter,let ev=m["creative_ev"] as? NSNumber,ev.doubleValue.isFinite {
+                c.exposure=ev.doubleValue;a.rawEV=n(m,"raw_ev",a.rawEV)
+            } else if requireMeter {throw NSError(domain:"PhotoLab",code:12,userInfo:[NSLocalizedDescriptionKey:"Adaptive export is missing its recorded exposure measurement."])}
+        }
+        a.hueSaturation=hue["saturation"] as? [Double] ?? a.hueSaturation;a.hueLuminance=hue["luminance"] as? [Double] ?? a.hueLuminance;a.hueShift=hue["shift"] as? [Double] ?? a.hueShift
+        a.sharpen=n(detail,"sharpen",a.sharpen);a.smooth=n(detail,"smooth",a.smooth)
+        a.outputFormat=p["output_selection"] as? String ?? "jpeg_sdr";a.jpegQuality=n(ex,"jpeg_quality",a.jpegQuality);a.heicQuality=n(ex,"heic_quality",a.heicQuality);a.longEdge=Int(n(ex,"long_edge",3840));a.jpegSubsampling=Int(n(ex,"jpeg_subsampling",2));a.heicChroma=ex["heic_chroma"] as? String ?? a.heicChroma
+        a.heicBitDepth=(ex["heic_bit_depth"] as? NSNumber)?.intValue;a.heicPreset=ex["heic_preset"] as? String;a.heicTune=ex["heic_tune"] as? String;a.heicLossless=ex["heic_lossless"] as? Bool;a.jpegOptimize=ex["jpeg_optimize"] as? Bool;a.jpegProgressive=ex["jpeg_progressive"] as? Bool
+        a.customWidth=(ex["target_width"] as? NSNumber)?.intValue;a.customHeight=(ex["target_height"] as? NSNumber)?.intValue
+        a.headroom=n(hdr,"headroom",a.headroom);a.sceneScale=n(hdr,"scene_scale",a.sceneScale);a.threshold=n(hdr,"threshold",a.threshold);a.transition=n(hdr,"transition",a.transition);a.mapScale=n(hdr,"map_scale",a.mapScale);a.mapQuality=n(hdr,"map_quality",a.mapQuality);a.mapGamma=n(hdr,"map_gamma",a.mapGamma);a.multiChannel=n(hdr,"multi_channel",0) != 0;a.encoderPreset=Int(n(hdr,"encoder_preset",Double(a.encoderPreset)));a.displayNits=n(hdr,"display_nits",a.displayNits)
+        a.syncFavorites(hdrStrength:c.hdr)
+        return UnsavedSettings(controls:c,advanced:a,editTouched:a.hasEditAdjustments(c),curvesTouched:!a.curvesMatch(.defaults))
+    }
     static func decode(_ data:Data)throws->UnsavedSettings {
         let object=try JSONSerialization.jsonObject(with:data) as? [String:Any] ?? [:]
         var snapshot:UnsavedSettings
@@ -347,6 +378,8 @@ enum FolderPhotoDefaults {
             }
             let settingsData=try JSONSerialization.data(withJSONObject:editor)
             snapshot=try JSONDecoder().decode(UnsavedSettings.self,from:settingsData)
+        } else if let preset=object["pipeline_preset"] as? [String:Any] {
+            snapshot=try recipeSnapshot(preset)
         } else {
             snapshot=try JSONDecoder().decode(UnsavedSettings.self,from:data)
         }

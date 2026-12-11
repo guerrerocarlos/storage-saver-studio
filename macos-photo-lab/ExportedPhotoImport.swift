@@ -4,6 +4,9 @@ import Foundation
 struct ExportedPhotoImport {
     let image:URL
     let sidecar:PhotoLabSidecar
+    let useOutputReference:Bool
+    private let mapped:Bool
+    private let sourceBytes:Int64?
     var sourceName:String {sidecar.sourceFile ?? ""}
 
     static func isExport(_ url:URL)->Bool {
@@ -41,12 +44,53 @@ struct ExportedPhotoImport {
             return true
         }
     }
+    static func folderDocument(for image:URL)->[String:Any]? {
+        let url=FolderPhotoDefaults.url(for:image)
+        guard let data=try? Data(contentsOf:url),let doc=(try? JSONSerialization.jsonObject(with:data)) as? [String:Any],
+              doc["sss_folder_defaults_version"] as? Int==1,
+              let entries=doc["originals"] as? [String:Any],entries[image.lastPathComponent] is [String:Any] else{return nil}
+        return doc
+    }
+    private static func mappedRecipe(_ doc:[String:Any],entry:[String:Any])->[String:Any]? {
+        if let id=entry["recipe_sha256"] as? String {
+            if id == doc["preset_sha256"] as? String {return doc["pipeline_preset"] as? [String:Any]}
+            return (doc["recipes"] as? [String:[String:Any]])?[id]
+        }
+        return (entry["pipeline_preset"] as? [String:Any]) ?? (doc["pipeline_preset"] as? [String:Any])
+    }
+    static func hasAssociation(for image:URL)->Bool {
+        matchingSidecar(for:image) != nil || folderDocument(for:image) != nil
+    }
     init(image:URL) throws {
         self.image=image.standardizedFileURL
-        guard let url=Self.matchingSidecar(for:image) else {
-            throw Self.failure("No matching settings file: "+Self.sidecarURL(for:image).lastPathComponent)
-        }
-        sidecar=try JSONDecoder().decode(PhotoLabSidecar.self,from:Data(contentsOf:url))
+        if let url=Self.matchingSidecar(for:image) {
+            let data=try Data(contentsOf:url)
+            if let decoded=try? JSONDecoder().decode(PhotoLabSidecar.self,from:data) {
+                sidecar=decoded;useOutputReference=false;mapped=false;sourceBytes=nil
+            } else {
+                guard let doc=try JSONSerialization.jsonObject(with:data) as? [String:Any],
+                      doc["photo_lab_sidecar_version"] as? Int==1,
+                      let preset=doc["pipeline_preset"] as? [String:Any],
+                      let name=doc["source_file"] as? String else{throw Self.failure("Invalid export settings.")}
+                let receipt=doc["export_result"] as? [String:Any]
+                let state=try FolderPhotoDefaults.recipeSnapshot(preset,meter:receipt?["auto_exposure"] as? [String:Any],requireMeter:true)
+                sidecar=PhotoLabSidecar(photoLabSidecarVersion:1,editorSettings:state,sourceFile:name,sourcePath:doc["source_path"] as? String,outputFile:doc["output_file"] as? String,virtualCopy:nil)
+                useOutputReference=true;mapped=false;sourceBytes=nil
+            }
+        } else if let doc=Self.folderDocument(for:image),
+                  let folder=doc["original_folder"] as? String,folder.hasPrefix("/"),
+                  let entry=(doc["originals"] as? [String:Any])?[image.lastPathComponent] as? [String:Any],
+                  let relative=entry["source"] as? String,
+                  !relative.hasPrefix("/"),!relative.isEmpty,
+                  relative.split(separator:"/",omittingEmptySubsequences:false).allSatisfy({!$0.isEmpty && $0 != "." && $0 != ".."}),
+                  let preset=Self.mappedRecipe(doc,entry:entry) {
+            let root=URL(fileURLWithPath:folder,isDirectory:true).standardizedFileURL
+            let source=root.appendingPathComponent(relative).standardizedFileURL
+            guard source.resolvingSymlinksInPath().path.hasPrefix(root.resolvingSymlinksInPath().path+"/") else{throw Self.failure("Original path escapes its recorded folder.")}
+            let state=try FolderPhotoDefaults.recipeSnapshot(preset,meter:entry["auto_exposure"] as? [String:Any],requireMeter:true)
+            sidecar=PhotoLabSidecar(photoLabSidecarVersion:1,editorSettings:state,sourceFile:source.lastPathComponent,sourcePath:source.path,outputFile:image.lastPathComponent,virtualCopy:nil)
+            useOutputReference=true;mapped=true;sourceBytes=(entry["source_bytes"] as? NSNumber)?.int64Value
+        } else {throw Self.failure("No matching settings file: "+Self.sidecarURL(for:image).lastPathComponent)}
         guard sidecar.photoLabSidecarVersion==1,
               let name=sidecar.sourceFile,!name.isEmpty,name==URL(fileURLWithPath:name).lastPathComponent,
               (!Self.isExport(URL(fileURLWithPath:name)) || Self.isJPEGSource(URL(fileURLWithPath:name))) else {
@@ -57,8 +101,9 @@ struct ExportedPhotoImport {
         NSError(domain:"PhotoLab",code:12,userInfo:[NSLocalizedDescriptionKey:message])
     }
     func matchesSource(_ url:URL)->Bool {
-        url.resolvingSymlinksInPath() != image.resolvingSymlinksInPath() && url.lastPathComponent==sourceName &&
-            (try? url.resourceValues(forKeys:[.isRegularFileKey]).isRegularFile)==true
+        guard url.resolvingSymlinksInPath() != image.resolvingSymlinksInPath(),url.lastPathComponent==sourceName,
+              let values=try? url.resourceValues(forKeys:[.isRegularFileKey,.fileSizeKey]),values.isRegularFile==true else{return false}
+        return sourceBytes==nil || values.fileSize.map{Int64($0)}==sourceBytes
     }
     /// Prefer the recorded path, then the exact known export association,
     /// then unambiguous same-name originals from the carousel or nearby.
@@ -67,6 +112,7 @@ struct ExportedPhotoImport {
             let url=URL(fileURLWithPath:path).standardizedFileURL
             if matchesSource(url) {return url}
         }
+        if mapped {return nil} // Never silently substitute another same-named original.
         func candidates(_ urls:[URL])->Set<URL> {
             Set(urls.map{$0.standardizedFileURL}.filter{matchesSource($0)})
         }

@@ -110,6 +110,31 @@ import Foundation
         filmstrip.applyImportedState(defaultState,to:firstDefault,at:0)
         let openedDefault=filmstrip.select(firstDefault,storing:initial,history:EditHistory<PhotoEditState>())
         precondition(openedDefault?.state.controls.exposure==0.5)
+        // A numeric storage-saver output maps to its exact original and
+        // measured per-image adaptive exposure through folder defaults.
+        let output=dir.appendingPathComponent("output"),originals=dir.appendingPathComponent("originals")
+        try fm.createDirectory(at:output,withIntermediateDirectories:true)
+        try fm.createDirectory(at:originals,withIntermediateDirectories:true)
+        let source=originals.appendingPathComponent("capture.DNG")
+        try Data([1,2,3]).write(to:source)
+        let result=output.appendingPathComponent("137.jpg");try Data([4]).write(to:result)
+        let recipe:[String:Any]=["tone_in":[0.0,1.0],"tone_out":[0.0,1.0],"color_coefficients":Array(repeating:[0.0,0.0,0.0],count:13),"raw_options":["auto_bright":true,"demosaic":0],"auto_exposure":["creative":true,"raw":false],"slider_approximation":["saturation_response":0.75,"vibrance_response":1.5],"live_light":["contrast":-0.15],"export_options":["long_edge":3840,"jpeg_quality":80],"output_selection":"jpeg_sdr"]
+        var folder:[String:Any]=["sss_folder_defaults_version":1,"original_folder":originals.path,"pipeline_preset":recipe,"preset_sha256":"current","originals":["137.jpg":["source":"capture.DNG","source_bytes":3,"recipe_sha256":"current","auto_exposure":["creative_ev":0.58,"raw_ev":0]]]]
+        let folderPath=FolderPhotoDefaults.url(for:result)
+        try fm.createDirectory(at:folderPath.deletingLastPathComponent(),withIntermediateDirectories:true)
+        try JSONSerialization.data(withJSONObject:folder).write(to:folderPath)
+        precondition(ExportedPhotoImport.hasAssociation(for:result))
+        let mapped=try ExportedPhotoImport(image:result)
+        precondition(mapped.useOutputReference && mapped.resolve(known:[],associated:[])==source.standardizedFileURL)
+        precondition(mapped.state.controls.exposure==0.58 && mapped.state.advanced.autoBright && mapped.state.advanced.demosaic==0)
+        precondition(mapped.state.controls.saturation==0.12 && mapped.state.advanced.jpegQuality==80 && !mapped.state.advanced.outputIsHDR)
+        precondition(!ExportedPhotoImport.hasAssociation(for:output.appendingPathComponent("unmapped.jpg")))
+        folder["originals"]=["137.jpg":["source":"../capture.DNG","auto_exposure":["creative_ev":0.58]]]
+        try JSONSerialization.data(withJSONObject:folder).write(to:folderPath)
+        precondition((try? ExportedPhotoImport(image:result))==nil)
+        folder["originals"]=["137.jpg":["source":"capture.DNG"]]
+        try JSONSerialization.data(withJSONObject:folder).write(to:folderPath)
+        precondition((try? ExportedPhotoImport(image:result))==nil)
         print("Export sidecar naming, legacy and recorded RAW resolution, ambiguity, moved source and first-open saved edits verified")
     }
 }

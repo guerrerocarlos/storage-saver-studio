@@ -577,7 +577,7 @@ final class Model: ObservableObject {
             var failures:[String]=[]
             for url in urls {
                 if !ExportedPhotoImport.isExport(url) ||
-                    (ExportedPhotoImport.isJPEGSource(url) && ExportedPhotoImport.matchingSidecar(for:url)==nil) {
+                    (ExportedPhotoImport.isJPEGSource(url) && !ExportedPhotoImport.hasAssociation(for:url)) {
                     resolved.append((url,nil));continue
                 }
                 do {
@@ -657,6 +657,7 @@ final class Model: ObservableObject {
                 historyBoundary();recordEdit(before);historyBoundary()
             }
             filmstrip.applyImportedState(state,to:id,at:ProcessInfo.processInfo.systemUptime)
+            if imported.useOutputReference { _=filmstrip.setReference(PhotoReference(source:imported.image,visible:true),for:id) }
             filmstripThumbnails[id,default:FilmstripThumbnail()].exportedURL=imported.image
             filmstripThumbnails[id,default:FilmstripThumbnail()].renderState.restorePreviouslyRendered()
             filmstripThumbnails[id,default:FilmstripThumbnail()].preview=nil
@@ -2734,7 +2735,7 @@ struct ContentView: View {
          .onReceive(Timer.publish(every:2,on:.main,in:.common).autoconnect()){_ in m.checkMissingPhotos()}
          .onReceive(NotificationCenter.default.publisher(for:NSApplication.willTerminateNotification)){_ in m.flushSettings();updater.cleanUp()}
          .handlesExternalEvents(preferring:["*"],allowing:["*"])
-         .onOpenURL {url in m.start();m.openBrowserReview(url)}
+         .onOpenURL {url in m.start();if url.isFileURL {_=m.queueRawFiles([url])}else{m.openBrowserReview(url)}}
          .onAppear {
              m.cropApplyAction={ [weak m, cropSession] in
                  if let crop=cropSession.currentCrop {m?.applyCrop(crop)}

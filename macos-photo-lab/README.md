@@ -232,6 +232,18 @@ sidecar; the app writes both editor settings and a portable compiled recipe.
 No source files or earlier sidecars are modified. The macOS CLI also reads the
 default per source when `--preset` is omitted; an explicit preset wins.
 
+A batch-generated output folder may carry `.sss/default.sss.json` with
+`sss_folder_defaults_version: 1`, `original_folder`, `pipeline_preset`, and
+`originals` entries keyed by full output filename. The exact mapped relative
+source path, recipe hash/optional historical recipe and recorded adaptive
+EV restore the editable original; the output is attached as the visible
+comparison reference. No guessing across folders; missing or changed-size
+sources must be resolved explicitly. File URLs, right-pane drops and carousel
+imports use the same resolver; explicit individual settings win. The folder
+recipe stays compatible with CLI --preset; the GUI uses the recorded EV rather
+than re-metering. Exact encoded bytes remain dependent on renderer/metadata
+versions.
+
 ## Advanced pipeline controls
 
 The **Edit** panel exposes distinct processing stages; values are not Luminar's proprietary internal settings. The baseline curve and RGB coefficients remain available in **Curves**. Hover anywhere inside an adjustment slider row (including the label and surrounding padding) for a pointing-hand cursor and concise technical explanation, including the HDR, color ranges, RAW development and curve controls. Crop straightening and auxiliary-map sliders also explain their effects. The obsolete Export test card is removed.

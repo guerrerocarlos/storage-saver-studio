@@ -115,6 +115,22 @@ The defaults file may also contain compact clipboard settings or a full
 editor snapshot. Existing `.photolab/` folders and `.photolab.json`
 sidecars remain readable and are not modified.
 
+Batch pipelines may also place a versioned mapping in the **output** folder’s
+`.sss/default.sss.json`: `sss_folder_defaults_version: 1`, absolute
+`original_folder`, compiled `pipeline_preset`, and an `originals` object keyed
+by complete output filename. Each entry contains a relative `source` path and
+may contain its original byte count, recipe hash and exact `auto_exposure`
+metering receipt. Optional `recipes` keyed by hash preserve differing historic
+recipes. Dropping/opening a mapped output reopens the exact original,
+restores the compiled settings and recorded creative EV, and attaches the
+existing output as its visible reference. Specific photo sidecars take
+precedence. An unmapped JPEG remains an ordinary JPEG; missing originals
+prompt instead of silently guessing another same-named file. CLI-only
+sidecars with a compiled recipe and metering receipt also reopen.
+The full native editor and a pinned Light encoder may render differently at
+pixel/metadata level; keep the actual output as the reference and use the
+recorded pinned renderer/recipe for exact reproduction.
+
 The CLI uses each source folder's default when `--preset` is omitted:
 
 ```sh
