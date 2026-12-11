@@ -856,3 +856,26 @@ thumbnail generation.
 
 The AppKit regression still checks viewport virtualization at 500 items,
 native scroll delivery, hover behavior and stable presentation during motion.
+
+### Milestone 6 — Metal and batch export profile
+
+Run `./scripts/benchmark-preview.sh --export-profile [SOURCE_A SOURCE_B]`.
+It reports seven isolated 24 MP-to-4K Lanczos resizes and three four-photo
+4K export batches, output digests, GPU dispatches and process peak RSS.
+The local CR3 runs used two workers with three CPU threads per worker.
+
+Tested a disposable prototype that submitted both Lanczos passes in one
+Metal command buffer instead of two. It halved resize submissions (14 to 7
+for seven resizes) without changing dispatch count, resize pixels or any
+export JPEG bytes. The alternating runs showed little isolated improvement
+and no sustained export benefit:
+
+| Run | Current resize median ms | Prototype resize median ms | Current batch median ms | Prototype batch median ms |
+|---|---:|---:|---:|---:|
+| Pair 1 | 35.83 | 35.18 | 3020.53 | 3144.83 |
+| Pair 2 | 35.58 | 35.35 | 3280.23 | 3651.80 |
+
+Process peak RSS was approximately 1.93 GiB with either engine. Keep the
+existing Metal submission path; the prototype is not shipped. The
+reproducible export profile remains available for investigating future
+bottlenecks.

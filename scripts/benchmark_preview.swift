@@ -3,6 +3,7 @@ import CoreGraphics
 import ImageIO
 import UniformTypeIdentifiers
 import CryptoKit
+import Darwin
 
 @main struct PreviewBenchmark {
     static func main() throws {
@@ -11,10 +12,12 @@ import CryptoKit
         try fm.createDirectory(at:folder,withIntermediateDirectories:true)
         defer {try? fm.removeItem(at:folder)}
         var arguments=Array(CommandLine.arguments.dropFirst())
+        let exportProfile=arguments.first=="--export-profile"
+        if exportProfile {arguments.removeFirst()}
         let hdrFixtures=arguments.first=="--hdr-fixtures"
         if hdrFixtures {arguments.removeFirst()}
         guard arguments.isEmpty || (!hdrFixtures && arguments.count==2) else {
-            throw NSError(domain:"Benchmark",code:1,userInfo:[NSLocalizedDescriptionKey:"Supply two local RAW/JPEG inputs, --hdr-fixtures, or omit arguments for synthetic SDR JPEGs."])
+            throw NSError(domain:"Benchmark",code:1,userInfo:[NSLocalizedDescriptionKey:"Usage: benchmark-preview.sh [--export-profile] [SOURCE_A SOURCE_B | --hdr-fixtures]"])
         }
         var advanced=AdvancedSettings.defaults
         advanced.outputFormat=hdrFixtures ? "jpeg_hdr":"jpeg_sdr"
@@ -41,6 +44,10 @@ import CryptoKit
                 return url
             }
         } else {sources=arguments.map{URL(fileURLWithPath:$0).standardizedFileURL}}
+        if exportProfile {
+            try profileExport(sources:sources,folder:folder,options:defaults,settings:neutral)
+            return
+        }
         let worker=try Worker()
         // Warm shader compilation independently of the measured cold source load.
         _=try NativePixels(pl_test_image(64,64)).resized(32,32)
@@ -82,4 +89,55 @@ import CryptoKit
             if let digest=digests[key] {print("  SHA256: \(digest)")}
         }
     }
+    /// Separate an isolated resize (the candidate GPU synchronization
+    /// change) from a batch with LibRaw, styling, codecs and publication.
+    static func profileExport(sources:[URL],folder:URL,options:[String:Any],settings:[String:Double])throws {
+        func digest(_ data:Data)->String {SHA256.hash(data:data).map{String(format:"%02x",$0)}.joined()}
+        func report(_ name:String,_ samples:[Double]) {
+            let times=samples.sorted()
+            print(String(format:"%@ median %.2f ms  min %.2f  max %.2f",name,times[times.count/2],times.first!,times.last!))
+        }
+        func resize()throws {
+            let source=try NativePixels(pl_test_image(6000,4000))
+            _=try source.resized(1440,960)
+            let dispatches=pl_metal_dispatch_count()
+            var timings:[Double]=[],hash=""
+            for _ in 0..<7 {
+                let start=ProcessInfo.processInfo.systemUptime
+                let pixels=try source.resized(3840,2560)
+                timings.append((ProcessInfo.processInfo.systemUptime-start)*1000)
+                hash=digest(try NativePipeline.data(pl_rgb8(pixels.pointer,0)))
+            }
+            report("24MP_to_4K_resize",timings)
+            print("  GPU dispatches: \(pl_metal_dispatch_count()-dispatches); SHA256: \(hash)")
+        }
+        print("Metal: \(pl_metal_available()==1)")
+        try resize()
+        let files=sources+sources
+        let workers=PerformanceBudget.exportWorkers(jobs:files.count)
+        let threads=PerformanceBudget.exportCPUThreads(workers:workers)
+        let baseline=try NativePipeline.loadBaseline()
+        var timings:[Double]=[],hashes:[String]=[]
+        for trial in 0..<3 {
+            let exportFolder=folder.appendingPathComponent("batch-\(trial)")
+            try FileManager.default.createDirectory(at:exportFolder,withIntermediateDirectories:false)
+            let start=ProcessInfo.processInfo.systemUptime
+            let results=BoundedBatch.run(files,workers:workers) { source in
+                Result {
+                    let worker=try Worker(quality:.utility,cpuBudget:threads)
+                    let preset=NativePipeline.preset(settings:settings,advanced:options,baseline:baseline,renderedSource:NativePipeline.isJPEGSource(source))
+                    let report=try worker.export(source,preset:preset,folder:exportFolder,editor:NSNull())
+                    return URL(fileURLWithPath:report["file"] as! String)
+                }
+            }
+            let urls=try results.map{try $0.get()}
+            timings.append((ProcessInfo.processInfo.systemUptime-start)*1000)
+            hashes=try urls.map{digest(try Data(contentsOf:$0))}
+        }
+        report("four_photo_4K_export",timings)
+        print("  Workers: \(workers), CPU threads per worker: \(threads); SHA256: \(hashes.joined(separator:" "))")
+        var usage=rusage()
+        if getrusage(RUSAGE_SELF,&usage)==0 {print("  Peak RSS: \(usage.ru_maxrss/1024/1024) MiB")}
+    }
+
 }
