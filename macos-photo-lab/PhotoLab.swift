@@ -3143,7 +3143,7 @@ struct ContentView: View {
     }
     var exportControls:some View {
         HStack(spacing:12) {
-            Toggle("HDR display",isOn:Binding(get:{m.effectiveHDRDisplay},set:{m.hdrDisplay=$0})).toggleStyle(.switch).controlSize(.small).focusEffectDisabled().pointingCursor()
+            FlatSwitch(title:"HDR display",isOn:Binding(get:{m.effectiveHDRDisplay},set:{m.hdrDisplay=$0}),showsTitle:true).pointingCursor()
                 .help("Hold H to temporarily disable HDR display; release to restore the previous setting.")
             panelSelector.disabled(m.cropEditing)
             // One visual pill with independently accessible Save and menu actions.
