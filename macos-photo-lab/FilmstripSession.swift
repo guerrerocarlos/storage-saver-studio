@@ -59,7 +59,19 @@ enum PhotoDisposition:String,Codable,Equatable {
 /// A display-only comparison link belonging to a particular carousel edition.
 struct PhotoReference:Codable,Equatable {
     let source:URL
-    var visible:Bool=true
+    var visible:Bool
+
+    init(source:URL,visible:Bool=false) {
+        self.source=source;self.visible=visible
+    }
+    private enum CodingKeys:String,CodingKey {case source,visible}
+    init(from decoder:Decoder)throws {
+        let values=try decoder.container(keyedBy:CodingKeys.self)
+        source=try values.decode(URL.self,forKey:.source)
+        // A legacy or externally created link without a visibility choice
+        // retains its source but must not open the comparison pane.
+        visible=try values.decodeIfPresent(Bool.self,forKey:.visible) ?? false
+    }
 }
 
 /// RAW queue; each source retains its own editable state and session history.

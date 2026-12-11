@@ -42,7 +42,6 @@ enum ReferencePhotoDecoder {
     // Empty panes are a session-only per-edition preference. Once a
     // reference is attached, visibility lives on its persisted source link.
     private var emptyVisibleOwners=Set<UUID>()
-    private var emptyWindowVisible=false
     private let queue=DispatchQueue(label:"PhotoLab.reference-photo",qos:.utility)
     private let fallback:(URL)->NSImage?
     private struct Pending {
@@ -70,14 +69,12 @@ enum ReferencePhotoDecoder {
     }
     func activate(owner:UUID?,reference:PhotoReference?) {
         guard activeOwner != owner || activeLink != reference else{return}
-        let inheritEmptyPane=activeOwner==nil && emptyWindowVisible
         activeOwner=owner;activeLink=reference
         photo=reference.flatMap{cached($0.source)}
         if let owner=owner {
             if reference != nil {emptyVisibleOwners.remove(owner)}
-            else if inheritEmptyPane {emptyVisibleOwners.insert(owner)}
             isVisible=reference?.visible ?? emptyVisibleOwners.contains(owner)
-        } else {isVisible=emptyWindowVisible}
+        } else {isVisible=false}
         isLoading=false
         guard let owner=owner else{return}
         if let request=pending[owner] {
@@ -91,9 +88,8 @@ enum ReferencePhotoDecoder {
     /// Persist visibility on a real link; otherwise keep it per edition
     /// for the session, including while a dropped reference is decoding.
     @discardableResult func setVisible(_ visible:Bool,for owner:UUID?)->PhotoReference? {
-        guard owner==activeOwner else{return nil}
+        guard let owner,owner==activeOwner else{return nil}
         isVisible=visible
-        guard let owner=owner else {emptyWindowVisible=visible;return nil}
         if var current=pending[owner] {current.visible=visible;pending[owner]=current}
         if activeLink != nil {
             activeLink?.visible=visible;emptyVisibleOwners.remove(owner)

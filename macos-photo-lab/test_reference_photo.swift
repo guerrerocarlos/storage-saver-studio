@@ -44,14 +44,24 @@ import UniformTypeIdentifiers
             }
             preconditionFailure("Reference link timed out")
         }
-        // The toolbar can open an empty pane, even before any photo is
-        // loaded. Once a photo is selected it receives the empty drop target.
+        // No unowned pane can be enabled or passed to the next selected
+        // photo. Only an explicit per-edition toggle can open an empty pane.
         let empty=ReferencePhotoStore()
         precondition(!empty.isVisible && !empty.canShow)
         empty.setVisible(true,for:nil)
-        precondition(empty.isVisible && empty.photo==nil)
+        precondition(!empty.isVisible && empty.photo==nil)
         empty.activate(owner:ownerA,reference:nil)
-        precondition(empty.isVisible && empty.activeOwner==ownerA && !empty.canShow)
+        precondition(!empty.isVisible && empty.activeOwner==ownerA && !empty.canShow)
+        empty.setVisible(true,for:ownerA)
+        precondition(empty.isVisible)
+        empty.activate(owner:nil,reference:nil)
+        precondition(!empty.isVisible)
+        empty.setVisible(true,for:nil)
+        precondition(!empty.isVisible)
+        empty.activate(owner:ownerB,reference:nil)
+        precondition(!empty.isVisible)
+        empty.activate(owner:ownerA,reference:nil)
+        precondition(empty.isVisible)
         empty.setVisible(false,for:ownerA)
         precondition(!empty.isVisible)
         empty.setVisible(true,for:ownerA)
@@ -105,6 +115,23 @@ import UniformTypeIdentifiers
         let unchanged=try Data(contentsOf:source)
         precondition(unchanged==sourceBytes)
         precondition(!store.load(dir,for:ownerA,onSuccess:associate,onFailure:{_ in preconditionFailure("Directory is not an image")}))
+        // A default link and a legacy link without an explicit flag are
+        // both hidden on startup, but still available for comparison.
+        let defaultLink=PhotoReference(source:source)
+        precondition(!defaultLink.visible)
+        let legacyData=try JSONSerialization.data(withJSONObject:["source":source.absoluteString])
+        let legacy=try JSONDecoder().decode(PhotoReference.self,from:legacyData)
+        precondition(legacy==defaultLink)
+        let hidden=ReferencePhotoStore()
+        hidden.activate(owner:ownerA,reference:legacy)
+        precondition(!hidden.isVisible)
+        for _ in 0..<200 {
+            if !hidden.isLoading {break}
+            try? await Task.sleep(nanoseconds:20_000_000)
+        }
+        precondition(hidden.photo?.source==source && !hidden.isVisible)
+        hidden.activate(owner:ownerC,reference:nil)
+        precondition(!hidden.isVisible && hidden.photo==nil)
         // A new store restores the persisted link lazily.
         let reopened=ReferencePhotoStore()
         reopened.activate(owner:ownerB,reference:links[ownerB])
@@ -113,6 +140,6 @@ import UniformTypeIdentifiers
             try? await Task.sleep(nanoseconds:20_000_000)
         }
         precondition(reopened.photo?.source==second.standardizedFileURL && reopened.isVisible)
-        print("Empty reference pane, per-edition routing, switch-during-load ownership, visibility, recovery and original preservation verified")
+        print("Reference hidden by default, per-edition routing, switch-during-load ownership, persisted visibility and recovery verified")
     }
 }

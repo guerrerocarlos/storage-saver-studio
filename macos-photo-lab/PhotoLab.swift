@@ -3080,9 +3080,10 @@ struct ContentView: View {
                     if let link=referencePhoto.setVisible(!referencePhoto.isVisible,for:id),let id=id {m.setReference(link,for:id)}
                 } label:{
                     photoToolPill("Reference",icon:"rectangle.split.2x1",selected:referenceOwnerMatches && referencePhoto.isVisible)
-                }.buttonStyle(.plain).focusEffectDisabled().pointingCursor()
+                }.buttonStyle(.plain).focusEffectDisabled().pointingCursor(allowed:m.filmstrip.selectedID != nil)
+                 .disabled(m.filmstrip.selectedID==nil)
                  .accessibilityAddTraits(referenceOwnerMatches && referencePhoto.isVisible ? .isSelected:[])
-                 .help("Show or hide the left reference pane. Drop an image there to attach it to the current photo; hold ⌃Space when a reference is hidden.")
+                 .help(m.filmstrip.selectedID==nil ? "Select a photo to enable its reference pane." : "Show or hide the left reference pane for this photo. Drop an image there to attach it; hold ⌃Space when a reference is hidden.")
         }.fixedSize(horizontal:true,vertical:false)
     }
     var exportControls:some View {
@@ -3355,8 +3356,8 @@ struct ContentView: View {
     }
     @State private var rawDropTargeted=false
     private var referenceDropEnabled:Bool {m.filmstrip.selectedID != nil && !m.cropEditing && !m.imageFullscreen}
-    private var referenceOwnerMatches:Bool {referencePhoto.activeOwner==m.filmstrip.selectedID}
-    private var referenceIsCurrent:Bool {referencePhoto.activeOwner != nil && referenceOwnerMatches}
+    private var referenceOwnerMatches:Bool {referencePhoto.activeOwner != nil && referencePhoto.activeOwner==m.filmstrip.selectedID}
+    private var referenceIsCurrent:Bool {referenceOwnerMatches}
     private var showsReference:Bool {
         referenceOwnerMatches && referencePhoto.isVisible && !m.cropEditing && !m.imageFullscreen
     }
