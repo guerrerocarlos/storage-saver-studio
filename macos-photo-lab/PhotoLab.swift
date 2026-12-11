@@ -3529,6 +3529,18 @@ struct ContentView: View {
                             }
                         }
                         .frame(width:width-referenceWidth,height:height).clipped()
+                        .overlay(alignment:.top) {
+                            if let message=m.clipboardMessage {
+                                Text(message)
+                                    .font(.caption.weight(.medium))
+                                    .foregroundStyle(.white)
+                                    .lineLimit(1).truncationMode(.middle)
+                                    .padding(.horizontal,14).padding(.vertical,7)
+                                    .background(Color(white:0.065).opacity(0.92),in:Capsule())
+                                    .padding(.horizontal,12).padding(.top,12)
+                                    .allowsHitTesting(false)
+                            }
+                        }
                 }
                 .frame(width:width,height:height)
                 .contentShape(Rectangle())
@@ -3635,9 +3647,7 @@ private struct PreviewFooterBar:View {
     }
     var outputStatusSummary:some View {
         Group {
-            if let message=m.clipboardMessage {
-                Text(message).lineLimit(1)
-            }else if !m.sizesPending && !m.exporting && !draftIndicator.active && m.status != "Encoded preview" && m.status != "Encoding estimate unavailable" {
+            if !m.sizesPending && !m.exporting && !draftIndicator.active && m.status != "Encoded preview" && m.status != "Encoding estimate unavailable" {
                 Text(m.status).lineLimit(1)
             }
         }
