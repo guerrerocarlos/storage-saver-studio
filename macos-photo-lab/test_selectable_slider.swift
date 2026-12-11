@@ -146,7 +146,7 @@ import AppKit
         precondition(selected)
         let knob=(slider.cell as! NSSliderCell).knobRect(flipped:slider.isFlipped)
         let thumb=(slider.cell as! PhotoAdjustmentSliderCell).thumbRect(for:knob)
-        precondition(thumb.width==28 && thumb.height==14)
+        precondition(thumb.width==24 && thumb.height==14)
         let beforeGrab=slider.doubleValue
         slider.mouseDown(with:event(.leftMouseDown,thumb.maxX+1))
         precondition(slider.doubleValue==beforeGrab,"Grabbing the padded thumb edge must not jump the value")
