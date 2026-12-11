@@ -60,14 +60,14 @@ import UniformTypeIdentifiers
         precondition(!empty.isVisible)
         empty.activate(owner:ownerB,reference:nil)
         precondition(!empty.isVisible)
-        empty.activate(owner:ownerA,reference:nil)
+        empty.activate(owner:ownerA,reference:nil,visible:true)
         precondition(empty.isVisible)
         empty.setVisible(false,for:ownerA)
         precondition(!empty.isVisible)
         empty.setVisible(true,for:ownerA)
         empty.activate(owner:ownerB,reference:nil)
         precondition(!empty.isVisible && empty.photo==nil)
-        empty.activate(owner:ownerA,reference:nil)
+        empty.activate(owner:ownerA,reference:nil,visible:true)
         precondition(empty.isVisible && empty.photo==nil)
         empty.setVisible(false,for:ownerB)
         precondition(empty.isVisible,"An inactive owner's toggle cannot hide the active pane")
@@ -96,16 +96,19 @@ import UniformTypeIdentifiers
         precondition(store.activeOwner==ownerB && store.photo==nil && failure==nil)
         precondition(store.load(second,for:ownerB,onSuccess:associate,onFailure:{failure=$0}))
         await waitForLoad()
-        precondition(store.photo?.source==second.standardizedFileURL && store.isVisible && failure==nil)
-        store.activate(owner:ownerA,reference:links[ownerA])
+        precondition(store.photo?.source==second.standardizedFileURL && !store.isVisible && failure==nil,
+                     "Attaching a reference must not enable its pane")
+        precondition(links[ownerB]?.visible==false)
+        if let link=store.setVisible(true,for:ownerB) {associate(ownerB,link)}
+        store.activate(owner:ownerA,reference:links[ownerA],visible:false)
         precondition(store.photo?.source==source.standardizedFileURL && !store.isVisible)
         if let link=store.setVisible(true,for:ownerA) {associate(ownerA,link)}
-        store.activate(owner:ownerB,reference:links[ownerB])
+        store.activate(owner:ownerB,reference:links[ownerB],visible:true)
         precondition(store.photo?.source==second.standardizedFileURL && store.isVisible)
         store.activate(owner:ownerC,reference:nil)
         precondition(!store.canShow && !store.isVisible && store.photo==nil)
         // Revisit A and reject invalid replacements without losing its link.
-        store.activate(owner:ownerA,reference:links[ownerA])
+        store.activate(owner:ownerA,reference:links[ownerA],visible:true)
         let invalid=dir.appendingPathComponent("not-an-image.txt")
         try Data("invalid".utf8).write(to:invalid)
         precondition(store.load(invalid,for:ownerA,onSuccess:associate,onFailure:{failure=$0}))
@@ -123,7 +126,7 @@ import UniformTypeIdentifiers
         let legacy=try JSONDecoder().decode(PhotoReference.self,from:legacyData)
         precondition(legacy==defaultLink)
         let hidden=ReferencePhotoStore()
-        hidden.activate(owner:ownerA,reference:legacy)
+        hidden.activate(owner:ownerA,reference:PhotoReference(source:legacy.source,visible:true))
         precondition(!hidden.isVisible)
         for _ in 0..<200 {
             if !hidden.isLoading {break}
@@ -134,12 +137,15 @@ import UniformTypeIdentifiers
         precondition(!hidden.isVisible && hidden.photo==nil)
         // A new store restores the persisted link lazily.
         let reopened=ReferencePhotoStore()
-        reopened.activate(owner:ownerB,reference:links[ownerB])
+        reopened.activate(owner:ownerB,reference:links[ownerB],visible:true)
         for _ in 0..<200 {
             if !reopened.isLoading {break}
             try? await Task.sleep(nanoseconds:20_000_000)
         }
         precondition(reopened.photo?.source==second.standardizedFileURL && reopened.isVisible)
-        print("Reference hidden by default, per-edition routing, switch-during-load ownership, persisted visibility and recovery verified")
+        let freshEmpty=ReferencePhotoStore()
+        freshEmpty.activate(owner:ownerC,reference:nil,visible:true)
+        precondition(freshEmpty.isVisible && freshEmpty.photo==nil,"Manual empty pane flag restores after restart")
+        print("Reference attachment stays hidden by default, explicit per-photo visibility, switch-during-load ownership and recovery verified")
     }
 }

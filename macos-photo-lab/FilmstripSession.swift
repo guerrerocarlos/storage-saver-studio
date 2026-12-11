@@ -84,6 +84,10 @@ struct FilmstripSession<State:Equatable> {
         var disposition:PhotoDisposition = .unmarked
         var virtualCopy:VirtualPhotoCopy?=nil
         var reference:PhotoReference?=nil
+        // Only the toolbar action sets this preference. A nil flag from an
+        // old manifest cannot prove that a previously visible link was manual.
+        var referencePaneEnabled:Bool?=nil
+        var showsReference:Bool {referencePaneEnabled==true}
         var displayName:String {virtualCopy?.displayName(for:source) ?? source.lastPathComponent}
         var history=EditHistory<State>()
     }
@@ -102,7 +106,12 @@ struct FilmstripSession<State:Equatable> {
     }
     mutating func restoreEntries(_ restored:[Entry]) {
         var ids=Set<UUID>(),identities=Set<SourceIdentity>()
-        entries=restored.filter{ids.insert($0.id).inserted && identities.insert(SourceIdentity($0)).inserted}
+        entries=restored.filter{ids.insert($0.id).inserted && identities.insert(SourceIdentity($0)).inserted}.map {
+            var entry=$0
+            let visible=entry.showsReference
+            entry.reference?.visible=visible
+            return entry
+        }
         selectedID=nil;selectedIDs=[];selectionAnchor=nil
     }
 
@@ -132,7 +141,7 @@ struct FilmstripSession<State:Equatable> {
         entries=entries.flatMap {entry -> [Entry] in
             guard selectedIDs.contains(entry.id) else{return [entry]}
             let state=entry.id==selectedID || !entry.opened ? activeState:entry.state
-            let copy=Entry(id:UUID(),source:entry.source,state:state,opened:true,virtualCopy:VirtualPhotoCopy(createdAt:time),reference:entry.reference)
+            let copy=Entry(id:UUID(),source:entry.source,state:state,opened:true,virtualCopy:VirtualPhotoCopy(createdAt:time),reference:entry.reference,referencePaneEnabled:entry.referencePaneEnabled)
             pairs.append((entry,copy))
             return [entry,copy]
         }
@@ -140,8 +149,19 @@ struct FilmstripSession<State:Equatable> {
     }
 
     @discardableResult mutating func setReference(_ reference:PhotoReference?,for id:UUID)->Bool {
-        guard let index=entries.firstIndex(where:{$0.id==id}),entries[index].reference != reference else{return false}
-        entries[index].reference=reference
+        guard let index=entries.firstIndex(where:{$0.id==id}) else{return false}
+        var link=reference
+        // Attaching/replacing a file is independent of the user's pane choice.
+        link?.visible=entries[index].showsReference
+        guard entries[index].reference != link else{return false}
+        entries[index].reference=link
+        return true
+    }
+    @discardableResult mutating func setReferenceVisibility(_ visible:Bool,for id:UUID)->Bool {
+        guard let index=entries.firstIndex(where:{$0.id==id}),
+              entries[index].referencePaneEnabled != visible else{return false}
+        entries[index].referencePaneEnabled=visible
+        entries[index].reference?.visible=visible
         return true
     }
 

@@ -14,7 +14,7 @@ Use LibRaw’s **Auto brightness** toggle in RAW Development for automatic brigh
 
 ## Open a RAW/JPEG review pair from a browser
 
-Storage Saver Studio registers the local `sss://review?raw=…&processed=…` URL scheme. The two query values are percent-encoded absolute paths to an existing local RAW and a processed JPEG. Clicking a link from a private gallery opens the RAW and attaches the processed JPEG as its visible, unmodified comparison reference. Use the reference toggle or hold Control-Space when hidden to compare. Existing filmstrip adjustments are retained. The link cannot export, change settings, request remote files or run commands; invalid or missing local paths are refused. The browser may ask permission to open the app.
+Storage Saver Studio registers the local `sss://review?raw=…&processed=…` URL scheme. The two query values are percent-encoded absolute paths to an existing local RAW and a processed JPEG. Clicking a link from a private gallery opens the RAW and attaches the processed JPEG as its unmodified comparison reference without opening the pane automatically. Use the reference toggle or hold Control-Space when hidden to compare. Existing filmstrip adjustments are retained. The link cannot export, change settings, request remote files or run commands; invalid or missing local paths are refused. The browser may ask permission to open the app.
 
 ## Install from a release (macOS 15+)
 

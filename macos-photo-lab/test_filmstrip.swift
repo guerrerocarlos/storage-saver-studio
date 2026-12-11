@@ -124,14 +124,34 @@ import Foundation
         precondition(variants.setReference(reference,for:base))
         let copy1=variants.duplicateSelected(activeState:42,at:instant)[0].copy
         precondition(copy1.reference==reference)
-        precondition(variants.setReference(PhotoReference(source:reference.source,visible:true),for:copy1.id))
+        // An automatic output association cannot enable the pane, even
+        // if an old caller passes a visible link.
+        precondition(!variants.setReference(PhotoReference(source:reference.source,visible:true),for:copy1.id))
+        precondition(variants.entries.first(where:{$0.id==copy1.id})?.showsReference==false)
+        precondition(variants.setReferenceVisibility(true,for:copy1.id))
+        precondition(variants.entries.first(where:{$0.id==copy1.id})?.reference?.visible==true)
         precondition(variants.entries.first(where:{$0.id==base})?.reference==reference)
+        let replacement=PhotoReference(source:URL(fileURLWithPath:"/tmp/batch-output.jpg"),visible:true)
+        precondition(variants.setReference(replacement,for:base))
+        precondition(variants.entries.first(where:{$0.id==base})?.reference?.visible==false)
+        precondition(variants.setReference(replacement,for:copy1.id))
+        precondition(variants.entries.first(where:{$0.id==copy1.id})?.reference?.visible==true)
+        var legacyEntry=variants.entries.first(where:{$0.id==base})!
+        legacyEntry.reference=PhotoReference(source:reference.source,visible:true)
+        legacyEntry.referencePaneEnabled=nil
+        let manualEntry=variants.entries.first(where:{$0.id==copy1.id})!
+        var restoredReferences=FilmstripSession<Int>()
+        restoredReferences.restoreEntries([legacyEntry,manualEntry])
+        precondition(restoredReferences.entries[0].reference?.source==reference.source && !restoredReferences.entries[0].showsReference)
+        precondition(restoredReferences.entries[0].reference?.visible==false && restoredReferences.entries[1].showsReference)
+
         precondition(copy1.source==a && copy1.id != base && copy1.opened && copy1.state==42)
         precondition(copy1.disposition == .unmarked && !copy1.history.canUndo)
         precondition(variants.entries[1].id==copy1.id)
         variants.selectOnly(copy1.id)
         _=variants.select(copy1.id,storing:42,history:EditHistory<Int>())
         let copy2=variants.duplicateSelected(activeState:81,at:instant)[0].copy
+        precondition(copy2.showsReference && copy2.reference?.source==replacement.source)
         precondition(copy2.virtualCopy != copy1.virtualCopy && copy2.displayName != copy1.displayName)
         variants.selectOnly(copy2.id)
         _=variants.select(copy2.id,storing:81,history:EditHistory<Int>())

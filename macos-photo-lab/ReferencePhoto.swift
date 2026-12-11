@@ -39,9 +39,6 @@ enum ReferencePhotoDecoder {
     @Published private(set) var isVisible=false
     var canShow:Bool {photo != nil || isLoading}
     private var activeLink:PhotoReference?
-    // Empty panes are a session-only per-edition preference. Once a
-    // reference is attached, visibility lives on its persisted source link.
-    private var emptyVisibleOwners=Set<UUID>()
     private let queue=DispatchQueue(label:"PhotoLab.reference-photo",qos:.utility)
     private let fallback:(URL)->NSImage?
     private struct Pending {
@@ -67,34 +64,30 @@ enum ReferencePhotoDecoder {
         cacheOrder.removeAll{$0==result.source};cacheOrder.append(result.source)
         while cacheOrder.count>Self.cacheLimit {cache.removeValue(forKey:cacheOrder.removeFirst())}
     }
-    func activate(owner:UUID?,reference:PhotoReference?) {
-        guard activeOwner != owner || activeLink != reference else{return}
-        activeOwner=owner;activeLink=reference
-        photo=reference.flatMap{cached($0.source)}
-        if let owner=owner {
-            if reference != nil {emptyVisibleOwners.remove(owner)}
-            isVisible=reference?.visible ?? emptyVisibleOwners.contains(owner)
-        } else {isVisible=false}
-        isLoading=false
+    func activate(owner:UUID?,reference:PhotoReference?,visible:Bool=false) {
+        let visible=owner != nil && visible
+        var link=reference
+        link?.visible=visible
+        guard activeOwner != owner || activeLink != link || isVisible != visible else{return}
+        activeOwner=owner;activeLink=link
+        photo=link.flatMap{cached($0.source)}
+        isVisible=visible;isLoading=false
         guard let owner=owner else{return}
-        if let request=pending[owner] {
-            isLoading=true;isVisible=request.visible
-        } else if let reference=reference,photo==nil {
-            decode(owner:owner,source:reference.source,visible:reference.visible,onSuccess:{_,_ in},onFailure:{_ in})
+        if var request=pending[owner] {
+            request.visible=visible;pending[owner]=request
+            isLoading=true
+        } else if let link,photo==nil {
+            decode(owner:owner,source:link.source,visible:visible,onSuccess:{_,_ in},onFailure:{_ in})
         }
     }
 
-    /// Opening an empty pane is valid even before an image is attached.
-    /// Persist visibility on a real link; otherwise keep it per edition
-    /// for the session, including while a dropped reference is decoding.
+    /// Reflect an explicit per-photo toolbar preference immediately, including
+    /// while a reference decode is in flight. The filmstrip persists it.
     @discardableResult func setVisible(_ visible:Bool,for owner:UUID?)->PhotoReference? {
         guard let owner,owner==activeOwner else{return nil}
         isVisible=visible
         if var current=pending[owner] {current.visible=visible;pending[owner]=current}
-        if activeLink != nil {
-            activeLink?.visible=visible;emptyVisibleOwners.remove(owner)
-        } else if visible {emptyVisibleOwners.insert(owner)}
-        else {emptyVisibleOwners.remove(owner)}
+        activeLink?.visible=visible
         return activeLink
     }
 
@@ -102,7 +95,7 @@ enum ReferencePhotoDecoder {
                                  onFailure:@escaping(String)->Void)->Bool {
         guard owner==activeOwner,url.isFileURL,
               (try? url.resourceValues(forKeys:[.isRegularFileKey]).isRegularFile)==true else{return false}
-        decode(owner:owner,source:url.standardizedFileURL,visible:true,onSuccess:onSuccess,onFailure:onFailure)
+        decode(owner:owner,source:url.standardizedFileURL,visible:isVisible,onSuccess:onSuccess,onFailure:onFailure)
         return true
     }
 
@@ -121,7 +114,6 @@ enum ReferencePhotoDecoder {
                     let result=ReferencePhoto(source:source,image:image)
                     let link=PhotoReference(source:source,visible:request.visible)
                     self.remember(result)
-                    self.emptyVisibleOwners.remove(owner)
                     if self.activeOwner==owner {
                         self.activeLink=link;self.photo=result
                         self.isVisible=request.visible;self.isLoading=false
@@ -134,7 +126,6 @@ enum ReferencePhotoDecoder {
                         self.photo=self.activeLink.flatMap{self.cached($0.source)}
                     }
                     self.isVisible=self.activeLink?.visible ?? request.visible
-                    if self.activeLink==nil && self.isVisible {self.emptyVisibleOwners.insert(owner)}
                     onFailure("Cannot open reference image: "+source.lastPathComponent)
                 }
             }
