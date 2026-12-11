@@ -401,7 +401,7 @@ static json exportOne(const fs::path& source,const fs::path& out,const json& pre
     base=readBytes(scratch);auto result=format=="jpeg_hdr"?hdr(raw.get(),styled.get(),effective,base):base;
     fs::remove(scratch);if(fs::file_size(source)!=bytes||fs::last_write_time(source)!=modified)throw std::runtime_error("Source changed during export");writeBytes(file,result);auto resultSize=result.size();
 #endif
-    fs::create_directory(folder/".photolab");fs::path side=folder/".photolab"/(file.filename().string()+".photolab.json");
+    fs::create_directory(folder/".sss");fs::path side=folder/".sss"/(file.filename().string()+".sss.json");
     json receipt={{"source",source.filename().string()},{"selected_format",format},{"selected_bytes",resultSize},{"width",w},{"height",h},{"export_ms",ms(start)},{"raw_bytes",bytes}};
     if(!metering.is_null())receipt["auto_exposure"]=metering;
     receipt["stage_ms"]=timings;
@@ -424,9 +424,9 @@ int main(int argc,char** argv){
             std::string a=argv[i];
             if(a=="--help"){
 #ifdef SSS_LIGHT
-                std::cout<<"Usage: sss-light-cli --preset JSON --source RAW [RAW ...] --out NEW_DIRECTORY [--threads 1-16] [--jobs 1-12] [--continue-on-error]\nLinux pilot / macOS CPU: CR2/CR3/DNG, SDR JPEG only, identity crop. [--kernel exact|fused (default)] [--metadata-process persistent (default)|per-file] [--input-buffer (default)|--input-file]\n";
+                std::cout<<"Usage: sss-light-cli [--preset JSON] --source RAW [RAW ...] --out NEW_DIRECTORY [--threads 1-16] [--jobs 1-12] [--continue-on-error]\nLinux pilot / macOS CPU: CR2/CR3/DNG, SDR JPEG only, identity crop. [--kernel exact|fused (default)] [--metadata-process persistent (default)|per-file] [--input-buffer (default)|--input-file]\n";
 #else
-                std::cout<<"Usage: sss-cli --preset JSON --source RAW [RAW ...] --out NEW_DIRECTORY [--threads 1-16] [--jobs 1-12] [--continue-on-error]\nLinux pilot: CR2/CR3, JPEG SDR/Ultra HDR, identity crop only.\n";
+                std::cout<<"Usage: sss-cli [--preset JSON] --source RAW [RAW ...] --out NEW_DIRECTORY [--threads 1-16] [--jobs 1-12] [--continue-on-error]\nLinux pilot: CR2/CR3, JPEG SDR/Ultra HDR, identity crop only.\n";
 #endif
                 return 0;}
 #ifdef SSS_LIGHT
@@ -443,8 +443,14 @@ int main(int argc,char** argv){
             else if(a=="--source"){while(i+1<argc&&std::string(argv[i+1]).rfind("--",0)!=0)sources.emplace_back(argv[++i]);}
             else throw std::runtime_error("Unknown argument "+a);
         }
-        if(presetPath.empty()||out.empty()||sources.empty()||threads<1||threads>16||jobs<1||jobs>12||jobs*threads>std::max(1,omp_get_num_procs()))throw std::runtime_error("Missing/invalid arguments; use --help");
-        std::ifstream f(presetPath);json doc;f>>doc;json preset=doc.contains("pipeline_preset")?doc["pipeline_preset"]:doc;
+        if(out.empty()||sources.empty()||threads<1||threads>16||jobs<1||jobs>12||jobs*threads>std::max(1,omp_get_num_procs()))throw std::runtime_error("Missing/invalid arguments; use --help");
+        auto readPreset=[](const fs::path& path){
+            std::ifstream f(path);if(!f)throw std::runtime_error("Cannot read preset: "+path.string());
+            json doc;f>>doc;return doc.contains("pipeline_preset")?doc["pipeline_preset"]:doc;
+        };
+        std::vector<json> presets;
+        for(const auto& source:sources)
+            presets.push_back(readPreset(presetPath.empty()?fs::absolute(source).parent_path()/".sss"/"default.sss.json":presetPath));
         std::set<std::string> stems;
         for(const auto& source:sources){
             std::string stem=source.stem().string();std::transform(stem.begin(),stem.end(),stem.begin(),[](unsigned char c){return std::tolower(c);});
@@ -467,7 +473,7 @@ int main(int argc,char** argv){
         omp_set_dynamic(0);omp_set_num_threads(threads);
         if(fs::exists(out)||!fs::create_directories(out))throw std::runtime_error("Output directory already exists");
         if(jobs==1&&!continueOnError){
-            for(auto& source:sources)std::cout<<exportOne(fs::absolute(source),fs::absolute(out),preset).dump()<<std::endl;
+            for(size_t i=0;i<sources.size();++i)std::cout<<exportOne(fs::absolute(sources[i]),fs::absolute(out),presets[i]).dump()<<std::endl;
             return 0;
         }
         std::atomic<size_t> next{0};std::vector<json> results(sources.size());std::vector<std::thread> pool;
@@ -475,7 +481,7 @@ int main(int argc,char** argv){
             omp_set_dynamic(0);omp_set_num_threads(threads);
             while(true){
                 size_t i=next.fetch_add(1);if(i>=sources.size())break;
-                try{results[i]=exportOne(fs::absolute(sources[i]),fs::absolute(out),preset);}
+                try{results[i]=exportOne(fs::absolute(sources[i]),fs::absolute(out),presets[i]);}
                 catch(const std::exception& e){results[i]={{"source_file",sources[i].filename().string()},{"error",e.what()},{"engine","sss-linux-cpu"}};}
             }
         });

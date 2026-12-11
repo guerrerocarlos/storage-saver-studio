@@ -552,23 +552,20 @@ final class Model: ObservableObject {
                 return
             }
             DispatchQueue.main.async {
-                guard self.queueRawFiles([pair.raw]),
-                      let owner=self.filmstrip.entries.first(where:{$0.source==pair.raw.standardizedFileURL && $0.virtualCopy==nil})?.id else{return}
-                self.setReference(PhotoReference(source:pair.processed,visible:true),for:owner)
+                _=self.queueRawFiles([pair.raw],completion:{
+                    guard let owner=self.filmstrip.entries.first(where:{$0.source==pair.raw.standardizedFileURL && $0.virtualCopy==nil})?.id else{return}
+                    self.setReference(PhotoReference(source:pair.processed,visible:true),for:owner)
+                })
             }
         }
     }
-    func queueRawFiles(_ urls:[URL])->Bool {
+    func queueRawFiles(_ urls:[URL],completion:(()->Void)?=nil)->Bool {
         guard !urls.isEmpty else{return false}
-        if urls.contains(where:ExportedPhotoImport.isExport) {return reopenExports(urls)}
-        let result=filmstrip.append(urls,initialState:editState)
-        guard let first=result.ids.first else{return false}
-        selectFilmstrip(first)
-        for entry in result.added where entry.id != filmstrip.selectedID {queueOriginalThumbnail(entry)}
-        persistSettings()
-        return true
+        // Read folder defaults on the same utility queue as sidecars so
+        // importing from removable or network storage never blocks editing.
+        return reopenExports(urls,completion:completion)
     }
-    private func reopenExports(_ urls:[URL])->Bool {
+    private func reopenExports(_ urls:[URL],completion:(()->Void)?=nil)->Bool {
         let known=filmstrip.entries.map(\.source)+urls.filter{!ExportedPhotoImport.isExport($0) || ExportedPhotoImport.isJPEGSource($0)}
         let associated=filmstrip.entries.compactMap {entry -> (URL,URL)? in
             guard let exported=filmstripThumbnails[entry.id]?.exportedURL else{return nil}
@@ -590,6 +587,14 @@ final class Model: ObservableObject {
                     else {missing.append(imported)}
                 } catch {failures.append(url.lastPathComponent+": "+error.localizedDescription)}
             }
+            var folderDefaults:[URL:UnsavedSettings]=[:]
+            var checkedFolders=Set<URL>()
+            for item in resolved where item.imported==nil {
+                let folder=item.source.standardizedFileURL.deletingLastPathComponent()
+                guard checkedFolders.insert(folder).inserted else{continue}
+                do {folderDefaults[folder]=try FolderPhotoDefaults.load(for:item.source)}
+                catch {failures.append("Cannot load folder defaults in "+folder.lastPathComponent+": "+error.localizedDescription)}
+            }
             let hdrSources=Set(resolved.filter{$0.imported==nil && NativePipeline.isJPEGSource($0.source) && AuxiliaryImage.calibratedHDR($0.source) != nil}.map{$0.source.standardizedFileURL})
             DispatchQueue.main.async {
                 for imported in missing {
@@ -603,18 +608,18 @@ final class Model: ObservableObject {
                         else {failures.append("Expected "+imported.sourceName+"; the selected file was not used.")}
                     }
                 }
-                self.applyReopenedExports(resolved,hdrSources:hdrSources)
+                self.applyReopenedExports(resolved,hdrSources:hdrSources,folderDefaults:folderDefaults,completion:completion)
                 if !failures.isEmpty {self.error=failures.joined(separator:"\n")}
             }
         }
         return true
     }
-    private func applyReopenedExports(_ items:[(source:URL,imported:ExportedPhotoImport?)],hdrSources:Set<URL>) {
+    private func applyReopenedExports(_ items:[(source:URL,imported:ExportedPhotoImport?)],hdrSources:Set<URL>,folderDefaults:[URL:UnsavedSettings],completion:(()->Void)?) {
         guard !items.isEmpty else{return}
         // If a RAW is loading, defer the whole import rather than modifying its
         // settings mid-development. The next main-queue check is inexpensive.
         if busy {
-            DispatchQueue.main.asyncAfter(deadline:.now()+0.2) {self.applyReopenedExports(items,hdrSources:hdrSources)}
+            DispatchQueue.main.asyncAfter(deadline:.now()+0.2) {self.applyReopenedExports(items,hdrSources:hdrSources,folderDefaults:folderDefaults,completion:completion)}
             return
         }
         let result=filmstrip.appendVariants(items.map{($0.source,$0.imported?.sidecar.virtualCopy)},initialState:editState)
@@ -624,10 +629,23 @@ final class Model: ObservableObject {
         // last RAW's look/crop to them, or overwrite existing photo edits.
         let ordinaryJPEGs=Set(items.filter{$0.imported==nil && ExportedPhotoImport.isJPEGSource($0.source)}.map{$0.source.standardizedFileURL})
         let neutral=editState.compressionDefaults
-        for entry in result.added where entry.virtualCopy==nil && ordinaryJPEGs.contains(entry.source) {
-            var state=neutral
-            if hdrSources.contains(entry.source) {state.advanced.outputFormat=state.advanced.outputFamily=="HEIC" ? "heic_adaptive":"jpeg_hdr";state.advanced.syncFavorites(hdrStrength:state.controls.hdr)}
-            filmstrip.applyImportedState(state,to:entry.id,at:ProcessInfo.processInfo.systemUptime)
+        let originals=Set(items.filter{$0.imported==nil}.map{$0.source.standardizedFileURL})
+        for entry in result.added where entry.virtualCopy==nil && originals.contains(entry.source) {
+            if let snapshot=folderDefaults[entry.source.deletingLastPathComponent()] {
+                var state=FolderPhotoDefaults.state(snapshot)
+                if ordinaryJPEGs.contains(entry.source) {
+                    // Explicit folder adjustments apply to JPEGs as well,
+                    // but ordinary JPEGs do not start with synthetic HDR.
+                    let isHDR=hdrSources.contains(entry.source)
+                    state.advanced.outputFormat=state.advanced.outputFamily=="HEIC" ? (isHDR ? "heic_adaptive":"heic_sdr"):(isHDR ? "jpeg_hdr":"jpeg_sdr")
+                    state.advanced.syncFavorites(hdrStrength:state.controls.hdr)
+                }
+                filmstrip.applyImportedState(state,to:entry.id,at:ProcessInfo.processInfo.systemUptime)
+            } else if ordinaryJPEGs.contains(entry.source) {
+                var state=neutral
+                if hdrSources.contains(entry.source) {state.advanced.outputFormat=state.advanced.outputFamily=="HEIC" ? "heic_adaptive":"jpeg_hdr";state.advanced.syncFavorites(hdrStrength:state.controls.hdr)}
+                filmstrip.applyImportedState(state,to:entry.id,at:ProcessInfo.processInfo.systemUptime)
+            }
         }
         for item in items {
             guard let imported=item.imported,
@@ -664,6 +682,7 @@ final class Model: ObservableObject {
             lastJPEG=selected.image;lastOutput=selected.image.deletingLastPathComponent()
         }
         persistSettings()
+        completion?()
     }
     private func restoreFilmstrip(_ saved:PersistedFilmstrip,requestedURL:URL?) {
         let availableRecords=saved.entries.filter{$0.source.isFileURL && FileManager.default.fileExists(atPath:$0.source.path)}
@@ -1146,14 +1165,8 @@ final class Model: ObservableObject {
         profileQueue.async {
             do {
                 let data=try Data(contentsOf:settingsURL)
-                if settingsURL.lastPathComponent.lowercased().hasSuffix(".photolab.json") {
-                    let sidecar=try JSONDecoder().decode(PhotoLabSidecar.self,from:data)
-                    guard sidecar.photoLabSidecarVersion==1 else {
-                        throw NSError(domain:"PhotoLab",code:6,userInfo:[NSLocalizedDescriptionKey:"Unsupported settings sidecar version"])
-                    }
-                    var snapshot=sidecar.editorSettings
-                    snapshot.advanced.migrateCurves()
-                    snapshot.advanced.syncFavorites(hdrStrength:snapshot.controls.hdr)
+                if settingsURL.lastPathComponent.lowercased().hasSuffix(".photolab.json") || settingsURL.lastPathComponent.lowercased().hasSuffix(".sss.json") {
+                    let snapshot=try FolderPhotoDefaults.decode(data)
                     DispatchQueue.main.async {
                         guard !self.busy && !self.exporting,self.filmstrip.selectedID==targetID else{return}
                         self.atomicEdit(replaceSelected:true) {
@@ -1174,11 +1187,51 @@ final class Model: ObservableObject {
             } catch {DispatchQueue.main.async {self.error="Cannot load settings: "+error.localizedDescription}}
         }
     }
+    func saveFolderDefaults() {
+        guard ready,!busy,!exporting,!cropEditing,let source=sourceURL else{return}
+        flushScrollAdjustment?();finishSliderDraft()
+        let snapshot=UnsavedSettings(controls:controls,advanced:advanced,editTouched:editTouched,curvesTouched:curvesTouched)
+        let file=FolderPhotoDefaults.url(for:source)
+        let alert=NSAlert()
+        alert.messageText="Save Folder Defaults?"
+        alert.informativeText="Save the current settings as .sss/default.sss.json for new photos in "+source.deletingLastPathComponent().lastPathComponent+". Existing photo edits will not change."
+        alert.addButton(withTitle:"Save");alert.addButton(withTitle:"Cancel")
+        guard alert.runModal() == .alertFirstButtonReturn else{return}
+        profileQueue.async {
+            do {
+                let fm=FileManager.default,folder=file.deletingLastPathComponent()
+                if !fm.fileExists(atPath:folder.path) {try fm.createDirectory(at:folder,withIntermediateDirectories:false)}
+                let info=try folder.resourceValues(forKeys:[.isDirectoryKey,.isSymbolicLinkKey])
+                guard info.isDirectory==true,info.isSymbolicLink != true else{throw CocoaError(.fileWriteInvalidFileName)}
+                let pipeline=NativePipeline.preset(settings:snapshot.controls.dictionary,advanced:snapshot.advanced.dictionary,baseline:try NativePipeline.loadBaseline())
+                let editor=try JSONSerialization.jsonObject(with:JSONEncoder().encode(snapshot))
+                let data=try JSONSerialization.data(withJSONObject:["editor_settings":editor,"pipeline_preset":pipeline],options:[.prettyPrinted,.sortedKeys])
+                if fm.fileExists(atPath:file.path) || (try? fm.destinationOfSymbolicLink(atPath:file.path)) != nil {
+                    let info=try file.resourceValues(forKeys:[.isRegularFileKey,.isSymbolicLinkKey])
+                    guard info.isRegularFile==true,info.isSymbolicLink != true else{throw CocoaError(.fileWriteInvalidFileName)}
+                    DispatchQueue.main.async {
+                        let replace=NSAlert()
+                        replace.messageText="Replace Existing Folder Defaults?"
+                        replace.informativeText="Only default.sss.json will be replaced. Individual photo settings are unchanged."
+                        replace.addButton(withTitle:"Replace");replace.addButton(withTitle:"Cancel")
+                        guard replace.runModal() == .alertFirstButtonReturn else{return}
+                        self.profileQueue.async {
+                            do {try data.write(to:file,options:.atomic);DispatchQueue.main.async{self.showClipboardMessage("Folder defaults saved")}}
+                            catch {DispatchQueue.main.async{self.error="Cannot save folder defaults: "+error.localizedDescription}}
+                        }
+                    }
+                } else {
+                    try data.write(to:file,options:.withoutOverwriting)
+                    DispatchQueue.main.async{self.showClipboardMessage("Folder defaults saved")}
+                }
+            } catch {DispatchQueue.main.async{self.error="Cannot save folder defaults: "+error.localizedDescription}}
+        }
+    }
     func openSettings() {
         guard !busy && !exporting else{return}
         let panel=NSOpenPanel()
         panel.title="Load Storage Saver Studio Settings"
-        panel.message="Choose an exported .photolab.json sidecar (inside .photolab) or a legacy settings folder."
+        panel.message="Choose a .sss.json sidecar or folder default, or a legacy .photolab settings file or folder."
         panel.showsHiddenFiles=true
         panel.canChooseFiles=true;panel.canChooseDirectories=true;panel.allowsMultipleSelection=false
         panel.allowedContentTypes=[.json,.directory]
@@ -2121,7 +2174,7 @@ final class Model: ObservableObject {
     @discardableResult func setSavePath()->Bool {
         guard !exporting else{return false}
         let panel=NSOpenPanel();panel.title="Set Save Path"
-        panel.message="Choose the destination folder for photos. Settings are saved in its .photolab subfolder."
+        panel.message="Choose the destination folder for photos. Settings are saved in its .sss subfolder."
         panel.prompt="Choose"
         panel.canChooseDirectories=true;panel.canChooseFiles=false;panel.canCreateDirectories=true
         panel.directoryURL=exportSession.destination
@@ -2718,16 +2771,14 @@ struct ContentView: View {
         let files=urls.filter{$0.isFileURL}
         guard !files.isEmpty else{return false}
         if files.count==1,let url=files.first {
-            let filename=url.lastPathComponent.lowercased()
-            if filename.hasSuffix(".photolab.json") || filename=="settings.json" || url.pathExtension.lowercased()=="photolab" {
+            if ExportedPhotoImport.isSettingsFile(url) {
                 guard !m.busy && !m.exporting else{return false}
                 m.importSettings(from:url)
                 return true
             }
         }
         let raws=files.filter {url in
-            let name=url.lastPathComponent.lowercased()
-            guard !name.hasSuffix(".photolab.json"),name != "settings.json" else{return false}
+            guard !ExportedPhotoImport.isSettingsFile(url) else{return false}
             return (try? url.resourceValues(forKeys:[.isRegularFileKey]).isRegularFile)==true
         }
         return m.queueRawFiles(raws)
@@ -3365,8 +3416,7 @@ struct ContentView: View {
     private func handleLiveViewerDrop(_ urls:[URL],location:CGPoint,width:CGFloat)->Bool {
         // Settings drops keep their original behavior on either side.
         if urls.count==1,let url=urls.first {
-            let name=url.lastPathComponent.lowercased()
-            if name.hasSuffix(".photolab.json") || name=="settings.json" || url.pathExtension.lowercased()=="photolab" {
+            if ExportedPhotoImport.isSettingsFile(url) {
                 return handleFileDrop(urls)
             }
         }
@@ -3979,6 +4029,8 @@ struct StorageSaverStudioCommands:Commands {
                 .disabled(model?.ready != true || model?.exporting == true || model?.cropEditing == true || model?.filmstrip.entries.isEmpty != false)
             Button("Set Save Path…") {model?.setSavePath()}
                 .disabled(model == nil || model?.exporting == true)
+            Button("Save Folder Defaults…") {model?.saveFolderDefaults()}
+                .disabled(model?.ready != true || model?.busy == true || model?.exporting == true || model?.cropEditing == true)
         }
         CommandMenu("Diagnostics") {
             Button("Static Carousel Test…") {clipboardModel.openStaticCarousel()}

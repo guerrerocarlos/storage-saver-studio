@@ -26,4 +26,16 @@ fi
 if grep -q 'accepts CR2/CR3' "$tmp/stderr"; then
   echo "DNG extension unexpectedly rejected" >&2; exit 1
 fi
-echo "Light SDR format, DNG input and option guards passed"
+mkdir "$tmp/.sss"
+cp "$tmp/hdr.json" "$tmp/.sss/default.sss.json"
+if "$cli" --source "$tmp/input.CR3" --out "$tmp/folder-default" --threads 1 >"$tmp/stdout" 2>"$tmp/stderr"; then
+  echo "Invalid default unexpectedly accepted" >&2; exit 1
+fi
+grep -q 'only SDR JPEG' "$tmp/stderr"
+if "$cli" --preset "$tmp/sdr.json" --source "$tmp/input.CR3" --out "$tmp/explicit-default" --threads 1 >"$tmp/stdout" 2>"$tmp/stderr"; then
+  echo "Invalid input unexpectedly rendered" >&2; exit 1
+fi
+if grep -q 'only SDR JPEG' "$tmp/stderr"; then
+  echo "Explicit preset did not override folder default" >&2; exit 1
+fi
+echo "Light SDR format, DNG input, folder defaults and option guards passed"

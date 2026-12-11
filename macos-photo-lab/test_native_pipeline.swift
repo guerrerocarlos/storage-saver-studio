@@ -364,7 +364,7 @@ import Darwin
             precondition(outputURL.resolvingSymlinksInPath() != jpegSource.resolvingSymlinksInPath())
             precondition(output["target_width"] as? Int==320 && output["target_height"] as? Int==240)
             let settingsURL=URL(fileURLWithPath:output["sidecar"] as! String)
-            precondition(settingsURL.lastPathComponent==outputURL.lastPathComponent+".photolab.json")
+            precondition(settingsURL.lastPathComponent==outputURL.lastPathComponent+".sss.json")
             let originalExport=try Data(contentsOf:outputURL)
             let copy=VirtualPhotoCopy(createdAt:Date(timeIntervalSince1970:1_765_000_000.123))
             var variantRequest:[String:Any]=["op":"export","path":jpegSource.path,"advanced":jpegAdvanced.dictionary,"settings":changed.dictionary,"destination":tmp.path,"editor_settings":[:],"virtual_copy":copy]
@@ -386,11 +386,11 @@ import Darwin
         print("Ordinary JPEG decode, neutral color, cropped preview and safe recompression verified")
         let source=tmp.appendingPathComponent("test.CR3");try Data([1]).write(to:source)
         let first=try ExportPairWriter.publish(source:source,folder:tmp,stem:"test",ext:".jpg",image:Data([2]),overwrite:nil){_ in Data([3])}
-        precondition(first.1.deletingLastPathComponent().resolvingSymlinksInPath().path==tmp.appendingPathComponent(".photolab",isDirectory:true).resolvingSymlinksInPath().path)
+        precondition(first.1.deletingLastPathComponent().resolvingSymlinksInPath().path==tmp.appendingPathComponent(".sss",isDirectory:true).resolvingSymlinksInPath().path)
         precondition(!fm.fileExists(atPath:tmp.appendingPathComponent("test.photolab.json").path))
-        precondition(first.1.lastPathComponent=="test.jpg.photolab.json")
+        precondition(first.1.lastPathComponent=="test.jpg.sss.json")
         let heic=try ExportPairWriter.publish(source:source,folder:tmp,stem:"test",ext:".heic",image:Data([14]),overwrite:nil){_ in Data([15])}
-        precondition(heic.0.lastPathComponent=="test.heic" && heic.1.lastPathComponent=="test.heic.photolab.json")
+        precondition(heic.0.lastPathComponent=="test.heic" && heic.1.lastPathComponent=="test.heic.sss.json")
         let second=try ExportPairWriter.publish(source:source,folder:tmp,stem:"test",ext:".jpg",image:Data([4]),overwrite:nil){_ in Data([5])}
         precondition(first.0 != second.0 && first.1 != second.1)
         _=try ExportPairWriter.publish(source:source,folder:tmp,stem:"test",ext:".jpg",image:Data([6]),overwrite:["file":first.0.lastPathComponent,"sidecar":first.1.lastPathComponent]){_ in Data([7])}
@@ -407,7 +407,7 @@ import Darwin
         let legacy=tmp.appendingPathComponent("legacy.photolab.json")
         try Data([8]).write(to:legacy)
         let legacySibling=try ExportPairWriter.publish(source:source,folder:tmp,stem:"legacy",ext:".heic",image:Data([9]),overwrite:nil){_ in Data([10])}
-        precondition(legacySibling.0.lastPathComponent=="legacy.heic" && legacySibling.1.lastPathComponent=="legacy.heic.photolab.json")
+        precondition(legacySibling.0.lastPathComponent=="legacy.heic" && legacySibling.1.lastPathComponent=="legacy.heic.sss.json")
         let hiddenLegacy=first.1.deletingLastPathComponent().appendingPathComponent("legacy.photolab.json")
         try Data([18]).write(to:hiddenLegacy)
         let legacyJPEG=try ExportPairWriter.publish(source:source,folder:tmp,stem:"legacy",ext:".jpg",image:Data([19]),overwrite:nil){_ in Data([20])}
@@ -418,10 +418,10 @@ import Darwin
         precondition(legacyBytes==Data([8]))
         let blocker=tmp.appendingPathComponent("blocked",isDirectory:true)
         try fm.createDirectory(at:blocker,withIntermediateDirectories:false)
-        try Data([11]).write(to:blocker.appendingPathComponent(".photolab"))
+        try Data([11]).write(to:blocker.appendingPathComponent(".sss"))
         do {
             _=try ExportPairWriter.publish(source:source,folder:blocker,stem:"test",ext:".jpg",image:Data([12]),overwrite:nil){_ in Data([13])}
-            preconditionFailure("Non-directory .photolab must be rejected")
+            preconditionFailure("Non-directory .sss must be rejected")
         } catch {
             precondition(!fm.fileExists(atPath:blocker.appendingPathComponent("test.jpg").path))
         }

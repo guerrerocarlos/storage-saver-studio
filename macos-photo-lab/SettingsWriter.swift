@@ -329,3 +329,38 @@ enum PhotoSettingsClipboard {
             ?? (try? decoder.decode(UnsavedSettings.self,from:data))
     }
 }
+
+/// A folder default is a reusable editor snapshot, not an export association.
+/// Compact copy/paste JSON and existing full sidecars are also accepted.
+enum FolderPhotoDefaults {
+    static func url(for source:URL)->URL {
+        source.deletingLastPathComponent().appendingPathComponent(".sss",isDirectory:true).appendingPathComponent("default.sss.json")
+    }
+    static func decode(_ data:Data)throws->UnsavedSettings {
+        let object=try JSONSerialization.jsonObject(with:data) as? [String:Any] ?? [:]
+        var snapshot:UnsavedSettings
+        if object["photo_settings_version"] as? Int==2 {
+            snapshot=try CompactPhotoSettings.decode(data)
+        } else if let editor=object["editor_settings"] as? [String:Any] {
+            if let version=object["photo_lab_sidecar_version"] as? Int,version != 1 {
+                throw CocoaError(.coderInvalidValue)
+            }
+            let settingsData=try JSONSerialization.data(withJSONObject:editor)
+            snapshot=try JSONDecoder().decode(UnsavedSettings.self,from:settingsData)
+        } else {
+            snapshot=try JSONDecoder().decode(UnsavedSettings.self,from:data)
+        }
+        snapshot.advanced.migrateCurves()
+        snapshot.advanced.syncFavorites(hdrStrength:snapshot.controls.hdr)
+        return snapshot
+    }
+    static func load(for source:URL)throws->UnsavedSettings? {
+        let file=url(for:source)
+        guard FileManager.default.fileExists(atPath:file.path) else{return nil}
+        return try decode(Data(contentsOf:file))
+    }
+    static func state(_ snapshot:UnsavedSettings)->PhotoEditState {
+        PhotoEditState(controls:snapshot.controls,advanced:snapshot.advanced,profile:UnsavedSettings.selectionID,
+                       editTouched:snapshot.advanced.hasEditAdjustments(snapshot.controls),curvesTouched:!snapshot.advanced.curvesMatch(.defaults))
+    }
+}

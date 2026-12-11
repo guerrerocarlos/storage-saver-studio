@@ -101,7 +101,29 @@ the build does not remove the old app bundle.
 - [Learned profiles](profiles/)
 - [Development handoff](AGENTS.md)
 
-Save (⌘S) writes a photo into the chosen folder and its format-specific settings sidecar (e.g. `IMG_1234.jpg.photolab.json`) into the hidden `.photolab/` subfolder; subsequent saves reuse the folder and replace that session’s exported pair. Use ⌘⇧S (Save As) to choose a destination again and save selected photos. The Save dropdown offers Set Save Path (choose a folder without writing files) and Save All (save every carousel photo without changing the selection). Drop the sidecar onto the viewer to reuse the settings, or drop an exported JPEG/HEIC with its matching sidecar to reopen the original source photo and restore its edits. New sidecars include the original local source path.
+Save (⌘S) writes a photo into the chosen folder and its format-specific settings sidecar (e.g. `IMG_1234.jpg.sss.json`) into the hidden `.sss/` subfolder; subsequent saves reuse the folder and replace that session’s exported pair. Use ⌘⇧S (Save As) to choose a destination again and save selected photos. The Save dropdown offers Set Save Path (choose a folder without writing files) and Save All (save every carousel photo without changing the selection). Drop the sidecar onto the viewer to reuse the settings, or drop an exported JPEG/HEIC with its matching sidecar to reopen the original source photo and restore its edits. New sidecars include the original local source path.
+
+### Folder defaults
+
+Choose **File → Save Folder Defaults…** to write the current editor settings to
+`.sss/default.sss.json` in the selected photo's source folder. Newly imported
+photos in that exact folder start with those settings instead of inheriting
+the last active photo. Existing per-photo edits and exported-image sidecars
+take precedence; subfolders do not inherit a parent folder's defaults.
+Ordinary JPEGs still start in SDR unless the input contains calibrated HDR.
+The defaults file may also contain compact clipboard settings or a full
+editor snapshot. Existing `.photolab/` folders and `.photolab.json`
+sidecars remain readable and are not modified.
+
+The CLI uses each source folder's default when `--preset` is omitted:
+
+```sh
+sss-cli --source /path/to/folder/a.CR3 /path/to/folder/b.CR3 --out NEW_DIRECTORY
+```
+
+An explicit `--preset` overrides folder defaults. The Linux/Light CLI
+requires a compiled pipeline recipe (included in files saved by the app);
+the macOS CLI also accepts compact/editor snapshots.
 
 The macOS CLI defaults to adaptive CPU/RAM-bounded parallel exports. For controlled benchmarks, `sss-cli --preset settings.json --source a.CR3 b.CR3 --out NEW_DIRECTORY --jobs 2 --threads 3` overrides the number of concurrent exports and per-export CPU threads; at most four jobs and the product may not exceed available logical CPUs. Explicit overrides can increase memory use.
 

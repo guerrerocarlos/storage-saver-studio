@@ -80,7 +80,7 @@ The native close, minimize and zoom/full-screen buttons share the top toolbar, w
    regenerate from the original RAWs or existing exported files; missing
    sources are automatically removed from the carousel at startup or during use. No files are deleted. Drop an exported JPEG or HEIC onto either viewer
    or filmstrip to reopen the original source (RAW or JPEG) with the matching
-   full-filename .photolab.json settings in the hidden .photolab subfolder (or an older stem-only sidecar in that folder or beside the image). New sidecars include the absolute source
+   full-filename .sss.json settings in the hidden .sss subfolder (or legacy full-filename or stem-only .photolab.json sidecars in .photolab or beside the image). New sidecars include the absolute source
    path (local path information); older sidecars resolve against known
    carousel sources or an original photo beside the export. If the source is missing
    or ambiguous, Storage Saver Studio asks you to locate it. Imported edits replace
@@ -167,9 +167,9 @@ The native close, minimize and zoom/full-screen buttons share the top toolbar, w
    **⌘⇧S** (Save As) chooses a folder again and saves the selected photos.
    The Save dropdown includes **Set Save Path** (choose the session destination without writing anything), **Save All** (save every carousel photo without changing selection), and **Save As**. Save
    writes the image directly into the selected folder and its settings into
-   a shared hidden `.photolab/` subfolder, created automatically: for a source
+   a shared hidden `.sss/` subfolder, created automatically: for a source
    `IMG_1234.CR3`, the selected image is `IMG_1234.jpg` or `IMG_1234.heic`,
-   and `.photolab/IMG_1234.jpg.photolab.json` (or `.photolab/IMG_1234.heic.photolab.json`) contains the complete editor settings
+   and `.sss/IMG_1234.jpg.sss.json` (or `.sss/IMG_1234.heic.sss.json`) contains the complete editor settings
    (including both output configurations), portable rendering preset and
    export receipt. The full RAW is developed independently at the selected
    output resolution; actual dimensions, decoding and capture metadata are
@@ -187,7 +187,7 @@ The native close, minimize and zoom/full-screen buttons share the top toolbar, w
    files. The first save of each RAW/format in a folder uses a new pair;
    if either destination file already exists, both new names receive the same
    timestamp (and a counter for duplicate timestamps), such as
-   `IMG_1234-20261208-123456.jpg` and `.photolab/IMG_1234-20261208-123456.jpg.photolab.json`.
+   `IMG_1234-20261208-123456.jpg` and `.sss/IMG_1234-20261208-123456.jpg.sss.json`.
    JPEG and HEIC may share a basename because their sidecars include the extension. Legacy stem-only files are left untouched.
    Subsequent saves replace only the exact pair created in this session,
    updating the photo and its sidecar together. Prior unrelated files and
@@ -196,8 +196,8 @@ The native close, minimize and zoom/full-screen buttons share the top toolbar, w
 
 ### Reuse exported settings
 
-Open a RAW, then drop its `.photolab.json` sidecar onto the viewer or choose
-**File → Load Settings…** (hidden folders are visible in this picker). Existing stem-only sidecars (hidden or adjacent) remain readable and are not moved automatically. The complete editor state is restored without
+Open a RAW, then drop its `.sss.json` sidecar onto the viewer or choose
+**File → Load Settings…** (hidden folders are visible in this picker). Existing full-filename and stem-only .photolab.json sidecars (hidden or adjacent) remain readable and are not moved automatically. The complete editor state is restored without
 changing the original RAW. Legacy `.photolab` folders and their
 `settings.json` files can also be loaded using this command. Existing
 profiles under `~/Library/Application Support/SS Photo Lab/Saved Settings/`
@@ -208,7 +208,7 @@ the editor:
 
 ```sh
 "$HOME/Applications/Storage Saver Studio.app/Contents/MacOS/storage-saver-studio-cli" \
-  --preset "/path/to/.photolab/IMG_1234.jpg.photolab.json" --source "/path/to/photo.CR3" \
+  --preset "/path/to/.sss/IMG_1234.jpg.sss.json" --source "/path/to/photo.CR3" \
   --out "/path/to/new-output-folder"
 ```
 
@@ -219,6 +219,18 @@ No saved preset is automatically assigned to SS-PHOTO production.
 ## Static carousel diagnostic
 
 Use **Diagnostics → Static Carousel Test…** (⌘⌥⇧T) for a temporary, independent AppKit scrolling window. It freezes the current carousel's image order, thumbnail height, cells and visible edited rasters (up to 128 photos centered on the active entry); missing cached thumbnails are generated directly at miniature resolution before the test opens. All cells mount once; no SwiftUI view, model callback, hover comparison, selection, virtualization, encoding, timer or prefetch runs as the static window scrolls. Queued editor thumbnail work pauses while the diagnostic window is focused and resumes when it loses focus or closes. The normal carousel, selection, edits and export targets remain unchanged. Compare both windows to distinguish the baseline AppKit/image drawing workload from live carousel bookkeeping; the diagnostic shares the application's main thread and GPU.
+
+### Folder-level defaults
+
+Choose **File → Save Folder Defaults…** to save the selected photo’s settings
+in its source folder’s `.sss/default.sss.json`. New RAW/JPEG imports from that
+same folder start with those settings, including individual adjustment switches,
+curves and output preferences. A JPEG's HDR/SDR mode remains source-aware.
+Existing edits and specific exported-photo sidecars win over folder defaults.
+The file can be a full editor snapshot, compact copied settings, or a full SSS
+sidecar; the app writes both editor settings and a portable compiled recipe.
+No source files or earlier sidecars are modified. The macOS CLI also reads the
+default per source when `--preset` is omitted; an explicit preset wins.
 
 ## Advanced pipeline controls
 

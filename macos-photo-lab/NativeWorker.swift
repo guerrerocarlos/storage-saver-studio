@@ -731,18 +731,18 @@ enum ExportPairWriter {
         publicationLock.lock();defer{publicationLock.unlock()}
         let fm=FileManager.default,folder=folder.resolvingSymlinksInPath()
         guard (try folder.resourceValues(forKeys:[.isDirectoryKey])).isDirectory==true else{throw nativeFailure("Choose an existing destination folder")}
-        let settingsFolder=folder.appendingPathComponent(".photolab",isDirectory:true)
-        func pair(_ name:String)->(URL,URL){(folder.appendingPathComponent(name+ext),settingsFolder.appendingPathComponent(name+ext+".photolab.json"))}
+        let settingsFolder=folder.appendingPathComponent(".sss",isDirectory:true)
+        func pair(_ name:String)->(URL,URL){(folder.appendingPathComponent(name+ext),settingsFolder.appendingPathComponent(name+ext+".sss.json"))}
         func exists(_ url:URL)->Bool {fm.fileExists(atPath:url.path) || (try? fm.destinationOfSymbolicLink(atPath:url.path)) != nil}
         if !exists(settingsFolder) {
             try fm.createDirectory(at:settingsFolder,withIntermediateDirectories:false)
         }
         let directory=try settingsFolder.resourceValues(forKeys:[.isDirectoryKey,.isSymbolicLinkKey])
-        guard directory.isDirectory==true,directory.isSymbolicLink != true else{throw nativeFailure("The .photolab path must be a regular directory")}
+        guard directory.isDirectory==true,directory.isSymbolicLink != true else{throw nativeFailure("The .sss path must be a regular directory")}
         if let overwrite=overwrite {
             guard let name=overwrite["file"],let settings=overwrite["sidecar"],name==URL(fileURLWithPath:name).lastPathComponent,name.hasSuffix(ext) else{throw nativeFailure("Invalid overwrite target")}
             let base=String(name.dropLast(ext.count))
-            guard base==stem || base.hasPrefix(stem+"-"),settings==name+".photolab.json" else{throw nativeFailure("Invalid overwrite pair")}
+            guard base==stem || base.hasPrefix(stem+"-"),settings==name+".sss.json" else{throw nativeFailure("Invalid overwrite pair")}
             let urls=pair(base)
             let targets=[urls.0,urls.1]
             guard targets.allSatisfy({$0.resolvingSymlinksInPath() != source}) else{throw nativeFailure("Cannot overwrite original RAW")}

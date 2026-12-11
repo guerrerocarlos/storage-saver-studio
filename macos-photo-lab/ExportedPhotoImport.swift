@@ -10,19 +10,27 @@ struct ExportedPhotoImport {
         ["jpg","jpeg","heic","heif"].contains(url.pathExtension.lowercased())
     }
     static func isJPEGSource(_ url:URL)->Bool {["jpg","jpeg"].contains(url.pathExtension.lowercased())}
+    static func isSettingsFile(_ url:URL)->Bool {
+        let name=url.lastPathComponent.lowercased()
+        return name.hasSuffix(".sss.json") || name.hasSuffix(".photolab.json") || name=="settings.json" || url.pathExtension.lowercased()=="photolab"
+    }
     static func sidecarURL(for image:URL)->URL {
-        image.deletingLastPathComponent().appendingPathComponent(".photolab",isDirectory:true)
-            .appendingPathComponent(image.lastPathComponent+".photolab.json")
+        image.deletingLastPathComponent().appendingPathComponent(".sss",isDirectory:true)
+            .appendingPathComponent(image.lastPathComponent+".sss.json")
     }
     static func matchingSidecar(for image:URL)->URL? {
         let preferred=sidecarURL(for:image)
-        let legacy=image.deletingPathExtension().appendingPathExtension("photolab.json")
-        let legacyHidden=preferred.deletingLastPathComponent().appendingPathComponent(legacy.lastPathComponent)
-        if FileManager.default.fileExists(atPath:preferred.path) {return preferred}
+        let parent=image.deletingLastPathComponent()
+        let legacyFolder=parent.appendingPathComponent(".photolab",isDirectory:true)
+        let newFolder=preferred.deletingLastPathComponent()
+        let fullLegacy=image.lastPathComponent+".photolab.json"
+        let stem=image.deletingPathExtension().lastPathComponent
+        let exact=[preferred,newFolder.appendingPathComponent(fullLegacy),legacyFolder.appendingPathComponent(fullLegacy),parent.appendingPathComponent(fullLegacy)]
+        if let match=exact.first(where:{FileManager.default.fileExists(atPath:$0.path)}) {return match}
         // Stem-only legacy files may belong to the sibling output format.
-        // When the recorded filename exists, use it to avoid reopening a
-        // camera JPEG as the unrelated HEIC export with the same stem.
-        return [legacyHidden,legacy].first {url in
+        // Never treat default.sss.json as the sidecar of default.jpg.
+        let candidates=[newFolder.appendingPathComponent(stem+".photolab.json"),legacyFolder.appendingPathComponent(stem+".photolab.json"),parent.appendingPathComponent(stem+".photolab.json")]
+        return candidates.first {url in
             guard FileManager.default.fileExists(atPath:url.path) else{return false}
             if let data=try? Data(contentsOf:url),
                let object=(try? JSONSerialization.jsonObject(with:data)) as? [String:Any],

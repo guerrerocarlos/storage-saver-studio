@@ -7,7 +7,8 @@ import Foundation
     static func run()throws {
         let args=Array(CommandLine.arguments.dropFirst())
         if args.isEmpty || args.contains("--help") {
-            print("Usage: storage-saver-studio-cli --preset SIDE_CAR_OR_PIPELINE_JSON --source PHOTO [PHOTO ...] --out NEW_DIRECTORY [--preserve-jpeg | --preserve-jpeg-sdr] [--jobs 1-4] [--threads N]")
+            print("Usage: storage-saver-studio-cli [--preset SIDE_CAR_OR_PIPELINE_JSON] --source PHOTO [PHOTO ...] --out NEW_DIRECTORY [--preserve-jpeg | --preserve-jpeg-sdr] [--jobs 1-4] [--threads N]")
+            print("Without --preset, read .sss/default.sss.json from each source folder.")
             print("       storage-saver-studio-cli --meter RAW [target_fraction] [highlight_ceiling]")
             return
         }
@@ -45,14 +46,29 @@ import Foundation
             default:throw invalid("Unknown option "+args[i])
             }
         }
-        guard let presetPath=presetPath,let outPath=outPath,!sources.isEmpty else{throw invalid("Specify --preset, --source and --out")}
+        guard let outPath=outPath,!sources.isEmpty else{throw invalid("Specify --source and --out; --preset overrides folder defaults")}
         let fm=FileManager.default,output=URL(fileURLWithPath:outPath)
         guard !fm.fileExists(atPath:output.path) else{throw invalid("Output directory already exists")}
         let sourceURLs=sources.map{URL(fileURLWithPath:$0).resolvingSymlinksInPath()}
         let stems=sourceURLs.map{$0.deletingPathExtension().lastPathComponent.lowercased()}
         guard Set(stems).count==stems.count,sourceURLs.allSatisfy({fm.fileExists(atPath:$0.path)}) else{throw invalid("Missing source or duplicate source stem")}
-        guard let doc=try JSONSerialization.jsonObject(with:Data(contentsOf:URL(fileURLWithPath:presetPath))) as? [String:Any] else{throw invalid("Invalid preset")}
-        let preset=doc["pipeline_preset"] as? [String:Any] ?? doc
+        func readRecipe(_ url:URL,source:URL)throws->(preset:[String:Any],editor:Any) {
+            let data=try Data(contentsOf:url)
+            guard let doc=try JSONSerialization.jsonObject(with:data) as? [String:Any] else{throw invalid("Invalid preset")}
+            if let preset=doc["pipeline_preset"] as? [String:Any] {return (preset,doc["editor_settings"] ?? NSNull())}
+            if doc["tone_in"] != nil {return (doc,NSNull())}
+            let snapshot=try FolderPhotoDefaults.decode(data)
+            let editor=try JSONSerialization.jsonObject(with:JSONEncoder().encode(snapshot))
+            let preset=NativePipeline.preset(settings:snapshot.controls.dictionary,advanced:snapshot.advanced.dictionary,
+                baseline:try NativePipeline.loadBaseline(),renderedSource:NativePipeline.isJPEGSource(source))
+            return (preset,editor)
+        }
+        var recipes:[URL:(preset:[String:Any],editor:Any)]=[:]
+        for source in sourceURLs {
+            let url=presetPath.map{URL(fileURLWithPath:$0)} ?? FolderPhotoDefaults.url(for:source)
+            guard fm.fileExists(atPath:url.path) else{throw invalid("No preset at "+url.path)}
+            recipes[source]=try readRecipe(url,source:source)
+        }
         let cores=ProcessInfo.processInfo.activeProcessorCount
         if let jobs=requestedJobs,!(1...4).contains(jobs){throw invalid("--jobs must be 1–4")}
         let workers=min(sourceURLs.count,requestedJobs ?? PerformanceBudget.exportWorkers(jobs:sourceURLs.count))
@@ -64,9 +80,11 @@ import Foundation
                 let folder=output.appendingPathComponent(source.deletingPathExtension().lastPathComponent)
                 try fm.createDirectory(at:folder,withIntermediateDirectories:false)
                 let worker=try Worker(quality:.utility,cpuBudget:budget)
+                let recipe=recipes[source]!
+                let preset=recipe.preset
                 let effective=preserveJPEG && NativePipeline.isJPEGSource(source) ? NativePipeline.preserveJPEG(preset,source:source,forceSDR:forceSDR):preset
                 if preserveJPEG && !forceSDR && NativePipeline.isJPEGSource(source) && AuxiliaryImage.hasHDR(source) && AuxiliaryImage.calibratedHDR(source)==nil {return try worker.preserveOriginal(source,preset:effective,folder:folder)}
-                return try worker.export(source,preset:effective,folder:folder,editor:preserveJPEG && NativePipeline.isJPEGSource(source) ? NSNull():doc["editor_settings"] ?? NSNull())
+                return try worker.export(source,preset:effective,folder:folder,editor:preserveJPEG && NativePipeline.isJPEGSource(source) ? NSNull():recipe.editor)
             }
         }
         for result in results {
