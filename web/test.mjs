@@ -407,10 +407,12 @@ try {
   assert(await wheel({ deltaY: 55 }));
   assert.equal(await page.inputValue("#range-exposure"), "0");
   assert.equal(await wheel({ deltaX: 55 }), false);
-  const first = Number(await page.inputValue("#range-exposure"));
-  assert(first > 0);
-  assert.equal(await wheel({ deltaY: 55, shiftKey: true }), false);
-  assert(Number(await page.inputValue("#range-exposure")) > first);
+  const left = Number(await page.inputValue("#range-exposure"));
+  assert(left < 0);
+  assert.equal(await wheel({ deltaX: -110 }), false);
+  assert.equal(Number(await page.inputValue("#range-exposure")), -left);
+  assert.equal(await wheel({ deltaY: 110, shiftKey: true }), false);
+  assert.equal(Number(await page.inputValue("#range-exposure")), left);
   await page.waitForTimeout(200);
   await idle();
   await page.click("#undo");

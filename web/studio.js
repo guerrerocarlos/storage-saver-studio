@@ -1075,8 +1075,9 @@ function slider(parent, key, value, low, high, step, fn, save = true) {
         finishWheel = endWheel;
       }
       const unit = event.deltaMode === 1 ? 12 : event.deltaMode === 2 ? 550 : 1;
+      // Browser scroll deltas have the opposite sign to AppKit's scrollingDeltaX.
       wheelValue = clamp(
-        wheelValue + (dx * unit * (high - low)) / 550,
+        wheelValue - (dx * unit * (high - low)) / 550,
         low,
         high,
       );
