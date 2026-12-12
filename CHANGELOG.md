@@ -1,5 +1,32 @@
 # Changelog
 
+## [1.1.0] - 2026-12-12
+
+### Editing and comparison
+
+- Open and recompress JPEGs directly, inspect embedded gain maps, and preserve calibrated HDR. JPEG and HEIC exports retain more capture metadata and report the encoded dimensions.
+- Crop, rotate and straighten photos non-destructively. Hold Space to compare the same region with the unedited original.
+- Switch between original, adjusted and encoded previews. Pin a histogram, luma waveform, RGB parade or vectorscope above the editing panels.
+- Attach a reference photo with Option-drop, compare it with Control-Space, or use synchronized zoom and pan for compatible side-by-side images.
+- Bypass Curves, all adjustments or individual adjustment groups without losing edits. Type precise slider values, expand ranges and select individual OKLab hue sectors.
+
+### Photo management and saving
+
+- Drop photos anywhere in the window. Select multiple thumbnails with Command or Shift, mark picks and rejects, create independent virtual copies with Command-D, and undo carousel removals.
+- Copy settings as compact JSON and merge changed values with Shift-Command-V. Save folder defaults for new imports and batch processing.
+- Find new settings sidecars in the hidden `.sss` folder. Older sidecars remain readable. A checkmark identifies saved photos, and Shift-double-click reveals the latest export in Finder.
+
+### Performance and desktop integration
+
+- Switch photos faster with immediate cached or embedded previews, reusable developed samples and more efficient large carousels.
+- Reduce preview latency by sharing original and crop bitmaps, reusing display pixels for encoding changes and drawing scopes in the background.
+- Restore window placement and sidebar width, zoom with Command-Plus and Command-Minus, and edit the live UI palette with Command-Comma.
+- Check for updates from standalone installations using an authenticated GitHub CLI. This Apple Silicon installer is ad-hoc signed and is not notarized by Apple.
+
+### Command-line tools
+
+- Add RAW metering, per-photo creative exposure and JPEG preservation options. The repository also includes experimental Linux and lightweight SDR batch renderers.
+
 ## [1.0.0] - 2026-12-08
 
 - Renamed Photo Lab to Storage Saver Studio while retaining existing settings, RAW references, and portable sidecar compatibility.
