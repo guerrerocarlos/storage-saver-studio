@@ -2839,9 +2839,10 @@ struct ContentView: View {
          .background(UITheme.color("window.chrome"))
          .foregroundStyle(UITheme.color("text.primary"))
          .background(RememberWindowPlacement().allowsHitTesting(false))
-         .contentShape(Rectangle())
-         .dropDestination(for:URL.self) {urls,_ in handleFileDrop(urls)}
-         // Extend the drop target and its hit shape along with the toolbar.
+         .background(WindowFileDrop(onTarget:{window,point in
+             let hovering=window.flatMap { window in point.flatMap { viewerDropLocation(in:window,point:$0) } } != nil
+             if rawDropTargeted != hovering {rawDropTargeted=hovering}
+         },onDrop:handleWindowDrop))
          .ignoresSafeArea(.container,edges:.top)
          .defaultFocus($exportFocused,true)
          .onChange(of:m.ready,initial:true){_,ready in
@@ -3575,14 +3576,23 @@ struct ContentView: View {
         referenceOwnerMatches && m.filmstripCenterID==m.filmstrip.selectedID && m.referenceVisible(for:m.filmstrip.selectedID) && !m.cropEditing && !m.imageFullscreen
     }
 
-    private func handleLiveViewerDrop(_ urls:[URL],location:CGPoint,width:CGFloat)->Bool {
+    private func viewerDropLocation(in window:NSWindow,point:NSPoint)->(x:CGFloat,width:CGFloat)? {
+        guard let view=navigation.previewRegions.view("Viewer drop region"),
+              view.window===window,!view.isHiddenOrHasHiddenAncestor else{return nil}
+        let location=view.convert(point,from:nil)
+        guard view.visibleRect.intersection(view.bounds).contains(location) else{return nil}
+        return (location.x-view.bounds.minX,view.bounds.width)
+    }
+
+    private func handleWindowDrop(_ urls:[URL],window:NSWindow,point:NSPoint,optionHeld:Bool)->Bool {
+        guard let location=viewerDropLocation(in:window,point:point) else{return handleFileDrop(urls)}
         // Settings drops keep their original behavior on either side.
         if urls.count==1,let url=urls.first {
             if ExportedPhotoImport.isSettingsFile(url) {
                 return handleFileDrop(urls)
             }
         }
-        switch LiveViewerDropTarget.route(x:location.x,width:width,referenceEnabled:referenceDropEnabled,optionHeld:NSEvent.modifierFlags.contains(.option)) {
+        switch LiveViewerDropTarget.route(x:location.x,width:location.width,referenceEnabled:referenceDropEnabled,optionHeld:optionHeld) {
         case .photos:return handleFileDrop(urls)
         case .reference:
             // The left pane is a single reference, not a batch import.
@@ -3676,10 +3686,7 @@ struct ContentView: View {
                 .overlay {
                     if rawDropTargeted {Rectangle().strokeBorder(UITheme.color("overlay.ink"),lineWidth:2).allowsHitTesting(false)}
                 }
-                .dropDestination(for:URL.self) {urls,location in
-                    rawDropTargeted=false
-                    return handleLiveViewerDrop(urls,location:location,width:width)
-                } isTargeted:{rawDropTargeted=$0}
+                .background(SliderRowRegion(title:"Viewer drop region",registry:navigation.previewRegions,pointing:false).allowsHitTesting(false))
             }
             .background(SliderRowRegion(title:"Preview",registry:navigation.previewRegions,pointing:false).allowsHitTesting(false))
             .clipShape(RoundedRectangle(cornerRadius:m.imageFullscreen ? 0:8))

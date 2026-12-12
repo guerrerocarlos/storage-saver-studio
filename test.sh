@@ -48,5 +48,6 @@ else
   run preview_notice UITheme.swift PreviewNotice.swift
   run encoder_checkbox EncoderCheckbox.swift PhotoSettings.swift CropGeometry.swift CurveMath.swift
   run slider_hit_regions SliderHitRegions.swift
+  run window_file_drop WindowFileDrop.swift
   run native_filmstrip UITheme.swift NativeFilmstrip.swift FilmstripSession.swift EditHistory.swift VirtualPhotoCopy.swift PreviewDebouncer.swift SliderHitRegions.swift
 fi
