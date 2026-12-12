@@ -14,7 +14,7 @@ See the [build prerequisites](web/README.md#build-and-verify), run `cd web && np
 
 ## Linux desktop
 
-Install the [Linux desktop app](linux-desktop/README.md) from **Download Native** on a Linux desktop or [GitHub Releases](https://github.com/guerrerocarlos/storage-saver-studio/releases/latest). The Debian/Ubuntu package uses Qt WebEngine and runs the full browser editor locally. It adds native Open and Save dialogs, file manager integration and window restoration. No browser or local server needs to be running. The separate Linux CLI below is intended for batch processing.
+Install the [Linux desktop app](linux-desktop/README.md) from **Download for Linux** in the web toolbar or [GitHub Releases](https://github.com/guerrerocarlos/storage-saver-studio/releases/latest). The Debian/Ubuntu package uses Qt WebEngine and runs the full browser editor locally. It adds native Open and Save dialogs, file manager integration and window restoration. No browser or local server needs to be running. The separate Linux CLI below is intended for batch processing.
 
 ## SSS Light CLI (SDR RAW batch renderer)
 

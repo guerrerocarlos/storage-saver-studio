@@ -37,6 +37,7 @@ if (installer) {
   link.href = `https://github.com/guerrerocarlos/storage-saver-studio/releases/download/v${STUDIO_VERSION}/${filename}`;
   link.download = filename;
   link.title = installer.title;
+  link.append(installer.label);
   link.hidden = false;
 }
 const symbols = ICONS;

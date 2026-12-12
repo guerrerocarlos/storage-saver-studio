@@ -994,7 +994,7 @@ body.drag #stage:after {
   outline: 1px dashed white;
   border-radius: 8px;
 }
-@media (max-width: 1480px) {
+@media (max-width: 1550px) {
   header {
     gap: 5px 8px;
     padding-inline: 7px;
@@ -1027,6 +1027,11 @@ body.drag #stage:after {
   #file span,
   #sourceSize {
     display: none;
+  }
+}
+@media (min-width: 821px) and (max-width: 1120px) {
+  header:has(#downloadNative:not([hidden])) .right {
+    flex-basis: auto;
   }
 }
 @media (min-width: 821px) and (max-width: 920px) {
@@ -1195,10 +1200,12 @@ body.drag #stage:after {
     grid-row: 3;
     width: 100%;
   }
-  #downloadNative {
+  #photoTools:has(#downloadNative:not([hidden])) {
     grid-column: 1/-1;
+    grid-row: 3;
+  }
+  header:has(#downloadNative:not([hidden])) :is(nav.segments, #savePill) {
     grid-row: 4;
-    justify-self: end;
   }
   #savePill {
     grid-column: 3;

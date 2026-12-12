@@ -118,9 +118,9 @@ try {
     new URL("../VERSION", import.meta.url),
     "utf8",
   ).trim();
-  for (const [platform, suffix] of [
-    ["Linux x86_64", "linux-all.deb"],
-    ["MacIntel", "macos-arm64.dmg"],
+  for (const [platform, suffix, label] of [
+    ["Linux x86_64", "linux-all.deb", "Download for Linux"],
+    ["MacIntel", "macos-arm64.dmg", "Download for Apple Silicon"],
     ["Win32", null],
   ]) {
     const testPage = await browser.newPage({ offline: true });
@@ -142,6 +142,15 @@ try {
         `https://github.com/guerrerocarlos/storage-saver-studio/releases/download/v${version}/${file}`,
       );
       assert.equal(await link.getAttribute("download"), file);
+      assert.equal((await link.innerText()).trim(), label);
+      for (const width of [320, 768, 1024, 1440]) {
+        await testPage.setViewportSize({ width, height: 820 });
+        const reference = await testPage.locator("#compare").boundingBox();
+        const button = await link.boundingBox();
+        const gap = button.x - (reference.x + reference.width);
+        assert(gap >= 0 && gap <= 8 && button.y === reference.y);
+        assert(button.x + button.width <= width);
+      }
     } else assert.equal(await link.getAttribute("href"), null);
     await testPage.close();
   }

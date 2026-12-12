@@ -25,7 +25,7 @@ To publish an update, run `npm test` here and copy the tested `dist/index.html` 
 
 ## Desktop downloads
 
-**Download Native** opens the matching public [GitHub Release](https://github.com/guerrerocarlos/storage-saver-studio/releases) asset for the build's `VERSION`. macOS gets an Apple silicon DMG. Desktop Linux gets a Debian/Ubuntu package. Windows, mobile, ChromeOS and the installed Linux editor hide the button. Only a user click opens GitHub. No platform lookup service or release API request runs during editing.
+The toolbar button next to Reference reads **Download for Apple Silicon** on macOS and **Download for Linux** on desktop Linux. It opens the matching public [GitHub Release](https://github.com/guerrerocarlos/storage-saver-studio/releases) asset for the build's `VERSION`. macOS gets an Apple silicon DMG. Desktop Linux gets a Debian/Ubuntu package. Windows, mobile, ChromeOS and the installed Linux editor hide the button. Only a user click opens GitHub. No platform lookup service or release API request runs during editing.
 
 Publish both assets before updating the hosted web build. W7S serves only the editor.
 
