@@ -110,6 +110,28 @@ try {
         c.getContext("2d").getImageData(c.width / 2, c.height / 2, 1, 1)
           .data[0],
     );
+  // Hold a preview at the worker boundary so even fast machines exercise
+  // the delayed indicator and its failure path deterministically.
+  await page.addInitScript(() => {
+    const post = Worker.prototype.postMessage;
+    Worker.prototype.postMessage = function (job, ...args) {
+      if (window.blockPreview && job?.plotSize) {
+        window.releasePreview = (fail = false) => {
+          window.blockPreview = false;
+          window.releasePreview = null;
+          if (fail)
+            this.dispatchEvent(
+              new MessageEvent("message", {
+                data: { error: "Delayed test failure" },
+              }),
+            );
+          else post.call(this, job, ...args);
+        };
+        return;
+      }
+      return post.call(this, job, ...args);
+    };
+  });
   await page.goto(new URL("./dist/index.html", import.meta.url).href);
   await wait();
   assert.equal(await page.locator("#photos button").count(), 7);
@@ -279,6 +301,30 @@ try {
   await page.keyboard.up("Space");
   await page.click("#undo");
   assert.equal(await page.inputValue("#range-exposure"), "0");
+  const wheel = (init) =>
+    page.locator("#range-exposure").evaluate(
+      (el, opts) =>
+        el.dispatchEvent(
+          new WheelEvent("wheel", {
+            bubbles: true,
+            cancelable: true,
+            ...opts,
+          }),
+        ),
+      init,
+    );
+  assert(await wheel({ deltaY: 55 }));
+  assert.equal(await page.inputValue("#range-exposure"), "0");
+  assert.equal(await wheel({ deltaX: 55 }), false);
+  const first = Number(await page.inputValue("#range-exposure"));
+  assert(first > 0);
+  assert.equal(await wheel({ deltaY: 55, shiftKey: true }), false);
+  assert(Number(await page.inputValue("#range-exposure")) > first);
+  await page.waitForTimeout(200);
+  await idle();
+  await page.click("#undo");
+  assert.equal(await page.inputValue("#range-exposure"), "0");
+  await idle();
   await page.setInputFiles(
     "#refPicker",
     fileURLToPath(
@@ -318,6 +364,38 @@ try {
   assert.equal(await text("dimensions"), "384 × 256");
   assert((await pixel()) > 20);
   await page.click("[data-tab=Edit]");
+  const setRawExposure = async (value) => {
+    await page.fill('[aria-label="RAW EV value"]', value);
+    await page.keyboard.press("Enter");
+  };
+  await idle();
+  for (const fail of [false, true]) {
+    await page.evaluate(() => {
+      window.blockPreview = true;
+    });
+    await setRawExposure(fail ? "-0.9" : "-0.5");
+    await page.waitForFunction(() => !!window.releasePreview);
+    await page.waitForTimeout(400);
+    assert(await page.isHidden("#spinner"));
+    await page.waitForSelector("#spinner", { state: "visible" });
+    assert(await page.isHidden("#status"));
+    const stage = await page.locator("#stage").boundingBox(),
+      spin = await page.locator("#spinner").boundingBox();
+    assert(Math.abs(stage.x + stage.width - spin.x - spin.width - 12) < 2);
+    assert(Math.abs(stage.y + stage.height - spin.y - spin.height - 12) < 2);
+    if (!fail) await setRawExposure("-0.75");
+    await page.evaluate((error) => window.releasePreview(error), fail);
+    await idle();
+    assert(await page.isHidden("#spinner"));
+    assert(await page.isVisible("#status"));
+    if (fail) {
+      assert.match(await text("toast"), /Delayed test failure/);
+      await page.click("#toast");
+    }
+  }
+  console.log(
+    "Horizontal wheel editing, grouped undo and delayed RAW progress passed",
+  );
   await page.selectOption("#opt-Whitebalance", "1");
   await page.fill('[aria-label="RAW EV value"]', "-1");
   await page.keyboard.press("Enter");

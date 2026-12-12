@@ -2550,28 +2550,32 @@ final class SliderNavigation:ObservableObject {
                 self.previewRegions.hit(window:window,point:window.mouseLocationOutsideOfEventStream,orderedNames:["Preview"]) != nil) {
                 self.finishScroll();return event
             }
-            // Phase-end packets often carry zero deltas. Finish before
-            // filtering by direction; ignore momentum for adjustments only.
+            let input=SliderScrollInput(event)
+            // End packets often have no movement. Never apply momentum to
+            // the photo or swallow an unrelated vertical wheel gesture.
             if event.phase.contains(.ended) || event.phase.contains(.cancelled) || event.momentumPhase != [] {
-                if self.scrollSession != nil {
-                    if event.momentumPhase == [],event.scrollingDeltaX != 0,let session=self.scrollSession {
-                        self.advanceScroll(name:session.name,entry:session.entry,delta:Double(event.scrollingDeltaX))
+                if let session=self.scrollSession {
+                    if event.momentumPhase == [],input.horizontal != 0 {
+                        self.advanceScroll(name:session.name,entry:session.entry,delta:input.horizontal)
                     }
                     self.finishScroll();return nil
                 }
-                if event.momentumPhase != [] && abs(event.scrollingDeltaX)>abs(event.scrollingDeltaY)*1.2 {return nil}
-                return event
+                return event.momentumPhase != [] && input.isHorizontal ? nil:event
             }
             if event.phase.contains(.began) {self.finishScroll()}
-            if let session=self.scrollSession,event.hasPreciseScrollingDeltas {
-                // Keep the initially targeted slider through diagonal
-                // movement instead of changing targets mid-gesture.
-                self.advanceScroll(name:session.name,entry:session.entry,delta:Double(event.scrollingDeltaX));return nil
+            if let session=self.scrollSession {
+                // Unphased wheel ticks can change direction or target without
+                // an explicit gesture end. Phased trackpads retain ownership.
+                if event.phase == [] && (!input.isHorizontal || self.hoveredSlider(event).map({$0 != session.name}) == true) {
+                    self.finishScroll()
+                } else {
+                    self.advanceScroll(name:session.name,entry:session.entry,delta:input.horizontal);return nil
+                }
             }
-            guard event.hasPreciseScrollingDeltas,abs(event.scrollingDeltaX)>abs(event.scrollingDeltaY)*1.2 else{return event}
+            guard input.isHorizontal else{return event}
             if let hovered=self.hoveredSlider(event) {self.select(hovered)}
             guard let name=self.selected,self.order.contains(name),let entry=self.entries[name] else{return event}
-            self.advanceScroll(name:name,entry:entry,delta:Double(event.scrollingDeltaX))
+            self.advanceScroll(name:name,entry:entry,delta:input.horizontal)
             return nil
         }
     }
@@ -3136,10 +3140,10 @@ struct ContentView: View {
             var next=m.advanced
             guard updated.activeProfile==next.activeProfile else{return}
             if next.isDefault {
-                next.defaultToneIn=updated.toneIn;next.defaultToneOut=updated.toneOut
+                next.defaultToneEdits=updated.toneEdits;next.defaultToneIn=updated.toneIn;next.defaultToneOut=updated.toneOut
                 next.defaultCoefficients=updated.coefficients;next.defaultToneBezier=updated.toneBezier
             } else {
-                next.toneIn=updated.toneIn;next.toneOut=updated.toneOut
+                next.toneEdits=updated.toneEdits;next.toneIn=updated.toneIn;next.toneOut=updated.toneOut
                 next.coefficients=updated.coefficients;next.toneBezier=updated.toneBezier
             }
             m.advanced=next
@@ -3877,6 +3881,11 @@ struct BaselineEditor: View {
         a.toneOut=a.activeToneOut ?? original.toneOut
         a.coefficients=a.activeCoefficients ?? original.coefficients
         a.toneBezier=nil
+        // Ignore stale metadata if a legacy recipe replaced only the samples.
+        let samples=LuminanceKnots(inputs:a.toneIn!,outputs:a.toneOut!)
+        if let edits=advanced.activeToneEdits,edits.valid,edits.rendered==samples {
+            a.toneEdits=edits
+        } else {a.toneEdits=nil}
         _draft=State(initialValue:a)
         let maxValue=a.coefficients!.flatMap{$0}.map{abs($0)}.max() ?? 0.5
         _rgbRange=State(initialValue:[0.5,1,2,5,10].first{$0>=maxValue} ?? 10)
@@ -3890,7 +3899,7 @@ struct BaselineEditor: View {
     var activeSelection:PointID? {
         guard let id=selected,id.row>=0 else{return nil}
         if tab==0 {
-            return id.channel==0 && id.row<draft.toneIn!.count ? id:nil
+            return id.channel==0 && id.row<handles.inputs.count ? id:nil
         }
         return id.row<13 && (0..<3).contains(id.channel) ? id:nil
     }
@@ -3900,24 +3909,20 @@ struct BaselineEditor: View {
     let channels=["Red","Green","Blue"]
     func scaleX(_ x:Double)->Double { LuminanceKnots.scale(x,log:logarithmic) }
     func unscaleX(_ u:Double)->Double { LuminanceKnots.unscale(u,log:logarithmic) }
-    func originalValue(_ x:Double)->Double {
-        let xs=original.toneIn,ys=original.toneOut
-        if x<=xs[0]{return ys[0]}
-        if x>=xs.last!{return ys.last!}
-        let i=max(0,(xs.firstIndex(where:{$0>x}) ?? xs.count-1)-1)
-        let t=(x-xs[i])/(xs[i+1]-xs[i])
-        return ys[i]+t*(ys[i+1]-ys[i])
+    private var luminance:LuminanceEdits {
+        draft.toneEdits ?? LuminanceEdits(base:LuminanceKnots(inputs:draft.toneIn!,outputs:draft.toneOut!))
     }
+    private var handles:LuminanceKnots {luminance.handles}
     func point(_ id:PointID,_ size:CGSize)->CGPoint {
         if tab==0 {
-            return CGPoint(x:scaleX(draft.toneIn![id.row])*size.width,y:(1-draft.toneOut![id.row])*size.height)
+            return CGPoint(x:scaleX(handles.inputs[id.row])*size.width,y:(1-handles.outputs[id.row])*size.height)
         }
         let value=draft.coefficients![id.row][id.channel]
         return CGPoint(x:Double(id.row)/12*size.width,y:(1-(value+rgbRange)/(2*rgbRange))*size.height)
     }
     var ids:[PointID] {
         if tab==0 {
-            let anchors=draft.toneIn!.indices.map{PointID(row:$0,channel:0)}
+            let anchors=handles.inputs.indices.map{PointID(row:$0,channel:0)}
             return anchors
         }
         return (0..<13).flatMap { row in (0..<3).filter{rgbChannel == -1 || rgbChannel==$0}.map{PointID(row:row,channel:$0)} }
@@ -3928,19 +3933,18 @@ struct BaselineEditor: View {
             return hypot(pa.x-location.x,pa.y-location.y)<hypot(pb.x-location.x,pb.y-location.y)
         }
     }
-    private var knots:LuminanceKnots {
-        LuminanceKnots(inputs:draft.toneIn!,outputs:draft.toneOut!)
-    }
-    private func setKnots(_ values:LuminanceKnots) {
+    private func applyLuminance(_ edits:LuminanceEdits) {
         var next=draft
-        next.toneIn=values.inputs;next.toneOut=values.outputs
+        let samples=edits.rendered
+        next.toneIn=samples.inputs;next.toneOut=samples.outputs
+        next.toneEdits=edits.handles.inputs.isEmpty ? nil:edits
         draft=next
     }
     private func beginPoint(_ location:CGPoint,_ size:CGSize) {
         if tab==0 {
-            var values=knots
-            guard let index=values.press(location,size:size,log:logarithmic) else{return}
-            setKnots(values)
+            var values=luminance
+            guard let index=values.handles.press(location,size:size,log:logarithmic) else{return}
+            applyLuminance(values)
             selected=PointID(row:index,channel:0)
         } else {selected=nearest(location,size)}
         dragging=true;hovering=true;navigation.graphHovering=true
@@ -3948,21 +3952,18 @@ struct BaselineEditor: View {
     private func doubleClickPoint(_ location:CGPoint,_ size:CGSize) {
         dragging=false
         guard tab==0 else {selected=nearest(location,size);return}
-        var values=knots
-        guard let index=values.hit(location,size:size,log:logarithmic),
-              index>0,index<values.inputs.count-1 else{return}
+        var values=luminance
+        guard let index=values.handles.hit(location,size:size,log:logarithmic) else{return}
         selected=nil
-        values.remove(at:index)
-        setKnots(values)
+        values.handles.remove(at:index)
+        applyLuminance(values)
     }
     func dragPoint(_ id:PointID,_ location:CGPoint,_ size:CGSize) {
         let x=max(0,min(1,Double(location.x/size.width))),y=max(0,min(1,Double(1-location.y/size.height)))
         if tab==0 {
-            let i=id.row
-            let lower=i==0 ? 0 : draft.toneIn![i-1]+1e-9
-            let upper=i==draft.toneIn!.count-1 ? 1 : draft.toneIn![i+1]-1e-9
-            draft.toneIn![i]=max(lower,min(upper,unscaleX(x)))
-            draft.toneOut=NeighborInfluence.moveCurve(draft.toneOut!,index:i,to:y,amount:influence)
+            var edits=luminance
+            edits.move(id.row,input:unscaleX(x),output:y,influence:influence)
+            applyLuminance(edits)
         } else {
             draft.coefficients![id.row][id.channel]=max(-10,min(10,(2*y-1)*rgbRange))
         }
@@ -3970,19 +3971,18 @@ struct BaselineEditor: View {
     func increment(_ amount:Double) {
         guard hovering,let id=activeSelection else{return}
         if tab==0 {
-            draft.toneOut=NeighborInfluence.moveCurve(draft.toneOut!,index:id.row,to:draft.toneOut![id.row]+amount*0.0025,amount:influence)
+            var edits=luminance
+            edits.move(id.row,output:handles.outputs[id.row]+amount*0.0025,influence:influence)
+            applyLuminance(edits)
         }
         else { draft.coefficients![id.row][id.channel]=max(-10,min(10,draft.coefficients![id.row][id.channel]+amount*rgbRange/250)) }
     }
     func resetSelected() {
         guard let id=activeSelection else{return}
         if tab==0 {
-            let i=id.row
-            let lower=i==0 ? 0 : draft.toneIn![i-1]+1e-9
-            let upper=i==draft.toneIn!.count-1 ? 1 : draft.toneIn![i+1]-1e-9
-            if draft.toneIn!.count==original.toneIn.count {
-                draft.toneIn![i]=max(lower,min(upper,original.toneIn[i]));draft.toneOut![i]=original.toneOut[i]
-            } else {draft.toneOut![i]=originalValue(draft.toneIn![i])}
+            var edits=luminance
+            edits.handles.outputs[id.row]=edits.base.value(at:handles.inputs[id.row])
+            applyLuminance(edits)
         } else {draft.coefficients![id.row][id.channel]=original.coefficients[id.row][id.channel]}
     }
     private var modelPicker:some View {
@@ -4000,7 +4000,7 @@ struct BaselineEditor: View {
             Button("Reset All") {
                 selected=nil;hovering=false;dragging=false;navigation.graphHovering=false
                 draft.toneIn=original.toneIn;draft.toneOut=original.toneOut;draft.coefficients=original.coefficients
-                draft.toneBezier=nil
+                draft.toneBezier=nil;draft.toneEdits=nil
             }.controlSize(.small).focusEffectDisabled().pointingCursor().fixedSize()
              .help("Restore the original luminance curve and all RGB coefficients for the active baseline.")
         }.frame(height:ScopePanelLayout.headerHeight)
@@ -4092,10 +4092,10 @@ struct BaselineEditor: View {
         }.frame(maxHeight:.infinity)
     }
     private var readout:String {
-        guard let id=activeSelection else{return "Hover any point to inspect its value."}
+        guard let id=activeSelection else{return tab==0 && handles.inputs.isEmpty ? "Click the graph to add your first point.":"Hover any point to inspect its value."}
         if tab==0 {
-            let input=draft.toneIn![id.row].formatted(.number.precision(.fractionLength(0...7)))
-            let output=draft.toneOut![id.row].formatted(.number.precision(.fractionLength(0...7)))
+            let input=handles.inputs[id.row].formatted(.number.precision(.fractionLength(0...7)))
+            let output=handles.outputs[id.row].formatted(.number.precision(.fractionLength(0...7)))
             return "Point \(id.row+1) · In \(input) → Out \(output)"
         }
         let value=draft.coefficients![id.row][id.channel].formatted(.number.precision(.fractionLength(0...9)))
@@ -4161,9 +4161,17 @@ struct BaselineEditor: View {
                         let points=ids.filter{$0.channel==ch}
                         let color=tab==0 ? luminanceColor : channelColors[ch]
                         var line=Path()
-                        for (i,id) in points.enumerated() {
-                            let p=point(id,sz)
-                            if i==0{line.move(to:p)}else{line.addLine(to:p)}
+                        if tab==0 {
+                            // Draw all samples, but mark only explicit handles.
+                            for (i,x) in draft.toneIn!.enumerated() {
+                                let p=CGPoint(x:scaleX(x)*sz.width,y:(1-draft.toneOut![i])*sz.height)
+                                if i==0{line.move(to:p)}else{line.addLine(to:p)}
+                            }
+                        } else {
+                            for (i,id) in points.enumerated() {
+                                let p=point(id,sz)
+                                if i==0{line.move(to:p)}else{line.addLine(to:p)}
+                            }
                         }
                         ctx.stroke(line,with:.color(color.opacity(0.85)),style:StrokeStyle(lineWidth:1.8,dash:tab==0 || ch==0 ? []:ch==1 ? [6,3]:[2,3]))
                         for id in points {

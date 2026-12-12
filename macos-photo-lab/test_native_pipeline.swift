@@ -94,15 +94,20 @@ import Darwin
             let image=try raw.styled(p,stage:0).styled(p,stage:1)
             return try NativePipeline.data(pl_rgb8(image.pointer,0))
         }
-        var direct=LuminanceKnots(inputs:[0,1],outputs:[0,1])
-        precondition(direct.press(CGPoint(x:50,y:75),size:CGSize(width:100,height:100),log:false)==1)
+        var edits=LuminanceEdits(base:LuminanceKnots(inputs:[0,1],outputs:[0,1]))
+        precondition(edits.handles.press(CGPoint(x:50,y:75),size:CGSize(width:100,height:100),log:false)==0)
+        var direct=edits.rendered
         var inserted=AdvancedSettings.defaults
+        inserted.defaultToneEdits=edits
         inserted.defaultToneIn=direct.inputs;inserted.defaultToneOut=direct.outputs
         let reopened=try JSONDecoder().decode(AdvancedSettings.self,from:JSONEncoder().encode(inserted))
         let insertedPixels=try curvePixels(reopened)
         let identityPixels=try curvePixels(.defaults)
         precondition(insertedPixels != identityPixels && reopened.activeToneIn==direct.inputs && reopened.activeToneOut==direct.outputs)
-        direct.remove(at:1)
+        precondition(reopened.activeToneEdits==edits)
+        edits.handles.remove(at:0)
+        direct=edits.rendered
+        inserted.defaultToneEdits=nil
         inserted.defaultToneIn=direct.inputs;inserted.defaultToneOut=direct.outputs
         let removedPixels=try curvePixels(inserted)
         precondition(removedPixels==identityPixels)

@@ -224,6 +224,20 @@ final class SelectableNSSlider:NSSlider {
 
 }
 
+/// Trackpads report points, while a tilt wheel can report whole lines.
+/// Some mouse drivers leave Shift-wheel on the vertical axis.
+struct SliderScrollInput {
+    let horizontal:Double
+    let vertical:Double
+    init(_ event:NSEvent) {
+        let shiftWheel=event.modifierFlags.contains(.shift) && event.scrollingDeltaX==0
+        let scale=event.hasPreciseScrollingDeltas ? 1.0:12.0
+        horizontal=Double(shiftWheel ? event.scrollingDeltaY:event.scrollingDeltaX)*scale
+        vertical=shiftWheel ? 0:Double(event.scrollingDeltaY)*scale
+    }
+    var isHorizontal:Bool {abs(horizontal)>abs(vertical)*1.2}
+}
+
 /// Accumulate trackpad deltas against the transient value rather than the
 /// committed editor value (which stays unchanged until the gesture ends).
 struct HorizontalSliderAccumulator {

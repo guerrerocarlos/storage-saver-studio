@@ -123,8 +123,7 @@ The native close, minimize and zoom/full-screen buttons share the top toolbar, w
    do not propagate to neighbors. The last selected slider has a background highlight without an outline;
    hovering an adjustment row immediately selects it without changing its value (while a drag or scroll is active, the gesture keeps its initial target);
    dragging during that initial click adjusts it normally. The native thumb tracks each pointer event without entering a blocking mouse-down event loop, even for an already-selected slider; private preview drafts are coalesced to at most 60 Hz (including a deferred first callback), and the exact final value is committed once on mouse-up. The main observable settings, undo history, synchronized carousel edits and settings persistence are untouched during a photo-adjustment drag. The first draft switches the independently observed footer to adjustments without clearing the encoded raster or republishing the main model. Clickable controls use the pointing-hand cursor; resize and pan targets retain their dedicated cursors. Completed draft frames go directly to the AppKit viewer; only the active numeric readout and an independently observed scope (up to about 7 Hz) update. Encoding estimates and queued background carousel renders resume after release. If the exact final draft frame is already displayed it is reused instead of regenerated. Carousel settings snapshots wait for 200 ms of idle and unchanged preview/thumbnail views skip unnecessary updates.
-   Horizontal two-finger scrolling selects and adjusts the slider under the
-   pointer, or the last selected slider when not hovering one. The native thumb accumulates precise deltas immediately, with the same isolated preview draft as a mouse drag. A gesture commits its final value once at the end (or after 140 ms of inactivity); momentum does not change editing values. Up/Down
+   Scroll horizontally with a trackpad or mouse wheel, or hold Shift while scrolling vertically, to adjust the slider under the pointer. Away from a slider the gesture adjusts the last selected slider, except over the viewer and filmstrip. The native thumb accumulates precise deltas immediately, with the same isolated preview draft as a mouse drag. A gesture commits its final value once at the end (or after 140 ms of inactivity); momentum does not change editing values. Up/Down
    navigates sliders.
    The interface remains grayscale apart from the status dot and subtle blue-to-gold Warmth, green-to-magenta Tint, gray-to-coral Saturation and gray-to-teal Vibrance tracks. Select any of the 12 OKLab hue ranges by clicking its colored dot (the selected dot has a white ring). Individual hue saturation, luminance and rotation tracks update to represent the selected OKLab hue sector; rotation shows its ±60° range. Tonal, detail and encoder controls remain grayscale.
    Sliders have thin gradient tracks, 24 × 14 point rounded thumbs with a padded grab area and borderless editable numeric labels; keyboard and accessibility actions remain native AppKit operations. Tab navigation remains active but button and slider focus halos are hidden; editable text fields and actual selections retain their visual cues. The bottom-right status dot is green when idle and red while rendering; no waiting message is displayed, and the last known output size remains in the preview
@@ -277,13 +276,14 @@ The **Edit** panel exposes distinct processing stages; values are not Luminar's 
 
 - **Baseline:** Learned Manual Look starts with 56 input/output luminance
   knots and 39 RGB coefficients. Default (Reset All) is the identity curve
-  and zero RGB coefficients. In **Curves → Luminance**, click an empty
-  location to add a handle at that input and output. Keep the mouse down to
-  drag the new point immediately. Clicking an existing handle selects it.
-  Double-click an interior handle to remove it. The first and last handles
-  cannot be deleted. Both Linear and Shadow detail use the displayed scale.
+  and zero RGB coefficients. **Curves → Luminance** draws preset and
+  legacy samples as a line without handles. Click anywhere on the graph to
+  add a handle and drag it immediately. Only handles you add are shown and
+  saved as editable points. Drag across the underlying samples freely.
+  Double-click any handle to remove it. Removing the last one restores
+  the starting curve. Both Linear and Shadow detail use the displayed scale.
   Hover and press Up/Down for fine steps or hold Shift for coarse steps.
-  Neighbor influence affects adjacent luminance outputs during adjustment.
+  Neighbor influence affects adjacent user-added luminance handles.
   RGB uses the 13 fixed regression features for each channel.
   Curves’ top-right Reset All restores the active baseline’s luminance curve and RGB matrix independently of Edit and HDR.
   Linear (default)/Shadow Detail scales and RGB channel/range filters remain.

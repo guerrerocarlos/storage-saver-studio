@@ -8,7 +8,7 @@ Native macOS RAW and JPEG editor, photo compressor and JPEG / HEIC HDR experimen
 
 [Storage Saver Studio Web](web/README.md) runs offline in one HTML file. Develop RAW photos, compare edits and export JPEG, Ultra HDR JPEG, 10-bit SDR or PQ HDR HEIC, WebP and PNG. Choose **Session → Remember session** to keep local copies and edits between visits. The web and native apps share C++ color and highlight processing. Each has its own settings format.
 
-Both editors use the **Curves / HDR / Edit** toolbar, pinned scopes and a resizable filmstrip. In **Curves → Luminance**, click to add a point, drag immediately to adjust it, or double-click an interior point to remove it. Click the active panel again to hide the sidebar. In the browser, the **Save** chevron also opens output settings, local sessions and help.
+Both editors use the **Curves / HDR / Edit** toolbar, pinned scopes and a resizable filmstrip. In **Curves → Luminance**, click to add a point, drag immediately to adjust it, or double-click an added point to remove it. The Mac app starts with a clean curve and shows only the handles you add. Scroll horizontally over a slider or use Shift with a mouse wheel to adjust its value. Click the active panel again to hide the sidebar. In the browser, the **Save** chevron also opens output settings, local sessions and help.
 
 See the [build prerequisites](web/README.md#build-and-verify), run `cd web && npm ci && npm run build` from the repository root and open `web/dist/index.html` in Chrome.
 

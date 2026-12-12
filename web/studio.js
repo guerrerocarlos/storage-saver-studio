@@ -243,6 +243,7 @@ function select(p, e = {}) {
 function discardReference() {
   referenceWorker?.terminate();
   referenceWorker = null;
+  statusDot();
   refImage?.close();
   refImage = null;
   refOwner = null;
@@ -256,10 +257,12 @@ function reference() {
   refOwner = active;
   const task = worker();
   referenceWorker = task;
+  statusDot();
   function done(error) {
     task.terminate();
     if (task !== referenceWorker) return;
     referenceWorker = null;
+    statusDot();
     if (error) {
       refOwner = null;
       referenceHold = false;
@@ -982,6 +985,7 @@ function toggle(parent, label, on, fn) {
     scheduleStore();
   };
 }
+let finishWheel;
 function slider(parent, key, value, low, high, step, fn, save = true) {
   const label =
     hdrControls.find((item) => item[0] === key)?.[1] ||
@@ -1018,7 +1022,53 @@ function slider(parent, key, value, low, high, step, fn, save = true) {
     number.value = +range.value;
     fn(+range.value);
   }
+  // Accumulate sub-step motion and group a whole wheel gesture into one
+  // undo entry. Vertical motion stays with the sidebar's scroll container.
+  let wheelValue, wheelTimer;
+  function endWheel() {
+    clearTimeout(wheelTimer);
+    finishWheel = undefined;
+    if (!tracking) return;
+    tracking = false;
+    editing = false;
+    request();
+  }
+  row.addEventListener(
+    "wheel",
+    (event) => {
+      if (event.ctrlKey || event.metaKey || event.altKey) return;
+      const shifted = event.shiftKey && !event.deltaX;
+      const dx = shifted ? event.deltaY : event.deltaX;
+      if (!dx || (!shifted && Math.abs(dx) <= Math.abs(event.deltaY) * 1.2))
+        return;
+      event.preventDefault();
+      if (finishWheel !== endWheel) {
+        finishWheel?.();
+        wheelValue = +range.value;
+        finishWheel = endWheel;
+      }
+      const unit = event.deltaMode === 1 ? 12 : event.deltaMode === 2 ? 550 : 1;
+      wheelValue = clamp(
+        wheelValue + (dx * unit * (high - low)) / 550,
+        low,
+        high,
+      );
+      const next = clamp(
+        low + Math.round((wheelValue - low) / step) * step,
+        low,
+        high,
+      );
+      if (Math.abs(next - Number(range.value)) > 1e-9) {
+        editing = true;
+        apply(next);
+      }
+      clearTimeout(wheelTimer);
+      wheelTimer = setTimeout(endWheel, 140);
+    },
+    { passive: false },
+  );
   range.oninput = () => {
+    finishWheel?.();
     editing = true;
     apply(range.value);
   };
@@ -1028,10 +1078,12 @@ function slider(parent, key, value, low, high, step, fn, save = true) {
     request();
   };
   range.ondblclick = () => {
+    finishWheel?.();
     apply(hdrDefaults[key] ?? (key === "quality" ? 40 : 0));
     tracking = false;
   };
   number.onchange = () => {
+    finishWheel?.();
     const v = number.valueAsNumber;
     if (!Number.isFinite(v) || v < low || v > high) {
       note("Enter a value from " + low + " to " + high);
@@ -1070,6 +1122,7 @@ for (const b of document.querySelectorAll("[data-tab]"))
   b.onclick = () => showTab(b.dataset.tab);
 
 function panel() {
+  finishWheel?.();
   disconnectCurve();
   document.body.classList.toggle("noPanel", tab === "None");
   const scroll = area.scrollTop;
@@ -1282,8 +1335,24 @@ function panel() {
   }
   area.scrollTop = scroll;
 }
+// A single busy interval spans queued preview upgrades and overlapping
+// exports. Keep the footer space reserved when the viewer indicator takes over.
+let spinnerTimer;
 function statusDot() {
-  const rendering = busy || saving;
+  const rendering = busy || saving || !!referenceWorker;
+  const spinner = by("spinner");
+  if (!rendering) {
+    clearTimeout(spinnerTimer);
+    spinnerTimer = undefined;
+    spinner.hidden = true;
+    by("status").classList.remove("slow");
+  } else if (spinnerTimer === undefined) {
+    spinnerTimer = setTimeout(() => {
+      spinner.hidden = false;
+      by("status").classList.add("slow");
+    }, 1000);
+  }
+  by("stage").setAttribute("aria-busy", rendering);
   by("status").classList.toggle("busy", rendering);
   by("status").setAttribute("aria-label", rendering ? "Rendering" : "Idle");
   active?.tile?.classList.toggle("rendering", busy);

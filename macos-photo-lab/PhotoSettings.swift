@@ -189,6 +189,9 @@ struct AdvancedSettings: Codable, Equatable {
     func sectionApplied(_ section:AdjustmentSection)->Bool {areAdjustmentsEnabled && sectionEnabled(section)}
     var defaultToneIn: [Double]? = nil, defaultToneOut: [Double]? = nil, defaultCoefficients: [[Double]]? = nil
     var toneBezier:[[Double]]?=nil,defaultToneBezier:[[Double]]?=nil
+    // The compiled samples stay portable even for clients without editor metadata.
+    var toneEdits:LuminanceEdits?=nil,defaultToneEdits:LuminanceEdits?=nil
+    var activeToneEdits:LuminanceEdits? {isDefault ? defaultToneEdits:toneEdits}
     var activeBezier:[[Double]]? {isDefault ? defaultToneBezier:toneBezier}
     var isDefault:Bool { baselineProfile=="default" }
     var activeProfile:String {isDefault ? "default":"learned"}
@@ -286,7 +289,7 @@ struct AdvancedSettings: Codable, Equatable {
     }
     func curvesMatch(_ other:AdvancedSettings)->Bool {
         areCurvesEnabled==other.areCurvesEnabled && activeProfile==other.activeProfile && activeToneIn==other.activeToneIn && activeToneOut==other.activeToneOut &&
-        activeCoefficients==other.activeCoefficients && activeBezier==other.activeBezier &&
+        activeCoefficients==other.activeCoefficients && activeBezier==other.activeBezier && activeToneEdits==other.activeToneEdits &&
         (neighborInfluence ?? 0)==(other.neighborInfluence ?? 0)
     }
     func editMatches(_ o:AdvancedSettings)->Bool {
@@ -305,7 +308,7 @@ struct AdvancedSettings: Codable, Equatable {
     }
     /// Comparisons of rendered outputs ignore inactive format presets.
     var renderIdentity:AdvancedSettings {
-        var a=self;a.formatFavorites=nil;a.outputFavorites=nil;a.outputSlot=nil;a.neighborInfluence=nil
+        var a=self;a.toneEdits=nil;a.defaultToneEdits=nil;a.formatFavorites=nil;a.outputFavorites=nil;a.outputSlot=nil;a.neighborInfluence=nil
         a.crop=cropSelection.isIdentity ? nil:cropSelection
         a.areCurvesEnabled=areCurvesEnabled
         a.areAdjustmentsEnabled=areAdjustmentsEnabled
@@ -381,13 +384,13 @@ extension AdvancedSettings {
         // coefficients from unrelated baselines.
         if before.activeProfile != after.activeProfile || before.activeToneIn != after.activeToneIn ||
             before.activeToneOut != after.activeToneOut || before.activeCoefficients != after.activeCoefficients ||
-            before.activeBezier != after.activeBezier {
+            before.activeBezier != after.activeBezier || before.activeToneEdits != after.activeToneEdits {
             baselineProfile=after.baselineProfile
             if after.isDefault {
-                defaultToneIn=after.defaultToneIn;defaultToneOut=after.defaultToneOut
+                defaultToneEdits=after.defaultToneEdits;defaultToneIn=after.defaultToneIn;defaultToneOut=after.defaultToneOut
                 defaultCoefficients=after.defaultCoefficients;defaultToneBezier=after.defaultToneBezier
             } else {
-                toneIn=after.toneIn;toneOut=after.toneOut;coefficients=after.coefficients;toneBezier=after.toneBezier
+                toneEdits=after.toneEdits;toneIn=after.toneIn;toneOut=after.toneOut;coefficients=after.coefficients;toneBezier=after.toneBezier
             }
         }
         copyChanged([\.neighborInfluence],from:before,to:after,into:&self)

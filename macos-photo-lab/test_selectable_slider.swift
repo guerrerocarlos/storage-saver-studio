@@ -24,6 +24,16 @@ import AppKit
         precondition(test.doubleValue<0.2)
         test.mouseUp(with:testEvent(.leftMouseUp,210))
         precondition(!test.isTrackingEdit && test.doubleValue>0.8)
+        func wheel(_ units:CGScrollEventUnit,_ x:Int32,_ y:Int32,shift:Bool=false)->SliderScrollInput {
+            let packet=CGEvent(scrollWheelEvent2Source:nil,units:units,wheelCount:2,wheel1:y,wheel2:x,wheel3:0)!
+            packet.flags=shift ? .maskShift:[]
+            return SliderScrollInput(NSEvent(cgEvent:packet)!)
+        }
+        let discrete=wheel(.line,2,0),precise=wheel(.pixel,24,0)
+        precondition(discrete.isHorizontal && discrete.horizontal==24 && precise.horizontal==24)
+        precondition(wheel(.line,0,-1,shift:true).horizontal == -12)
+        precondition(!wheel(.line,0,3).isHorizontal && !wheel(.pixel,4,20).isHorizontal)
+        print("Horizontal tilt wheel, Shift-wheel and trackpad deltas verified without consuming vertical scroll")
         var scroll=HorizontalSliderAccumulator(value:0.5,range:0...1)
         for _ in 0..<55 {test.showScrollValue(scroll.advance(1))}
         precondition(test.isScrollTracking && abs(test.doubleValue-0.6)<1e-10 && test.action==nil)

@@ -83,7 +83,7 @@ struct BezierCurve: Equatable {
 
 /// The editable baseline uses direct luminance knots, including in legacy
 /// profiles migrated from Bézier curves. Hit testing is in screen points.
-struct LuminanceKnots {
+struct LuminanceKnots:Codable,Equatable {
     var inputs:[Double]
     var outputs:[Double]
     static func scale(_ x:Double,log:Bool)->Double {log ? log1p(x*10000)/log1p(10000):x}
@@ -99,9 +99,9 @@ struct LuminanceKnots {
         return best
     }
     mutating func press(_ location:CGPoint,size:CGSize,log:Bool)->Int? {
-        guard size.width>0,size.height>0,inputs.count>=2,inputs.count==outputs.count else{return nil}
+        guard size.width>0,size.height>0,inputs.count==outputs.count else{return nil}
         if let index=hit(location,size:size,log:log) {return index}
-        let x=Self.unscale(BezierCurve.clamp(location.x/size.width),log:log)
+        let x=BezierCurve.clamp(Self.unscale(BezierCurve.clamp(location.x/size.width),log:log))
         let i=inputs.firstIndex(where:{$0>=x}) ?? inputs.count
         // Never create duplicate input coordinates, even at the graph edges.
         if i<inputs.count && inputs[i]-x<1e-8 {return i}
@@ -111,8 +111,64 @@ struct LuminanceKnots {
         return i
     }
     mutating func remove(at index:Int) {
-        guard index>0,index<inputs.count-1 else{return}
+        guard inputs.indices.contains(index) else{return}
         inputs.remove(at:index);outputs.remove(at:index)
+    }
+}
+
+extension LuminanceKnots {
+    var valid:Bool {
+        inputs.count==outputs.count && (inputs+outputs).allSatisfy{$0.isFinite && (0...1).contains($0)} &&
+        zip(inputs,inputs.dropFirst()).allSatisfy{$0<$1}
+    }
+    func value(at x:Double)->Double {
+        guard let upper=inputs.firstIndex(where:{$0>x}) else{return outputs.last!}
+        if upper==0 {return outputs[0]}
+        let lower=upper-1
+        let t=(x-inputs[lower])/(inputs[upper]-inputs[lower])
+        return outputs[lower]+t*(outputs[upper]-outputs[lower])
+    }
+}
+
+/// Preset and legacy samples define the starting image, never hit targets.
+/// Only the user's handles participate in selection, dragging and influence.
+/// Store the starting curve so deleting the last handle restores it exactly.
+struct LuminanceEdits:Codable,Equatable {
+    let base:LuminanceKnots
+    var handles=LuminanceKnots(inputs:[],outputs:[])
+    var valid:Bool {base.inputs.count>=2 && base.valid && handles.valid}
+    mutating func move(_ index:Int,input:Double?=nil,output:Double,influence:Double) {
+        guard handles.inputs.indices.contains(index) else{return}
+        if let input=input {
+            let lo=index==0 ? 0:handles.inputs[index-1]+1e-9
+            let hi=index==handles.inputs.count-1 ? 1:handles.inputs[index+1]-1e-9
+            handles.inputs[index]=max(lo,min(hi,input))
+        }
+        handles.outputs=NeighborInfluence.moveCurve(handles.outputs,index:index,to:output,amount:influence)
+    }
+    /// Interpolate the offset from the starting curve between successive
+    /// handles. The renderer still consumes ordinary, strictly ordered knots.
+    var rendered:LuminanceKnots {
+        guard !handles.inputs.isEmpty else{return base}
+        var offsets=handles
+        for i in offsets.inputs.indices {
+            offsets.outputs[i]-=base.value(at:offsets.inputs[i])
+        }
+        if offsets.inputs.first!>0 {offsets.inputs.insert(0,at:0);offsets.outputs.insert(0,at:0)}
+        if offsets.inputs.last!<1 {offsets.inputs.append(1);offsets.outputs.append(0)}
+        var result=LuminanceKnots(inputs:[],outputs:[])
+        var j=0
+        func appendHandle() {
+            result.inputs.append(handles.inputs[j]);result.outputs.append(handles.outputs[j]);j+=1
+        }
+        for (x,y) in zip(base.inputs,base.outputs) {
+            while j<handles.inputs.count && handles.inputs[j]<x {appendHandle()}
+            if j<handles.inputs.count && handles.inputs[j]==x {appendHandle();continue}
+            result.inputs.append(x)
+            result.outputs.append(BezierCurve.clamp(y+offsets.value(at:x)))
+        }
+        while j<handles.inputs.count {appendHandle()}
+        return result
     }
 }
 
