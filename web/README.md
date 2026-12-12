@@ -23,6 +23,12 @@ The test runs Chrome offline with Playwright, exercises the sample gallery, gene
 
 To publish an update, run `npm test` here and copy the tested `dist/index.html` to `public/app/storage-saver-studio/index.html` in [the site repository](https://github.com/guerrerocarlos/carlosguerrero.com). Follow the [site runbook](https://github.com/guerrerocarlos/carlosguerrero.com/blob/main/docs/agent/RUNBOOK.md#storage-saver-studio) to verify the build and push to the site's `main` branch. The site workflow deploys that snapshot.
 
+## Desktop downloads
+
+**Download Native** opens the matching public [GitHub Release](https://github.com/guerrerocarlos/storage-saver-studio/releases) asset for the build's `VERSION`. macOS gets an Apple silicon DMG. Desktop Linux gets a Debian/Ubuntu package. Windows, mobile, ChromeOS and the installed Linux editor hide the button. Only a user click opens GitHub. No platform lookup service or release API request runs during editing.
+
+Publish both assets before updating the hosted web build. W7S serves only the editor.
+
 ## Editor layout
 
 The toolbar follows the macOS editor. Choose JPEG or AVIF, quality, resolution and crop on the left. Use the HDR display switch and **Curves / HDR / Edit** selector on the right. Click the active panel again to hide it and its scope. The JPEG **Opt.** and **Prog.** checkboxes use white checkmarks on gray, with system colors in forced-colors mode. The **Save** pill downloads the selection. Its chevron opens Save All, Output settings, Local session and Help. Use the settings icon beside Format for metadata, web recipes and precise quality settings.

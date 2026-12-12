@@ -1,6 +1,6 @@
 # Storage Saver Studio
 
-Native macOS photo editor and compressor. Import camera RAW and rendered photos, including JPEG, AVIF, HEIC/HEIF, PNG, TIFF and WebP where ImageIO supports them. Export JPEG, Ultra HDR JPEG, AVIF or 10-bit PQ HDR AVIF. No Luminar required. Restores its last window size and position in the normal desktop Space (first launch maximized) with native window buttons integrated into the top toolbar; pinned live scopes include Histogram, Luma Waveform, RGB Parade and Rec.709 Vectorscope. Use P to pick photos and X to reject them in the carousel. Crop and straighten non-destructively with the Tools controls beside Resolution; hold the Eye button or Space for the original RAW.
+Photo editor and compressor for macOS, Linux and the browser. Import camera RAW and rendered photos, including JPEG, AVIF, HEIC/HEIF, PNG, TIFF and WebP where ImageIO supports them. Export JPEG, Ultra HDR JPEG, AVIF or 10-bit PQ HDR AVIF. No Luminar required. Restores its last window size and position in the normal desktop Space (first launch maximized) with native window buttons integrated into the top toolbar; pinned live scopes include Histogram, Luma Waveform, RGB Parade and Rec.709 Vectorscope. Use P to pick photos and X to reject them in the carousel. Crop and straighten non-destructively with the Tools controls beside Resolution; hold the Eye button or Space for the original RAW.
 
 **Sharing and metering:** Cmd+C / Cmd+V transfer photo settings as complete native clipboard data and compact JSON containing only changes from neutral defaults; Shift+Cmd+V merges only those changes; `sss-cli --meter RAW [target_fraction] [highlight_ceiling]` reports RAW exposure statistics without exporting. See [RAW brightness and CLI metering](macos-photo-lab/README.md#raw-brightness-and-cli-metering). A pipeline preset containing `"auto_exposure":{"raw":false,"creative":true,"target":0.2,"highlightCeiling":1.5}` meters the already-developed RAW once and applies per-photo creative EV; RAW development options (including Auto brightness) are independent and the receipt records the measured EV. For a mixed RAW/JPEG batch with an SDR output preset, `--preserve-jpeg-sdr` retains JPEG base appearance without generating or preserving HDR gain maps; RAW inputs use the supplied preset.
 
@@ -11,6 +11,10 @@ Native macOS photo editor and compressor. Import camera RAW and rendered photos,
 Both editors use the **Curves / HDR / Edit** toolbar, pinned scopes and a resizable filmstrip. In **Curves → Luminance**, click to add a point, drag immediately to adjust it, or double-click an added point to remove it. The curve bends smoothly through each point, and moving a point leaves the others in place. The Mac app starts with a clean curve and shows only the handles you add. Scroll horizontally over a slider or use Shift with a mouse wheel to adjust its value. Click the active panel again to hide the sidebar. In the browser, the **Save** chevron also opens output settings, local sessions and help.
 
 See the [build prerequisites](web/README.md#build-and-verify), run `cd web && npm ci && npm run build` from the repository root and open `web/dist/index.html` in Chrome.
+
+## Linux desktop
+
+Install the [Linux desktop app](linux-desktop/README.md) from **Download Native** on a Linux desktop or [GitHub Releases](https://github.com/guerrerocarlos/storage-saver-studio/releases/latest). The Debian/Ubuntu package uses Qt WebEngine and runs the full browser editor locally. It adds native Open and Save dialogs, file manager integration and window restoration. No browser or local server needs to be running. The separate Linux CLI below is intended for batch processing.
 
 ## SSS Light CLI (SDR RAW batch renderer)
 
@@ -26,19 +30,17 @@ Storage Saver Studio registers the local `sss://review?raw=…&processed=…` UR
 
 ## Install from a release (macOS 15+)
 
-Once the release workflow has successfully published installers, download the latest installer from [GitHub Releases](https://github.com/guerrerocarlos/storage-saver-studio/releases).
+Download the latest installer from [GitHub Releases](https://github.com/guerrerocarlos/storage-saver-studio/releases).
 Download the `arm64` DMG for Apple Silicon Macs, open it,
 and drag **Storage Saver Studio.app** into Applications. The releases contain
 the native libraries, so no Homebrew or Python installation is required.
-Until a release is available, use the source-based Homebrew installation below.
-Automated installers are Apple Silicon-only; the source formula remains available.
+Mac installers are Apple Silicon-only; the source formula remains available.
 Each release includes a changelog and SHA-256 checksums. Installer builds are
-ad-hoc signed and are not Apple-notarized; a GitHub account with access to this
-private repository is required to download them.
+ad-hoc signed and are not Apple-notarized. Public downloads do not require a GitHub account.
 
 ### In-app updates
 
-Standalone, writable app installations check the private GitHub repository at launch
+Standalone, writable app installations check GitHub Releases at launch
 and hourly, using the authenticated GitHub CLI (`brew install gh`, then
 `gh auth login` with an account that has repository access). When a newer stable
 release for the current CPU architecture exists, **⬇️ vX.Y.Z** appears as a blue pill in the
@@ -60,7 +62,7 @@ brew install --HEAD guerrerocarlos/storage-saver-studio/storage-saver-studio
 storage-saver-studio
 ```
 
-The repository is private, so your GitHub account needs SSH access. Homebrew
+The Homebrew formula uses GitHub SSH access. Homebrew
 builds the latest main branch and installs the native dependencies automatically;
 no Python installation is required. The app is installed in the Homebrew Cellar
 and `storage-saver-studio` launches it. You can also open
@@ -88,7 +90,7 @@ the old package and manually installed app are not automatically deleted.
 Install Xcode Command Line Tools and [Homebrew](https://brew.sh), then:
 
 ```sh
-git clone git@github.com:guerrerocarlos/storage-saver-studio.git
+git clone https://github.com/guerrerocarlos/storage-saver-studio.git
 cd storage-saver-studio
 ./setup.sh
 open "$HOME/Applications/Storage Saver Studio.app"
@@ -196,10 +198,10 @@ git push origin main
 ```
 
 The [release workflow](.github/workflows/release.yml) runs when `VERSION`
-increases on `main`. It builds and tests Apple Silicon (arm64), creates
+increases on `main`. It packages and tests the installed Linux editor on Ubuntu, builds and tests Apple Silicon (arm64), creates
 a verified DMG (including standalone dylib linkage and CLI launch checks), generates release notes (using the version's changelog entry,
 or commit subjects if none exists), and publishes a `vMAJOR.MINOR.PATCH`
-GitHub release with the installer, changelog, and checksums. Routine commits
+GitHub release with both installers, changelog, and checksums. Routine commits
 without a version bump do not trigger releases, except for workflow, packaging or native test fixes
 when the current version has no tag. Manual workflow dispatch can also retry
 an unpublished version from the corrected main branch without overwriting an

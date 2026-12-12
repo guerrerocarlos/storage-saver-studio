@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Storage Saver Studio
+Comment=Develop RAW photos and export JPEG and AVIF offline
+Exec=storage-saver-studio %F
+Icon=storage-saver-studio
+Terminal=false
+Categories=Graphics;Photography;
+MimeType=image/jpeg;image/png;image/webp;image/avif;image/tiff;image/x-adobe-dng;image/x-canon-cr2;image/x-canon-cr3;image/x-sony-arw;image/x-nikon-nef;image/x-fuji-raf;

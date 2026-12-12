@@ -4,6 +4,7 @@ import { readFileSync, statSync, writeFileSync } from "node:fs";
 import assert from "node:assert/strict";
 import { unzipSync, strFromU8 } from "fflate";
 import exif from "piexifjs";
+import { nativeInstaller } from "./native.js";
 import { toneCurve } from "./tone.js";
 
 // Same normalized anchors and reference values as the Swift tests.
@@ -93,6 +94,16 @@ function dng() {
   };
 }
 
+for (const env of [
+  { platform: "Win32" },
+  { platform: "Linux armv8l", userAgent: "Android" },
+  { platform: "Linux x86_64", userAgent: "CrOS" },
+  { platform: "MacIntel", maxTouchPoints: 5 },
+  { platform: "Linux aarch64", userAgent: "QtWebEngine/6.8" },
+  { userAgentData: { platform: "Windows" }, platform: "Linux" },
+])
+  assert.equal(nativeInstaller(env), null);
+
 const studioPage = new URL("./dist/index.html", import.meta.url);
 const pageSize = statSync(studioPage).size;
 assert(pageSize <= 10_000_000, `W7S file limit exceeded: ${pageSize} bytes`);
@@ -103,6 +114,40 @@ const browser = await chromium.launch({
   args: process.env.SSS_CPU_ONLY ? ["--disable-features=WebGPUService"] : [],
 });
 try {
+  const version = readFileSync(
+    new URL("../VERSION", import.meta.url),
+    "utf8",
+  ).trim();
+  for (const [platform, suffix] of [
+    ["Linux x86_64", "linux-all.deb"],
+    ["MacIntel", "macos-arm64.dmg"],
+    ["Win32", null],
+  ]) {
+    const testPage = await browser.newPage({ offline: true });
+    await testPage.addInitScript((os) => {
+      Object.defineProperties(navigator, {
+        platform: { value: os },
+        userAgentData: { value: undefined },
+        userAgent: { value: os },
+      });
+    }, platform);
+    await testPage.goto(studioPage.href);
+    await testPage.waitForFunction(() => !!window.onkeydown);
+    const link = testPage.locator("header #downloadNative");
+    assert.equal(await link.isVisible(), !!suffix);
+    if (suffix) {
+      const file = `StorageSaverStudio-${version}-${suffix}`;
+      assert.equal(
+        await link.getAttribute("href"),
+        `https://github.com/guerrerocarlos/storage-saver-studio/releases/download/v${version}/${file}`,
+      );
+      assert.equal(await link.getAttribute("download"), file);
+    } else assert.equal(await link.getAttribute("href"), null);
+    await testPage.close();
+  }
+  console.log(
+    "Direct Mac and Linux release downloads and Windows exclusion passed",
+  );
   const page = await browser.newPage({ offline: true, acceptDownloads: true });
   page.setDefaultTimeout(12000);
   const failures = [];

@@ -1,4 +1,4 @@
-name: Build and release macOS installers
+name: Build and release macOS and Linux installers
 
 on:
   push:
@@ -122,8 +122,40 @@ jobs:
           path: ${{ runner.temp }}/dist/*.dmg
           if-no-files-found: error
 
+  linux:
+    needs: version
+    if: needs.version.outputs.publish == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - name: Build the offline editor
+        working-directory: web
+        run: |
+          npm ci
+          npm run build
+      - name: Package and test the installed Qt app
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y desktop-file-utils xvfb xauth
+          ./linux-desktop/package.sh
+          sudo apt-get install -y ./linux-desktop/dist/*.deb
+          xvfb-run -a -s "-screen 0 1600x1000x24" /usr/bin/python3 linux-desktop/test.py
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: installer-linux
+          path: linux-desktop/dist/*.deb
+          if-no-files-found: error
+
   publish:
-    needs: [version, installer]
+    needs: [version, installer, linux]
     if: needs.version.outputs.publish == 'true'
     runs-on: ubuntu-latest
     permissions:
@@ -146,8 +178,9 @@ jobs:
         run: |
           set -euo pipefail
           test -f "dist/StorageSaverStudio-$VERSION-macos-arm64.dmg"
+          test "$(dpkg-deb -f dist/StorageSaverStudio-$VERSION-linux-all.deb Version)" = "$VERSION"
           scripts/release-notes.sh "$BASE_SHA" > dist/CHANGELOG.md
-          (cd dist && sha256sum *.dmg > SHA256SUMS.txt)
+          (cd dist && sha256sum *.dmg *.deb > SHA256SUMS.txt)
       - name: Publish GitHub release
         shell: bash
         env:
@@ -165,6 +198,6 @@ jobs:
             gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
               --title "Storage Saver Studio $VERSION" --notes-file dist/CHANGELOG.md --draft
           fi
-          gh release upload "$TAG" dist/*.dmg dist/CHANGELOG.md dist/SHA256SUMS.txt \
+          gh release upload "$TAG" dist/*.dmg dist/*.deb dist/CHANGELOG.md dist/SHA256SUMS.txt \
             --repo "$GITHUB_REPOSITORY" --clobber
           gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --draft=false

@@ -12,6 +12,8 @@ const bundle = async (entry, format, define = {}) =>
       write: false,
       format,
       platform: "browser",
+      // Qt WebEngine 6.4 embeds Chromium 102, before Uint8Array.fromBase64.
+      target: "chrome102",
       minify: true,
       loader: { ".wasm": "binary", ".gz": "binary" },
       define: { "import.meta.url": '"file:///worker.js"', ...define },
@@ -54,6 +56,7 @@ for (const name of "Database Aperture Plus Download Images RotateCcw RotateCw Un
     "</svg>";
 }
 const script = await bundle("studio.js", "esm", {
+  STUDIO_VERSION: JSON.stringify(read("../VERSION").trim()),
   SAMPLES: JSON.stringify(samples),
   ICONS: JSON.stringify(symbols),
 });

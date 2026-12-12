@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.2.0] - 2026-12-12
+
+- Install the Linux desktop editor on Debian and Ubuntu. Open files from your file manager and save JPEG, Ultra HDR JPEG, AVIF and PQ HDR AVIF through a native Save dialog.
+- Edit photos offline in the browser with RAW development, batch export and optional local sessions. Download the matching Linux or Apple silicon installer from the toolbar.
+- Click to add smooth luminance curve points. Scroll horizontally to adjust sliders.
+- Import additional image formats where the platform supports them. Export JPEG or AVIF in SDR or HDR. The Mac toolbar now includes AVIF speed and lossless settings.
+
 ## [1.1.0] - 2026-12-12
 
 ### Editing and comparison

@@ -1,3 +1,4 @@
+import { nativeInstaller } from "./native.js";
 import compressedWorker from "../.deps/wasm/worker.js.gz";
 import { setupResizing } from "./layout.js";
 import { curveEditor, disconnectCurve } from "./curves.js";
@@ -24,6 +25,20 @@ let hdrDisplay = true,
   hHeld = false;
 const $ = (s) => document.querySelector(s),
   by = (id) => document.getElementById(id);
+const macKeys = navigator.platform.startsWith("Mac");
+const shortcuts = (text) =>
+  macKeys ? text : text.replaceAll("⇧", "Shift+").replaceAll("⌘", "Ctrl+");
+for (const el of document.querySelectorAll("[title]"))
+  el.title = shortcuts(el.title);
+const installer = nativeInstaller(navigator);
+if (installer) {
+  const link = by("downloadNative");
+  const filename = `StorageSaverStudio-${STUDIO_VERSION}-${installer.suffix}`;
+  link.href = `https://github.com/guerrerocarlos/storage-saver-studio/releases/download/v${STUDIO_VERSION}/${filename}`;
+  link.download = filename;
+  link.title = installer.title;
+  link.hidden = false;
+}
 const symbols = ICONS;
 const icon = (n) => symbols[n] || "";
 for (const el of document.querySelectorAll("[data-icon]")) {
@@ -1518,7 +1533,24 @@ for (const id of ["file", "adjusted", "encoded"])
     request();
     if (tab === "Output") panel();
   };
+const saveOptions = by("saveOptions");
+const popovers = typeof saveOptions.hidePopover === "function";
+const menuOpen = () =>
+  popovers ? saveOptions.matches(":popover-open") : !saveOptions.hidden;
+function closeMenu() {
+  if (popovers) saveOptions.hidePopover();
+  else saveOptions.hidden = true;
+}
+// Qt 6.4 and 6.5 predate the HTML popover API.
+if (!popovers) {
+  saveOptions.hidden = true;
+  Object.assign(saveOptions.style, { position: "fixed", zIndex: 20 });
+  document.addEventListener("pointerdown", (event) => {
+    if (!event.target.closest("#saveMenu, #saveOptions")) closeMenu();
+  });
+}
 by("saveMenu").onclick = () => {
+  if (!popovers) saveOptions.hidden = !saveOptions.hidden;
   const rect = by("saveMenu").getBoundingClientRect();
   Object.assign(by("saveOptions").style, {
     right: innerWidth - rect.right + "px",
@@ -1532,7 +1564,7 @@ for (const [id, action] of Object.entries({
   saveHelp: () => by("help").click(),
 }))
   by(id).onclick = () => {
-    by("saveOptions").hidePopover();
+    closeMenu();
     action();
   };
 function hdrPanel() {
@@ -1816,17 +1848,13 @@ for (const [key, action] of [
   ["Delete", "Remove selected"],
   ["⌘Z / ⇧⌘Z", "Undo / redo"],
 ]) {
-  element(by("keys"), "kbd", "", key);
+  element(by("keys"), "kbd", "", shortcuts(key));
   element(by("keys"), "span", "", action);
 }
 let clipboard;
 window.onkeydown = (e) => {
-  if (
-    e.defaultPrevented ||
-    by("info").open ||
-    by("storage").open ||
-    by("saveOptions").matches(":popover-open")
-  )
+  if (!popovers && e.key === "Escape" && menuOpen()) return closeMenu();
+  if (e.defaultPrevented || by("info").open || by("storage").open || menuOpen())
     return;
   const k = e.key.toLowerCase(),
     cmd = e.metaKey || e.ctrlKey;
