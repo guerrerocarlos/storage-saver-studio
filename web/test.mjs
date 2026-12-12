@@ -4,6 +4,36 @@ import { readFileSync, writeFileSync } from "node:fs";
 import assert from "node:assert/strict";
 import { unzipSync, strFromU8 } from "fflate";
 import exif from "piexifjs";
+import { toneCurve } from "./tone.js";
+
+// Same normalized anchors and reference values as the Swift tests.
+const anchors = [
+  [0, 0],
+  [0.5, 0.75],
+  [1, 1],
+];
+const smooth = toneCurve(anchors);
+assert.equal(smooth(0.25), 0.453125);
+assert.equal(smooth(0.75), 0.921875);
+assert.equal(toneCurve(anchors, false)(0.25), 0.375);
+const turns = [
+  [0, 0.1],
+  [0.0001, 0.85],
+  [0.25, 0.2],
+  [0.5, 0.2],
+  [0.99, 0.9],
+  [1, 0.8],
+];
+const spline = toneCurve(turns);
+for (const [i, [x, y]] of turns.entries()) {
+  assert.equal(spline(x), y);
+  if (!i) continue;
+  const [a, b] = turns[i - 1];
+  for (let j = 0; j < 100; j++) {
+    const value = spline(a + ((x - a) * j) / 100);
+    assert(value >= Math.min(b, y) - 1e-12 && value <= Math.max(b, y) + 1e-12);
+  }
+}
 
 // Tiny uncompressed Bayer test chart. All offsets are local to this fixture.
 function dng() {
@@ -221,6 +251,7 @@ try {
   await page.selectOption("#quality", "40");
   await panelButton("Curves").click();
   await idle();
+  assert.equal(await page.locator("#range-influence").count(), 0);
   const chart = await page.locator("#curve").boundingBox();
   const x = chart.x + chart.width * 0.5,
     y = chart.y + chart.height * 0.27;
@@ -521,12 +552,10 @@ try {
   const recipe = names.find(
     (n) => n.startsWith("orientation") && n.endsWith("json"),
   );
-  assert.deepEqual(JSON.parse(strFromU8(zip[recipe])).edit.crop, [
-    0,
-    (1 - 2 / 3) / 2,
-    1,
-    2 / 3,
-  ]);
+  const saved = JSON.parse(strFromU8(zip[recipe]));
+  assert.equal(saved.edit.smoothCurve, true);
+  assert(!("influence" in saved.edit));
+  assert.deepEqual(saved.edit.crop, [0, (1 - 2 / 3) / 2, 1, 2 / 3]);
   await page.setInputFiles("#picker", {
     name: "settings.json",
     mimeType: "application/json",
@@ -566,6 +595,73 @@ try {
   await page.reload();
   await wait();
   assert.equal(await page.locator("#photos button").count(), 7);
+  // A legacy three-point recipe maps 64 to 96 linearly. Move its middle
+  // point up and back to switch to the new spline at identical coordinates.
+  const gray = await page.evaluate(() => {
+    const canvas = document.createElement("canvas");
+    canvas.width = canvas.height = 64;
+    const ctx = canvas.getContext("2d");
+    ctx.fillStyle = "#404040";
+    ctx.fillRect(0, 0, 64, 64);
+    return canvas.toDataURL().split(",")[1];
+  });
+  await page.setInputFiles("#picker", {
+    name: "gray.png",
+    mimeType: "image/png",
+    buffer: Buffer.from(gray, "base64"),
+  });
+  await idle();
+  assert.equal(await pixel(), 64);
+  const legacy = structuredClone(saved);
+  delete legacy.edit.smoothCurve;
+  Object.assign(legacy.edit, {
+    influence: 1,
+    points: [
+      [0, 0],
+      [128, 192],
+      [255, 255],
+    ],
+    crop: [0, 0, 1, 1],
+    enabled: false,
+    curves: true,
+  });
+  await page.setInputFiles("#picker", {
+    name: "legacy.json",
+    mimeType: "application/json",
+    buffer: Buffer.from(JSON.stringify(legacy)),
+  });
+  await page.waitForFunction(
+    () => document.querySelector("#toast").textContent === "Settings applied",
+  );
+  await idle();
+  assert.equal(await pixel(), 96);
+  await panelButton("Curves").click();
+  const graph = await page.locator("#curve").boundingBox();
+  await page.mouse.click(
+    graph.x + 38 + ((graph.width - 48) * 128) / 255,
+    graph.y + 8 + (graph.height - 44) * (1 - 192 / 255),
+  );
+  await idle();
+  assert.equal(await pixel(), 96);
+  await page.keyboard.press("ArrowUp");
+  await page.keyboard.press("ArrowDown");
+  await idle();
+  assert.equal(await pixel(), 116);
+  const exported = await download();
+  assert.equal(
+    await page.evaluate(async (b64) => {
+      const img = await createImageBitmap(
+        new Blob([Uint8Array.from(atob(b64), (c) => c.charCodeAt(0))]),
+      );
+      const ctx = new OffscreenCanvas(64, 64).getContext("2d");
+      ctx.drawImage(img, 0, 0);
+      return ctx.getImageData(32, 32, 1, 1).data[0];
+    }, exported.data.toString("base64")),
+    116,
+  );
+  console.log(
+    "Legacy straight segments, smooth edits and matching PNG pixels verified",
+  );
   // Intercept a localhost navigation to exercise OPFS without a server.
   const hosted = await browser.newPage();
   hosted.setDefaultTimeout(12000);

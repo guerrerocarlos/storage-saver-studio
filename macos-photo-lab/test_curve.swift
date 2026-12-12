@@ -21,19 +21,19 @@ import Foundation
             precondition(edits.handles.press(CGPoint(x:154,y:43),size:size,log:log)==added)
             precondition(edits.handles.press(CGPoint(x:150,y:110),size:size,log:log)==added)
             precondition(edits.handles.inputs.count==1)
-            edits.move(added,input:0.2,output:0.3,influence:1)
-            precondition(edits.rendered.valid && edits.rendered.inputs==base.inputs)
-            precondition(edits.rendered.outputs==[0,0.3,1])
-            edits.move(added,input:0.8,output:0.72,influence:0)
+            edits.move(added,input:0.2,output:0.3)
+            precondition(edits.rendered.valid && edits.rendered.inputs.contains(0.2))
+            precondition(edits.rendered.value(at:0.2)==0.3)
+            edits.move(added,input:0.8,output:0.72)
             precondition(edits.rendered.valid && edits.rendered.value(at:0.8)==0.72)
             precondition(edits.handles.press(CGPoint(x:0,y:100),size:size,log:log)==0)
             precondition(edits.rendered.valid && edits.rendered.outputs[0]==0.5)
-            edits.move(1,output:0.95,influence:1)
-            precondition(edits.handles.outputs[0]>0.5 && edits.base==base)
+            edits.move(1,output:0.95)
+            precondition(edits.handles.outputs[0]==0.5 && edits.base==base)
             edits.handles.remove(at:0);edits.handles.remove(at:0)
             precondition(edits.handles.inputs.isEmpty && edits.rendered==base)
         }
-        print("Empty starting graph, free movement across preset samples, user-only influence and exact restoration verified")
+        print("Empty starting graph, free movement across preset samples, independent handles and exact restoration verified")
         var curve=BezierCurve(x:[0,0.4,1],y:[0,0.5,1],handles:[[0.2,0.05,0.75,0.9],[0.1,0.55,0.8,0.95]])
         let original=curve
         precondition(curve.insert(at:0.23) != nil)
@@ -55,16 +55,26 @@ import Foundation
             maxBake=max(maxBake,abs(direct-curve.value(x)))
         }
         precondition(maxBake<0.001,"Baked direct points deviate excessively")
-        let values=[0.2,0.2,0.2,0.2,0.2,0.2,0.2,0.2,0.2]
-        let unchanged=NeighborInfluence.moveCurve(values,index:4,to:0.5,amount:0)
-        precondition(unchanged[3]==0.2 && unchanged[4]==0.5)
-        let spread=NeighborInfluence.moveCurve(values,index:4,to:0.5,amount:0.8)
-        precondition(spread[3]>spread[2] && spread[2]>spread[1] && spread[4]==0.5)
-        let down=NeighborInfluence.moveCurve(values,index:4,to:0,amount:1)
-        precondition(down.allSatisfy{(0...1).contains($0)} && down[3]<0.2)
-        print("Neighbor influence verified")
-        precondition(CurvePanelLayout.stackedLuminanceControls(width:400))
-        precondition(!CurvePanelLayout.stackedLuminanceControls(width:600))
+        let neutral=LuminanceKnots(inputs:[0,0.2,0.4,0.6,1],outputs:[0,0.2,0.4,0.6,1])
+        let edit=LuminanceEdits(base:neutral,handles:LuminanceKnots(inputs:[0.5],outputs:[0.75]))
+        let smooth=edit.rendered
+        precondition(smooth.valid && smooth.value(at:0.5)==0.75)
+        precondition(abs(smooth.value(at:0.25)-0.453125)<0.00025)
+        precondition(abs(smooth.value(at:0.75)-0.921875)<0.00025)
+        precondition(abs(edit.linearSamples.value(at:0.25)-0.375)<1e-12)
+        let extrema=LuminanceKnots(inputs:[0,0.0001,0.25,0.5,0.99,1],outputs:[0.1,0.85,0.2,0.2,0.9,0.8])
+        let soft=extrema.smoothed()
+        precondition(soft.valid)
+        for i in 1..<extrema.inputs.count {
+            let x=extrema.inputs[i-1],end=extrema.inputs[i]
+            let y=extrema.outputs[i-1],v=extrema.outputs[i]
+            precondition(soft.value(at:x)==y && soft.value(at:end)==v)
+            for j in 0..<100 {
+                let n=soft.value(at:x+(end-x)*Double(j)/100)
+                precondition(n>=min(y,v)-1e-12 && n<=max(y,v)+1e-12)
+            }
+        }
+        print("Smooth interpolation across identity samples, extrema, flat regions and shadows verified")
         precondition(CurvePanelLayout.horizontalTicks(luminance:false,width:340)==[0,3,6,9,12])
         precondition(CurvePanelLayout.horizontalTicks(luminance:false,width:500).count==13)
         precondition(CurvePanelLayout.horizontalTicks(luminance:true,width:340)==[0,1,2,3,4])

@@ -73,7 +73,7 @@ import Foundation
         }
         precondition(SliderTypedInput.value(8.2,for:"Median filter passes")==8)
         for (name,request) in [("RAW exposure",4.0),("Preserve highlights",1.5),
-                               ("Maximum adjustment",-0.1),("Neighbor influence",2),
+                               ("Maximum adjustment",-0.1),
                                ("Gain map downsample",129),("Gain map quality",101),
                                ("Target display peak",12000),("Gain map gamma",0),
                                ("Maximum headroom",0.5),("Blue CA scale",-1),

@@ -115,12 +115,11 @@ The native close, minimize and zoom/full-screen buttons share the top toolbar, w
    references and settings, not photos. Undo history and the export folder
    remain session-local.
 2. **Reset All** in the adjustments panel restores the identity tone/zero
-   RGB baseline, every adjustment, per-format output configurations, 4K/Q40
-   and zero neighbor influence. Current editing settings are remembered
+   RGB baseline, every adjustment, per-format output configurations and
+   4K/Q40. Current editing settings are remembered
    privately across restarts. There is no separate Save Settings toolbar;
    **Save** (⌘S) saves both the photo and its reusable settings.
-   Every slider's individual reset restores its true default only; resets
-   do not propagate to neighbors. The last selected slider has a background highlight without an outline;
+   Each slider resets independently to its default value. The last selected slider has a background highlight without an outline;
    hovering an adjustment row immediately selects it without changing its value (while a drag or scroll is active, the gesture keeps its initial target);
    dragging during that initial click adjusts it normally. The native thumb tracks each pointer event without entering a blocking mouse-down event loop, even for an already-selected slider; private preview drafts are coalesced to at most 60 Hz (including a deferred first callback), and the exact final value is committed once on mouse-up. The main observable settings, undo history, synchronized carousel edits and settings persistence are untouched during a photo-adjustment drag. The first draft switches the independently observed footer to adjustments without clearing the encoded raster or republishing the main model. Clickable controls use the pointing-hand cursor; resize and pan targets retain their dedicated cursors. Completed draft frames go directly to the AppKit viewer; only the active numeric readout and an independently observed scope (up to about 7 Hz) update. Encoding estimates and queued background carousel renders resume after release. If the exact final draft frame is already displayed it is reused instead of regenerated. Carousel settings snapshots wait for 200 ms of idle and unchanged preview/thumbnail views skip unnecessary updates.
    Scroll horizontally with a trackpad or mouse wheel, or hold Shift while scrolling vertically, to adjust the slider under the pointer. Away from a slider the gesture adjusts the last selected slider, except over the viewer and filmstrip. The native thumb accumulates precise deltas immediately, with the same isolated preview draft as a mouse drag. A gesture commits its final value once at the end (or after 140 ms of inactivity); momentum does not change editing values. Up/Down
@@ -141,13 +140,11 @@ The native close, minimize and zoom/full-screen buttons share the top toolbar, w
    saving a preset; it clears only when all Edit values are at default.
    Curve marks persist across restarts and reset when loading/saving a preset or resetting settings. The grayscale chrome does not alter
    preview pixels; RGB graphs use neutral solid/dashed/dotted lines.
-3. Open the inline luminance graph to adjust **Neighbor influence**; the
-   control is visible only there, never in the RGB graph/sidebar. It spreads
-   luminance output changes across adjacent curve points only; every other
-   adjustment slider remains independent. Zero is independent; at higher settings the radius and
-   weight increase. RGB coefficients remain independent. The graph uses
-   direct values only; previous Bézier edits are baked to direct samples
-   on migration. Editing resets do not propagate.
+3. Click the luminance graph to add a point. The curve bends smoothly
+   through each point. Moving or resetting one handle leaves the others
+   in place. Older saved curves keep their original shape until the first
+   luminance edit. Legacy Bézier edits are baked to direct samples on
+   migration. RGB coefficients remain independent.
 4. A dedicated user-initiated native preview queue caches RAW development at up to
    1440 pixels and reuses styled pixels for encoder-only changes. The live viewer receives uncompressed adjusted SDR or extended-linear HDR pixels immediately, using the same native styling and HDR gain calculation as export. Scopes use the uncompressed SDR rendition while adjustments are active. A separate low-priority single-flight encoder waits for 180 ms of stable adjustments, then encodes and decodes the latest proxy using the actual JPEG or HEIC configuration. The encoded view shows genuine compression artifacts and HDR reconstruction; obsolete encodes/readbacks are discarded. The uncompressed Adjustments Preview remains available. Full-resolution exports still use the selected codec and all its settings. Applying a crop develops a fresh full-resolution RAW, samples the selected region at up to 1440 pixels, and caches that cropped sample for subsequent adjustments. Full export
    and preset compilation use independent lower-priority native engine instances
@@ -283,7 +280,10 @@ The **Edit** panel exposes distinct processing stages; values are not Luminar's 
   Double-click any handle to remove it. Removing the last one restores
   the starting curve. Both Linear and Shadow detail use the displayed scale.
   Hover and press Up/Down for fine steps or hold Shift for coarse steps.
-  Neighbor influence affects adjacent user-added luminance handles.
+  Shape-preserving cubic interpolation rounds the joins at each handle.
+  The identity profile uses only your handles and the endpoints. Learned
+  profiles retain their underlying tonal shape. The graph, preview, export
+  and saved recipe share the same sampled curve.
   RGB uses the 13 fixed regression features for each channel.
   Curves’ top-right Reset All restores the active baseline’s luminance curve and RGB matrix independently of Edit and HDR.
   Linear (default)/Shadow Detail scales and RGB channel/range filters remain.
@@ -321,7 +321,7 @@ verified with a live non-default transform and a 1920 × 1280 export at JPEG
 Q45/HEIC Q50; the tone/hue/detail/gain-map adjustments changed the preview,
 and both HEIC HDR variants decoded with positive HDR headroom. The editable
 luminance graph was opened in the native app. The current build verifies
-inline direct editing, neighbor falloff and migration of old Bézier settings,
+inline point editing, smooth interpolation and migration of old Bézier settings,
 actual encoded proxies for all five format variants, and selected-output
 export. Saved profile JSON and exact file bytes verified. The app disables macOS window restoration
 (most settings and last RAW are already saved independently).

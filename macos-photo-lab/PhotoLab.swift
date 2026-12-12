@@ -2394,7 +2394,6 @@ final class SliderNavigation:ObservableObject {
     @Published private(set) var adaptiveRanges=AdaptiveSliderRanges.load()
     var invalidTypedValue:((String)->Void)?
     var outputNames:[String]=[]
-    var graphInfluenceVisible=false
     var adjustmentsVisible=true
     var presentationActive=false
     var dragOwner:(()->UUID?)?
@@ -2409,7 +2408,7 @@ final class SliderNavigation:ObservableObject {
     private var monitor:Any?
     private let basic=["Exposure","Contrast","Highlights","Shadows","Saturation","Vibrance","Warmth offset","Tint offset"]
     private let expert=["RAW exposure","Preserve highlights","Maximum adjustment","Wavelet noise threshold","Median filter passes","Red CA scale","Blue CA scale","Hue saturation","Hue luminance","Hue rotation","Sharpen","Smoothing"]
-    var order:[String] {(adjustmentsVisible ? basic+expert:[])+outputNames+(graphInfluenceVisible ? ["Neighbor influence"]:[])}
+    var order:[String] {(adjustmentsVisible ? basic+expert:[])+outputNames}
     var selectedValue:Double? {selected.flatMap{entries[$0]?.get()}}
     func effectiveRange(_ name:String,baseline:ClosedRange<Double>,current:Double?=nil)->ClosedRange<Double> {
         adaptiveRanges.range(for:name,baseline:baseline,current:current.flatMap{SliderTypedInput.value($0,for:name)})
@@ -2869,7 +2868,6 @@ struct ContentView: View {
          .tint(UITheme.color("window.accent"))
          .accentColor(UITheme.color("window.accent"))
          .onChange(of:sidebarMode){_,_ in updateOutputNavigation()}
-         .onChange(of:curvesTab){_,_ in updateOutputNavigation()}
          .onChange(of:m.cropEditing){_,active in
              navigation.presentationActive=active || m.imageFullscreen
              if active {
@@ -2934,7 +2932,6 @@ struct ContentView: View {
         }
         if mode != .curves {
             navigation.graphHovering=false
-            navigation.graphInfluenceVisible=false
         }
         sidebarMode=mode
     }
@@ -3136,7 +3133,7 @@ struct ContentView: View {
     }
     func curvesPanel(_ learned:LearnedBaseline)->some View {
         let original=learned.forProfile(defaultProfile:m.advanced.isDefault)
-        return BaselineEditor(original:original,advanced:m.advanced,enabled:$m.advanced.areCurvesEnabled,tab:$curvesTab,logarithmic:$curvesLogarithmic,rgbChannel:$curvesRGBChannel,influence:Binding(get:{m.advanced.neighborInfluence ?? 0},set:{m.advanced.neighborInfluence=$0}),onApply:{updated in
+        return BaselineEditor(original:original,advanced:m.advanced,enabled:$m.advanced.areCurvesEnabled,tab:$curvesTab,logarithmic:$curvesLogarithmic,rgbChannel:$curvesRGBChannel,onApply:{updated in
             var next=m.advanced
             guard updated.activeProfile==next.activeProfile else{return}
             if next.isDefault {
@@ -3201,7 +3198,6 @@ struct ContentView: View {
     func updateOutputNavigation() {
         navigation.outputNames=outputControlNames
         navigation.adjustmentsVisible=sidebarMode == .edit
-        navigation.graphInfluenceVisible=sidebarMode == .curves && curvesTab==0
         navigation.repairSelection()
     }
     func qualityPicker(_ title:String,value:Binding<Double>)->some View {
@@ -3862,7 +3858,6 @@ struct BaselineEditor: View {
     let original: LearnedBaseline
     let onApply:(AdvancedSettings)->Void
     @EnvironmentObject var navigation:SliderNavigation
-    @Binding var influence:Double
     @Binding var enabled:Bool
     @Binding var tab:Int
     @Binding var logarithmic:Bool
@@ -3873,9 +3868,9 @@ struct BaselineEditor: View {
     @State private var hovering=false
     @State private var dragging=false
     struct PointID: Equatable,Hashable { let row:Int;let channel:Int }
-    init(original:LearnedBaseline,advanced:AdvancedSettings,enabled:Binding<Bool>,tab:Binding<Int>,logarithmic:Binding<Bool>,rgbChannel:Binding<Int>,influence:Binding<Double>,onApply:@escaping(AdvancedSettings)->Void) {
+    init(original:LearnedBaseline,advanced:AdvancedSettings,enabled:Binding<Bool>,tab:Binding<Int>,logarithmic:Binding<Bool>,rgbChannel:Binding<Int>,onApply:@escaping(AdvancedSettings)->Void) {
         self.original=original
-        self.onApply=onApply;_influence=influence;_enabled=enabled;_tab=tab;_logarithmic=logarithmic;_rgbChannel=rgbChannel
+        self.onApply=onApply;_enabled=enabled;_tab=tab;_logarithmic=logarithmic;_rgbChannel=rgbChannel
         var a=advanced
         a.toneIn=a.activeToneIn ?? original.toneIn
         a.toneOut=a.activeToneOut ?? original.toneOut
@@ -3883,7 +3878,8 @@ struct BaselineEditor: View {
         a.toneBezier=nil
         // Ignore stale metadata if a legacy recipe replaced only the samples.
         let samples=LuminanceKnots(inputs:a.toneIn!,outputs:a.toneOut!)
-        if let edits=advanced.activeToneEdits,edits.valid,edits.rendered==samples {
+        if let edits=advanced.activeToneEdits,edits.valid,
+           edits.rendered==samples || edits.linearSamples==samples {
             a.toneEdits=edits
         } else {a.toneEdits=nil}
         _draft=State(initialValue:a)
@@ -3944,7 +3940,7 @@ struct BaselineEditor: View {
         if tab==0 {
             var values=luminance
             guard let index=values.handles.press(location,size:size,log:logarithmic) else{return}
-            applyLuminance(values)
+            if values.handles != handles {applyLuminance(values)}
             selected=PointID(row:index,channel:0)
         } else {selected=nearest(location,size)}
         dragging=true;hovering=true;navigation.graphHovering=true
@@ -3962,7 +3958,7 @@ struct BaselineEditor: View {
         let x=max(0,min(1,Double(location.x/size.width))),y=max(0,min(1,Double(1-location.y/size.height)))
         if tab==0 {
             var edits=luminance
-            edits.move(id.row,input:unscaleX(x),output:y,influence:influence)
+            edits.move(id.row,input:unscaleX(x),output:y)
             applyLuminance(edits)
         } else {
             draft.coefficients![id.row][id.channel]=max(-10,min(10,(2*y-1)*rgbRange))
@@ -3972,7 +3968,7 @@ struct BaselineEditor: View {
         guard hovering,let id=activeSelection else{return}
         if tab==0 {
             var edits=luminance
-            edits.move(id.row,output:handles.outputs[id.row]+amount*0.0025,influence:influence)
+            edits.move(id.row,output:handles.outputs[id.row]+amount*0.0025)
             applyLuminance(edits)
         }
         else { draft.coefficients![id.row][id.channel]=max(-10,min(10,draft.coefficients![id.row][id.channel]+amount*rgbRange/250)) }
@@ -4005,10 +4001,6 @@ struct BaselineEditor: View {
              .help("Restore the original luminance curve and all RGB coefficients for the active baseline.")
         }.frame(height:ScopePanelLayout.headerHeight)
     }
-    private var influenceSlider:some View {
-        Knob(title:"Neighbor influence",value:$influence,range:0...1)
-
-    }
     private var inputScalePicker:some View {
         Picker("Input scale",selection:$logarithmic){
             Text("Shadow detail").tag(true);Text("Linear").tag(false)
@@ -4018,25 +4010,10 @@ struct BaselineEditor: View {
         Text("OUTPUT LUMINANCE").font(.caption2.weight(.semibold)).foregroundStyle(UITheme.color("text.secondary"))
             .lineLimit(1).fixedSize(horizontal:true,vertical:false)
     }
-    private func luminanceControls(width:CGFloat)->some View {
-        Group {
-            if CurvePanelLayout.stackedLuminanceControls(width:width) {
-                VStack(alignment:.leading,spacing:3) {
-                    HStack(spacing:6) {
-                        outputAxisTitle
-                        Spacer(minLength:4)
-                        inputScalePicker
-                    }
-                    influenceSlider.frame(maxWidth:.infinity)
-                }
-            } else {
-                HStack(spacing:8) {
-                    outputAxisTitle
-                    Spacer(minLength:4)
-                    influenceSlider.frame(minWidth:225,maxWidth:330)
-                    inputScalePicker
-                }
-            }
+    private var luminanceControls:some View {
+        ViewThatFits(in:.horizontal) {
+            HStack(spacing:6) {outputAxisTitle;Spacer(minLength:4);inputScalePicker}
+            VStack(alignment:.leading,spacing:3) {outputAxisTitle;inputScalePicker}
         }
     }
     private var rgbControls:some View {
@@ -4116,20 +4093,36 @@ struct BaselineEditor: View {
             .frame(maxWidth:.infinity,alignment:.trailing)
     }
     var body: some View {
-        GeometryReader {geo in
-            let width=max(0,geo.size.width-20)
-            VStack(alignment:.leading,spacing:6) {
-                header
-                if tab==0 {luminanceControls(width:width)}
-                else {rgbControls}
-                graphWithAxes
-                pointReadout
-                editingHint
-            }.padding(10).frame(maxWidth:.infinity,maxHeight:.infinity)
-        }
+        VStack(alignment:.leading,spacing:6) {
+            header
+            if tab==0 {luminanceControls}
+            else {rgbControls}
+            graphWithAxes
+            pointReadout
+            editingHint
+        }.padding(10).frame(maxWidth:.infinity,maxHeight:.infinity)
          .onChange(of:tab){_,_ in selected=nil;dragging=false;hovering=false;navigation.graphHovering=false}
          .onChange(of:draft){_,v in if valid {onApply(v)}}
          .onDisappear{navigation.graphHovering=false}
+    }
+    private func tonePath(_ inputs:[Double],_ outputs:[Double],_ size:CGSize)->Path {
+        var line=Path()
+        for i in inputs.indices {
+            let x=scaleX(inputs[i])*size.width
+            let p=CGPoint(x:x,y:(1-outputs[i])*size.height)
+            if i==0 {line.move(to:p);continue}
+            // A straight segment in the renderer bends on the shadow axis.
+            if logarithmic && size.width>0 {
+                let start=scaleX(inputs[i-1])*size.width
+                for u in stride(from:start+1,to:x,by:1) {
+                    let t=(unscaleX(u/size.width)-inputs[i-1])/(inputs[i]-inputs[i-1])
+                    let y=outputs[i-1]+t*(outputs[i]-outputs[i-1])
+                    line.addLine(to:CGPoint(x:u,y:(1-y)*size.height))
+                }
+            }
+            line.addLine(to:p)
+        }
+        return line
     }
     var chart:some View {
         GeometryReader { geo in
@@ -4150,11 +4143,7 @@ struct BaselineEditor: View {
                     }
                     let groups=tab==0 ? [0] : (rgbChannel == -1 ? [0,1,2] : [rgbChannel])
                     if tab==0 {
-                        var reference=Path()
-                        for i in original.toneIn.indices {
-                            let p=CGPoint(x:scaleX(original.toneIn[i])*sz.width,y:(1-original.toneOut[i])*sz.height)
-                            if i==0{reference.move(to:p)}else{reference.addLine(to:p)}
-                        }
+                        let reference=tonePath(original.toneIn,original.toneOut,sz)
                         ctx.stroke(reference,with:.color(gridColor.opacity(0.7)),style:StrokeStyle(lineWidth:1.2,dash:[4,4]))
                     }
                     for ch in groups {
@@ -4163,10 +4152,7 @@ struct BaselineEditor: View {
                         var line=Path()
                         if tab==0 {
                             // Draw all samples, but mark only explicit handles.
-                            for (i,x) in draft.toneIn!.enumerated() {
-                                let p=CGPoint(x:scaleX(x)*sz.width,y:(1-draft.toneOut![i])*sz.height)
-                                if i==0{line.move(to:p)}else{line.addLine(to:p)}
-                            }
+                            line=tonePath(draft.toneIn!,draft.toneOut!,sz)
                         } else {
                             for (i,id) in points.enumerated() {
                                 let p=point(id,sz)

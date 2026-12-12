@@ -1,3 +1,4 @@
+import { toneCurve } from "./tone.js";
 import { matrix as neutralMatrix } from "./options.js";
 
 let rgb = false,
@@ -28,11 +29,12 @@ const fmt = (n) => Number(n.toFixed(4));
 export function curveEditor(
   area,
   edit,
-  { patch, update, remember, drag, slider, toggle, element, panel },
+  { patch, update, remember, drag, toggle, element, panel },
 ) {
   const points = structuredClone(edit.points),
     matrix = structuredClone(edit.matrix);
-  let influence = edit.influence;
+  let smooth = edit.smoothCurve;
+  let tone = toneCurve(points, smooth);
   const heading = element(area, "div", "heading");
   function segments(parent, items, value, select) {
     const bar = element(parent, "div", "segments");
@@ -63,6 +65,7 @@ export function curveEditor(
         [0, 0],
         [255, 255],
       ],
+      smoothCurve: true,
       matrix: neutralMatrix(),
     });
   const options = element(area, "div", "");
@@ -94,10 +97,6 @@ export function curveEditor(
       log,
       (v) => (log = v),
     );
-    slider(options, "influence", influence, 0, 1, 0.01, (v) => {
-      influence = v;
-      patch({ influence: v });
-    });
   }
   const box = element(area, "div", "");
   box.id = "curveBox";
@@ -121,8 +120,7 @@ export function curveEditor(
       ? "Hover + ↑↓ · Shift for coarse steps"
       : "Click to add · Drag to move · Double-click to remove · ↑↓",
   );
-  let dragStart = null,
-    chosen = null,
+  let chosen = null,
     tracking = false,
     w,
     h;
@@ -196,7 +194,19 @@ export function curveEditor(
       c.setLineDash(ch === 1 ? [6, 3] : ch === 2 ? [2, 3] : []);
       c.lineWidth = 1.8;
       c.beginPath();
-      for (const a of dots) c.lineTo(a.x, a.y);
+      if (rgb) {
+        for (const a of dots) c.lineTo(a.x, a.y);
+      } else {
+        // Sample in display space for Shadow detail, including every handle
+        // even when two of them fall in the same screen pixel.
+        for (const [i, a] of dots.entries()) {
+          if (i) {
+            for (let x = Math.floor(dots[i - 1].x) + 1; x < a.x; x++)
+              c.lineTo(x, h * (1 - tone(255 * unscale(x / w)) / 255));
+          }
+          c.lineTo(a.x, a.y);
+        }
+      }
       c.stroke();
       c.setLineDash([]);
       for (const a of dots) {
@@ -243,10 +253,14 @@ export function curveEditor(
     };
   }
   function commit() {
+    if (!rgb) {
+      smooth = true;
+      tone = toneCurve(points, smooth);
+    }
     patch(
       rgb
         ? { matrix: structuredClone(matrix) }
-        : { points: structuredClone(points) },
+        : { points: structuredClone(points), smoothCurve: smooth },
     );
     paint();
   }
@@ -260,22 +274,7 @@ export function curveEditor(
           points[i - 1][0] + 1e-8,
           points[i + 1][0] - 1e-8,
         );
-      const base = dragStart ?? points;
-      const value = clamp(Math.round(y), 0, 255),
-        delta = value - base[i][1];
-      points[i][1] = value;
-      const radius = Math.ceil(influence * 6);
-      for (let j = 0; j < points.length; j++) {
-        const distance = Math.abs(i - j);
-        if (distance && distance <= radius)
-          points[j][1] = clamp(
-            Math.round(
-              base[j][1] + delta * influence * (1 - distance / (radius + 1)),
-            ),
-            0,
-            255,
-          );
-      }
+      points[i][1] = clamp(Math.round(y), 0, 255);
     }
     commit();
   }
@@ -311,7 +310,6 @@ export function curveEditor(
       }
     }
     paint();
-    dragStart = structuredClone(points);
     drag(
       e,
       (ev) => {
@@ -324,7 +322,6 @@ export function curveEditor(
       },
       () => {
         tracking = false;
-        dragStart = null;
         canvas.onpointermove = hover;
       },
     );

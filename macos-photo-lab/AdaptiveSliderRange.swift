@@ -59,7 +59,7 @@ enum SliderTypedInput {
         }
         switch name {
         case "RAW exposure":guard (-2...3).contains(value) else{return nil}
-        case "Preserve highlights","Maximum adjustment","Neighbor influence":
+        case "Preserve highlights","Maximum adjustment":
             guard (0...1).contains(value) else{return nil}
         case "Gain map downsample":guard (1...128).contains(value) else{return nil}
         case "Gain map quality":guard (0...100).contains(value) else{return nil}
@@ -85,7 +85,7 @@ enum SliderTypedInput {
     static func invalidMessage(for name:String)->String {
         switch name {
         case "RAW exposure":return "RAW exposure must be between −2 and +3 EV (LibRaw)."
-        case "Preserve highlights","Maximum adjustment","Neighbor influence":return name+" must be between 0 and 1."
+        case "Preserve highlights","Maximum adjustment":return name+" must be between 0 and 1."
         case "Gain map downsample":return "Gain map downsample must be 1–128×."
         case "Gain map quality":return "Gain map quality must be 0–100."
         case "Target display peak":return "Target display peak must be 203–10,000 nits."

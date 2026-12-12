@@ -130,25 +130,81 @@ extension LuminanceKnots {
     }
 }
 
+extension LuminanceKnots {
+    /// Shape-preserving cubic Hermite interpolation (PCHIP). Match tone.js.
+    /// Bake ordinary samples so the graph, Metal, CPU and saved recipes all
+    /// use the same curve, including readers that understand only linear knots.
+    func smoothed()->Self {
+        guard inputs.count>2 else{return self}
+        let last=inputs.count-1
+        let h=(0..<last).map{inputs[$0+1]-inputs[$0]}
+        let d=(0..<last).map{(outputs[$0+1]-outputs[$0])/h[$0]}
+        func endpoint(_ a:Int,_ b:Int)->Double {
+            let slope=d[a]+h[a]/(h[a]+h[b])*(d[a]-d[b])
+            if slope*d[a]<=0 {return 0}
+            return abs(slope)>3*abs(d[a]) ? 3*d[a]:slope
+        }
+        var tangent=Array(repeating:0.0,count:last+1)
+        tangent[0]=endpoint(0,1)
+        tangent[last]=endpoint(last-1,last-2)
+        for i in 1..<last where d[i-1]*d[i]>0 {
+            let a=2*h[i]+h[i-1],b=h[i]+2*h[i-1]
+            tangent[i]=(a+b)/(a/d[i-1]+b/d[i])
+        }
+        var samples=Self(inputs:[],outputs:[])
+        for i in 0..<last {
+            samples.inputs.append(inputs[i]);samples.outputs.append(outputs[i])
+            let dy=outputs[i+1]-outputs[i]
+            let m=tangent[i]*h[i],n=tangent[i+1]*h[i]
+            let b=3*dy-2*m-n,a=m+n-2*dy
+            // Linear interpolation error <= max |f''| / (8 * steps²).
+            // Keep it under 1/4096, using a single segment for straight lines.
+            let curvature=max(abs(2*b),abs(6*a+2*b))
+            guard curvature.isFinite,curvature>1.0/512 else{continue}
+            let steps=Int(ceil(sqrt(curvature*512)))
+            for j in 1..<steps {
+                let t=Double(j)/Double(steps),x=inputs[i]+h[i]*t
+                guard x>samples.inputs.last!,x<inputs[i+1] else{continue}
+                samples.inputs.append(x)
+                samples.outputs.append(BezierCurve.clamp(outputs[i]+t*(m+t*(b+t*a))))
+            }
+        }
+        samples.inputs.append(inputs[last]);samples.outputs.append(outputs[last])
+        return samples
+    }
+}
+
 /// Preset and legacy samples define the starting image, never hit targets.
-/// Only the user's handles participate in selection, dragging and influence.
+/// Only the user's handles participate in selection and dragging.
 /// Store the starting curve so deleting the last handle restores it exactly.
 struct LuminanceEdits:Codable,Equatable {
     let base:LuminanceKnots
     var handles=LuminanceKnots(inputs:[],outputs:[])
     var valid:Bool {base.inputs.count>=2 && base.valid && handles.valid}
-    mutating func move(_ index:Int,input:Double?=nil,output:Double,influence:Double) {
+    mutating func move(_ index:Int,input:Double?=nil,output:Double) {
         guard handles.inputs.indices.contains(index) else{return}
         if let input=input {
             let lo=index==0 ? 0:handles.inputs[index-1]+1e-9
             let hi=index==handles.inputs.count-1 ? 1:handles.inputs[index+1]-1e-9
             handles.inputs[index]=max(lo,min(hi,input))
         }
-        handles.outputs=NeighborInfluence.moveCurve(handles.outputs,index:index,to:output,amount:influence)
+        handles.outputs[index]=BezierCurve.clamp(output)
+    }
+    var rendered:LuminanceKnots {
+        guard !handles.inputs.isEmpty else{return base}
+        // On an identity profile, hidden calibration samples must not anchor
+        // the spline. A learned profile still contributes its tonal shape.
+        if base.inputs==base.outputs {
+            var anchors=handles
+            if anchors.inputs.first!>0 {anchors.inputs.insert(0,at:0);anchors.outputs.insert(0,at:0)}
+            if anchors.inputs.last!<1 {anchors.inputs.append(1);anchors.outputs.append(1)}
+            return anchors.smoothed()
+        }
+        return linearSamples.smoothed()
     }
     /// Interpolate the offset from the starting curve between successive
     /// handles. The renderer still consumes ordinary, strictly ordered knots.
-    var rendered:LuminanceKnots {
+    var linearSamples:LuminanceKnots {
         guard !handles.inputs.isEmpty else{return base}
         var offsets=handles
         for i in offsets.inputs.indices {
@@ -172,29 +228,6 @@ struct LuminanceEdits:Codable,Equatable {
     }
 }
 
-/// Neighbor influence is an editing gesture, never an extra rendering effect.
-/// Weight falls off with distance; zero leaves other controls untouched.
-enum NeighborInfluence {
-    static func weight(distance:Int, amount:Double)->Double {
-        let a=max(0,min(1,amount))
-        guard a>0,distance>0 else{return 0}
-        let radius=max(1,Int(ceil(a*6)))
-        guard distance<=radius else{return 0}
-        return a*(1-Double(distance)/Double(radius+1))
-    }
-    static func moveCurve(_ values:[Double],index:Int,to:Double,amount:Double)->[Double] {
-        guard values.indices.contains(index) else{return values}
-        var result=values
-        let value=max(0,min(1,to)),delta=value-values[index]
-        result[index]=value
-        for i in values.indices where i != index {
-            let w=weight(distance:abs(i-index),amount:amount)
-            result[i]=max(0,min(1,values[i]+delta*w))
-        }
-        return result
-    }
-}
-
 struct LearnedBaseline: Decodable, Identifiable {
     var id:String { "baseline" }
     let toneIn:[Double],toneOut:[Double],coefficients:[[Double]]
@@ -213,9 +246,8 @@ struct LearnedBaseline: Decodable, Identifiable {
 
 
 // Layout policy is independent of the editable graph state. Narrow panels
-// stack controls and label fewer RGB features without changing graph geometry.
+// label fewer RGB features without changing graph geometry.
 enum CurvePanelLayout {
-    static func stackedLuminanceControls(width:Double)->Bool {width<570}
     static func horizontalTicks(luminance:Bool,width:Double)->[Int] {
         if luminance {return Array(0...4)}
         return width>=430 ? Array(0...12):[0,3,6,9,12]

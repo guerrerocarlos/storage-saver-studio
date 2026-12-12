@@ -43,7 +43,7 @@ const defaults = () => ({
   ranges: true,
   sectors: Array.from({ length: 12 }, () => [0, 0, 0]),
   curves: true,
-  influence: 0,
+  smoothCurve: true,
   matrix: matrix(),
   points: [
     [0, 0],
@@ -677,7 +677,7 @@ function clearSession() {
 function applyRecipe(data) {
   const e = data.edit && {
     ...development,
-    influence: 0,
+    smoothCurve: false,
     matrix: matrix(),
     ...data.edit,
   };
@@ -741,11 +741,9 @@ function applyRecipe(data) {
         Array.isArray(row) &&
         row.length === 3 &&
         row.every((v) => Number.isFinite(v) && Math.abs(v) <= 10),
-    ) ||
-    e.influence < 0 ||
-    e.influence > 1
+    )
   )
-    throw Error("Invalid RGB curve or influence");
+    throw Error("Invalid RGB curve");
   clean.matrix = e.matrix;
   clean.sectors = e.sectors;
   if (Math.abs(e.exposure) > 5 || e.smooth < 0 || e.sharpen < 0)
@@ -991,7 +989,6 @@ function slider(parent, key, value, low, high, step, fn, save = true) {
     hdrControls.find((item) => item[0] === key)?.[1] ||
     {
       rawEV: "RAW EV",
-      influence: "Neighbor influence",
       warmth: "Warmth offset",
       tint: "Tint offset",
     }[key] ||
@@ -1134,7 +1131,7 @@ function panel() {
   const e = active.edit;
   if (tab === "Edit") {
     heading("Adjustments", () => {
-      const { turn, crop, points, curves, matrix, influence, ...clean } =
+      const { turn, crop, points, curves, matrix, smoothCurve, ...clean } =
         defaults();
       update(clean);
     });
@@ -1212,7 +1209,6 @@ function panel() {
       update,
       remember,
       drag,
-      slider,
       toggle,
       element,
       panel,
@@ -1465,7 +1461,7 @@ function toolbar() {
       : "Output fit box";
   }
   const e = active?.edit;
-  const { turn, crop, points, curves, matrix, influence, ...neutral } =
+  const { turn, crop, points, curves, matrix, smoothCurve, ...neutral } =
     defaults();
   const modified = {
     HDR: isHDR(type),
@@ -1998,7 +1994,10 @@ async function start() {
       remembering = by("remember").checked = true;
       status.textContent = "Saved in this browser";
       photos = state.photos;
-      for (const p of photos) p.edit = { ...defaults(), ...p.edit };
+      for (const p of photos) {
+        p.edit = { ...defaults(), smoothCurve: false, ...p.edit };
+        delete p.edit.influence;
+      }
       outputProfiles = state.outputProfiles || {};
       for (const p of photos) sequence = Math.max(sequence, p.source);
       selected = new Set(photos.filter((_, i) => state.selected[i]));

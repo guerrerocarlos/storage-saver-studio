@@ -1,3 +1,4 @@
+import { toneCurve } from "./tone.js";
 import { scope } from "./scope.js";
 import {
   creative,
@@ -152,15 +153,6 @@ async function sample(job, edge) {
     src.close();
   }
 }
-function toneTable(points) {
-  let j = 1;
-  return Uint8ClampedArray.from({ length: 256 }, (_, x) => {
-    while (x > points[j][0]) j++;
-    let [a, b] = points[j - 1],
-      [c, d] = points[j];
-    return b + ((x - a) * (d - b)) / (c - a);
-  });
-}
 async function adjust(c, e, draft) {
   const { width: w, height: h } = c.canvas;
   const detail = e.enabled && e.detail ? e.sharpen - e.smooth : 0;
@@ -169,7 +161,8 @@ async function adjust(c, e, draft) {
     p = pixels.data;
   const backend = await creative(p, e, draft);
   if (curves) {
-    const lut = toneTable(e.points);
+    const tone = toneCurve(e.points, e.smoothCurve);
+    const lut = Uint8ClampedArray.from({ length: 256 }, (_, x) => tone(x));
     for (let i = 0; i < p.length; i += 4) {
       const l = Math.round(
           0.2126 * p[i] + 0.7152 * p[i + 1] + 0.0722 * p[i + 2],

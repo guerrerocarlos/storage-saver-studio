@@ -44,7 +44,6 @@ enum AdjustmentHelp {
         "Hue rotation":"Rotates the selected hue sector around the OKLab chroma plane in degrees. Adjacent ranges blend smoothly; neutral colors are protected.",
         "Sharpen":"Adds a local high-frequency detail signal to edges. Higher values increase perceived sharpness but can amplify noise or halos.",
         "Smoothing":"Subtracts local high-frequency detail, softening fine texture and noise. The net detail strength is Sharpen minus Smoothing.",
-        "Neighbor influence":"Distributes a luminance curve point's movement to adjacent knots. 0 moves only the selected point; larger values spread the change. RGB points and other sliders are independent."
     ]
     static func text(_ title:String)->String {descriptions[title] ?? title}
 }
@@ -212,7 +211,6 @@ struct AdvancedSettings: Codable, Equatable {
     var heicLossless:Bool?=nil,jpegOptimize:Bool?=nil,jpegProgressive:Bool?=nil
     var minContentBoost:Double?=nil,maxContentBoost:Double?=nil
     var customWidth:Int?=nil,customHeight:Int?=nil
-    var neighborInfluence:Double?=nil
     var crop:CropSettings?=nil
     var cropSelection:CropSettings {(crop ?? .identity).sanitized}
     var outputFormat:String?=nil
@@ -274,7 +272,7 @@ struct AdvancedSettings: Codable, Equatable {
         return strength
     }
     static var defaults:AdvancedSettings {
-        var a=AdvancedSettings();a.baselineProfile="default";a.neighborInfluence=0;a.outputFormat="jpeg_hdr";a.syncFavorites(hdrStrength:1);return a
+        var a=AdvancedSettings();a.baselineProfile="default";a.outputFormat="jpeg_hdr";a.syncFavorites(hdrStrength:1);return a
     }
     mutating func migrateCurves() {
         if let x=toneIn,let y=toneOut,let b=toneBezier,b.count==x.count-1,x.count==y.count,x.count>=2 {
@@ -289,8 +287,7 @@ struct AdvancedSettings: Codable, Equatable {
     }
     func curvesMatch(_ other:AdvancedSettings)->Bool {
         areCurvesEnabled==other.areCurvesEnabled && activeProfile==other.activeProfile && activeToneIn==other.activeToneIn && activeToneOut==other.activeToneOut &&
-        activeCoefficients==other.activeCoefficients && activeBezier==other.activeBezier && activeToneEdits==other.activeToneEdits &&
-        (neighborInfluence ?? 0)==(other.neighborInfluence ?? 0)
+        activeCoefficients==other.activeCoefficients && activeBezier==other.activeBezier && activeToneEdits==other.activeToneEdits
     }
     func editMatches(_ o:AdvancedSettings)->Bool {
         areAdjustmentsEnabled==o.areAdjustmentsEnabled && AdjustmentSection.allCases.allSatisfy{sectionEnabled($0)==o.sectionEnabled($0)} &&
@@ -308,7 +305,7 @@ struct AdvancedSettings: Codable, Equatable {
     }
     /// Comparisons of rendered outputs ignore inactive format presets.
     var renderIdentity:AdvancedSettings {
-        var a=self;a.toneEdits=nil;a.defaultToneEdits=nil;a.formatFavorites=nil;a.outputFavorites=nil;a.outputSlot=nil;a.neighborInfluence=nil
+        var a=self;a.toneEdits=nil;a.defaultToneEdits=nil;a.formatFavorites=nil;a.outputFavorites=nil;a.outputSlot=nil
         a.crop=cropSelection.isIdentity ? nil:cropSelection
         a.areCurvesEnabled=areCurvesEnabled
         a.areAdjustmentsEnabled=areAdjustmentsEnabled
@@ -393,7 +390,6 @@ extension AdvancedSettings {
                 toneEdits=after.toneEdits;toneIn=after.toneIn;toneOut=after.toneOut;coefficients=after.coefficients;toneBezier=after.toneBezier
             }
         }
-        copyChanged([\.neighborInfluence],from:before,to:after,into:&self)
         if before.cropSelection != after.cropSelection {crop=after.cropSelection.isIdentity ? nil:after.cropSelection}
         if before.outputFamily != after.outputFamily || (before.outputSelection != after.outputSelection && outputFamily != after.outputFamily) {
             syncFavorites(hdrStrength:hdrStrength)

@@ -7,7 +7,7 @@ import Foundation
                             "Highlight boost","Maximum headroom","RAW scene scale","Highlight threshold","Transition width",
                             "Target display peak","Gain map downsample","Gain map quality","Gain map gamma","RAW exposure",
                             "Preserve highlights","Maximum adjustment","Wavelet noise threshold","Median filter passes","Red CA scale","Blue CA scale",
-                            "Hue saturation","Hue luminance","Hue rotation","Sharpen","Smoothing","Neighbor influence"]
+                            "Hue saturation","Hue luminance","Hue rotation","Sharpen","Smoothing"]
         precondition(Set(visibleSliders)==Set(AdjustmentHelp.descriptions.keys))
         precondition(visibleSliders.allSatisfy{AdjustmentHelp.text($0).count>40})
         precondition(RAWDevelopmentChoices.whiteBalance.map(\.value)==["camera","auto","daylight"])
