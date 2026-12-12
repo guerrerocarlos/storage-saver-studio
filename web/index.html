@@ -1,0 +1,214 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'none'; script-src 'sha256-SCRIPT_HASH' 'unsafe-eval'; style-src 'unsafe-inline'; worker-src blob:; img-src blob: data:; connect-src 'none'"
+    />
+    <title>Storage Saver Studio</title>
+    <style>
+      /*STYLE*/
+    </style>
+  </head>
+  <body>
+    <header>
+      <strong
+        ><i data-icon="Aperture"></i> <span>Storage Saver Studio</span></strong
+      >
+      <button id="import" class="border">
+        <i data-icon="Plus"></i> Import
+      </button>
+      <div class="tools">
+        <button id="undo" title="Undo (⌘Z)" data-icon="Undo2"></button>
+        <button id="redo" title="Redo (⇧⌘Z)" data-icon="Redo2"></button>
+        <b></b>
+        <button id="crop" title="Crop and rotate (C)" data-icon="Crop"></button>
+        <button
+          id="compare"
+          title="Compare side by side (B)"
+          data-icon="Columns2"
+        ></button>
+        <button
+          id="eye"
+          title="Hold to see original (Space)"
+          data-icon="Eye"
+        ></button>
+      </div>
+      <div class="right">
+        <button
+          id="help"
+          title="Help and shortcuts"
+          data-icon="CircleHelp"
+        ></button>
+        <button id="export" class="primary">
+          <i data-icon="Download"></i><span>Export</span>
+        </button>
+      </div>
+    </header>
+    <main>
+      <section id="desk">
+        <div id="stage">
+          <div id="panes">
+            <div id="left" class="pane" hidden>
+              <canvas></canvas><label>Original</label>
+            </div>
+            <div class="pane" id="live">
+              <img id="placeholder" hidden alt="" />
+              <canvas></canvas><label hidden>Edited</label>
+            </div>
+          </div>
+          <div id="cropbox" hidden>
+            <div></div>
+            <em data-corner="nw"></em><em data-corner="ne"></em
+            ><em data-corner="sw"></em><em data-corner="se"></em>
+          </div>
+          <div id="empty" hidden>
+            <i data-icon="Images"></i>
+            <h2>Drop photos here</h2>
+            <p>RAW, JPEG, PNG or WebP</p>
+            <button id="browse" class="primary">Choose photos</button
+            ><button id="demo">Try sample photos</button>
+          </div>
+          <div id="toast" role="status" hidden></div>
+        </div>
+        <div id="bar">
+          <div id="file">
+            <strong id="name"></strong><small id="dimensions"></small>
+          </div>
+          <div id="zoom">
+            <button id="minus" title="Zoom out" data-icon="Minus"></button
+            ><button id="fit" title="Fit image (⌘1)">Fit</button
+            ><button id="plus" title="Zoom in" data-icon="Plus"></button>
+          </div>
+          <div class="right">
+            <button
+              id="prev"
+              title="Previous photo"
+              data-icon="ChevronLeft"
+            ></button
+            ><span id="position"></span
+            ><button
+              id="next"
+              title="Next photo"
+              data-icon="ChevronRight"
+            ></button
+            ><b></b
+            ><button
+              id="full"
+              title="Image only (F)"
+              data-icon="Maximize2"
+            ></button>
+          </div>
+        </div>
+        <div id="cropbar" hidden>
+          <button id="turn" data-icon="RotateCw" title="Rotate 90°"></button>
+          <select id="ratio" aria-label="Aspect ratio">
+            <option value="0">Free crop</option>
+            <option value="-1">Original</option>
+            <option value="1">1 : 1</option>
+            <option value="1.5">3 : 2</option>
+            <option value="1.3333333333">4 : 3</option>
+            <option value="1.7777777778">16 : 9</option>
+            <option value="0.8">4 : 5</option>
+            <option value="0.5625">9 : 16</option>
+          </select>
+          <button id="clearCrop">Reset</button><span id="cropSize"></span>
+          <button id="cancel">Cancel</button
+          ><button class="primary" id="apply">Apply</button>
+        </div>
+        <div id="strip">
+          <button id="add" title="Import more photos" data-icon="Plus"></button>
+          <div id="photos"></div>
+        </div>
+      </section>
+      <aside>
+        <div id="meter">
+          <select aria-label="Scope" id="scope">
+            <option>Histogram</option>
+            <option>Luma waveform</option>
+            <option>RGB parade</option>
+            <option>Vectorscope</option>
+            <option>None</option></select
+          ><span id="srgb">sRGB</span>
+        </div>
+        <canvas id="graph" width="600" height="192"></canvas>
+        <nav>
+          <button data-tab="Edit">
+            <i data-icon="SlidersHorizontal"></i>Edit</button
+          ><button data-tab="Curves">
+            <i data-icon="ChartSpline"></i>Curves</button
+          ><button data-tab="Output">
+            <i data-icon="Settings2"></i>Output
+          </button>
+        </nav>
+        <div id="panel"></div>
+        <div id="summary">
+          <button id="settings">
+            <span
+              ><i data-icon="FileImage"></i><strong id="format"></strong></span
+            ><i data-icon="ChevronRight"></i>
+          </button>
+          <div id="sizes">
+            <span id="sourceSize"></span><i data-icon="ArrowRight"></i
+            ><strong id="estimate"></strong><span id="savings"></span>
+          </div>
+        </div>
+      </aside>
+    </main>
+    <input
+      id="refPicker"
+      type="file"
+      hidden
+      accept="image/*,.dng,.cr2,.cr3,.nef,.arw"
+    />
+    <input
+      id="picker"
+      type="file"
+      multiple
+      hidden
+      accept="image/*,.dng,.cr2,.cr3,.arw,.nef,.raf,.orf,.rw2,.pef,.srw,.raw,.nrw,.3fr,.iiq,.json"
+    />
+    <dialog id="info">
+      <button id="closeHelp" title="Close" data-icon="X"></button>
+      <h2>Storage Saver Studio</h2>
+      <p>
+        Photos stay on this device. Drop files anywhere or use Import. Your
+        first import replaces the samples. Edits last until you close or reload
+        the page. Export before leaving.
+      </p>
+      <p>
+        Output is SDR in sRGB. HDR sources lose their gain maps. JPEGs can
+        retain selected EXIF including GPS. Other exports omit source metadata.
+        Use Output to include a reusable web settings file, then drop that JSON
+        onto a selected photo to apply it.
+      </p>
+      <p>
+        Use Attach reference in Edit or Option-drop one image on the viewer.
+        Press B for side-by-side comparison or hold Control-Space for a quick
+        look. References are display-only.
+      </p>
+      <h3>Shortcuts</h3>
+      <div id="keys"></div>
+      <p>
+        Use Control instead of Command on Windows and Linux. Shift-click to
+        select a range, Command-click to toggle photos. Double-click a slider to
+        reset it.
+      </p>
+      <details>
+        <summary>Credits and licenses</summary>
+        <p>
+          Sample landscapes from Unsplash. RAW development by LibRaw via
+          libraw-wasm-nothread. LibRaw 0.22.1 (CDDL 1.0) source at
+          https://github.com/LibRaw/LibRaw/tree/0.22.1. Build scripts at
+          https://github.com/garbarok/libraw-wasm-nothread. Icons by Lucide.
+        </p>
+        <pre><!--LICENSES--></pre>
+      </details>
+    </dialog>
+    <script>
+      /*SCRIPT*/
+    </script>
+  </body>
+</html>

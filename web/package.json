@@ -1,0 +1,21 @@
+{
+  "name": "storage-saver-studio-web",
+  "scripts": {
+    "build": "node build.mjs",
+    "test": "npm run build && node test.mjs",
+    "format": "prettier --write *.js *.mjs *.html *.css"
+  },
+  "type": "module",
+  "dependencies": {
+    "fflate": "0.8.4",
+    "libraw-wasm-nothread": "1.6.0-nothread.1",
+    "lucide": "1.91.0",
+    "piexifjs": "1.0.6"
+  },
+  "devDependencies": {
+    "esbuild": "0.28.2",
+    "playwright": "1.66.0",
+    "prettier": "3.10.2"
+  },
+  "private": true
+}

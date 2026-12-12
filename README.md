@@ -4,6 +4,10 @@ Native macOS RAW and JPEG editor, photo compressor and JPEG / HEIC HDR experimen
 
 **Sharing and metering:** Cmd+C / Cmd+V transfer photo settings as complete native clipboard data and compact JSON containing only changes from neutral defaults; Shift+Cmd+V merges only those changes; `sss-cli --meter RAW [target_fraction] [highlight_ceiling]` reports RAW exposure statistics without exporting. See [RAW brightness and CLI metering](macos-photo-lab/README.md#raw-brightness-and-cli-metering). A pipeline preset containing `"auto_exposure":{"raw":false,"creative":true,"target":0.2,"highlightCeiling":1.5}` meters the already-developed RAW once and applies per-photo creative EV; RAW development options (including Auto brightness) are independent and the receipt records the measured EV. For a mixed RAW/JPEG batch with an SDR output preset, `--preserve-jpeg-sdr` retains JPEG base appearance without generating or preserving HDR gain maps; RAW inputs use the supplied preset.
 
+## Browser edition
+
+[Storage Saver Studio Web](web/README.md) runs locally in a single offline HTML file. Import photos, edit and compare them, and download SDR JPEG, WebP or PNG images. To build it, run `cd web && npm ci && npm run build`, then open `web/dist/index.html` from the repository in Chrome. The browser edition has its own settings format. Use the native app for HDR and HEIC export.
+
 ## SSS Light CLI (SDR RAW batch renderer)
 
 A portable CPU-only CR2/CR3→SDR JPEG renderer with bounded in-memory RAW input, fused linear/OKLab processing for the neutral baseline, reusable ExifTool metadata workers, and stage-level timing. Build via `./linux-sss/build-light.sh /path/to/sss-light-cli`. See the [LibRaw audit and benchmarks](docs/SSS_LIGHT.md). The full Studio app and HDR path remain independent; production adoption requires a separately pinned and verified cutover.
