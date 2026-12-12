@@ -3,6 +3,7 @@ import CoreGraphics
 
 /// Non-destructive crop in the straightened, quarter-turn-oriented canvas.
 /// Coordinates are normalized with the origin at the upper-left.
+/// Positive angles and quarter turns rotate the image clockwise.
 struct CropSettings:Codable,Equatable {
     var x=0.0,y=0.0,width=1.0,height=1.0
     var angle=0.0
@@ -182,9 +183,8 @@ enum CropDragTarget:Equatable {
 
 /// Angular tracking is measured in actual screen points, not the normalized
 /// canvas (which would distort angles for non-square images). Positive motion
-/// in the flipped AppKit canvas is clockwise, but the photo transform uses
-/// the opposite sign. Subtract pointer bearing changes so the image follows
-/// the mouse. Unwrapping preserves smooth motion at ±180° and the limits.
+/// in the flipped AppKit canvas is clockwise, matching the stored crop angle.
+/// Unwrapping preserves smooth motion at ±180° and the limits.
 struct CropRotationDrag {
     private var previousBearing:Double?
     private(set) var angle:Double
@@ -204,7 +204,7 @@ struct CropRotationDrag {
         var delta=next-previousBearing
         if delta>180 {delta-=360}
         if delta < -180 {delta+=360}
-        angle=max(-45,min(45,angle-delta))
+        angle=max(-45,min(45,angle+delta))
         return angle
     }
 }

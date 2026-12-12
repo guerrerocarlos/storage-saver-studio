@@ -326,7 +326,10 @@ final class NativeCropCanvas:NSView {
             photoViewport.frame=imageFrame
             photoLayer.bounds=CGRect(x:0,y:0,width:odd ? imageFrame.height:imageFrame.width,height:odd ? imageFrame.width:imageFrame.height)
             photoLayer.position=CGPoint(x:imageFrame.width/2,y:imageFrame.height/2)
-            photoLayer.setAffineTransform(CGAffineTransform(rotationAngle:currentCrop.totalAngle*Double.pi/180).scaledBy(x:scale,y:scale))
+            // Saved crop angles are clockwise in top-left pixel coordinates.
+            // The photo layer's affine rotation uses the opposite sign.
+            let layerAngle = -currentCrop.totalAngle * Double.pi / 180
+            photoLayer.setAffineTransform(CGAffineTransform(rotationAngle:layerAngle).scaledBy(x:scale,y:scale))
         }
     }
     private func updateGuides() {

@@ -56,6 +56,17 @@ import Darwin
         let (cw,ch)=cut.nativeDimensions(width:raw.width,height:raw.height)
         let straightened=try raw.cropped(cut,width:cw,height:ch)
         precondition(straightened.width==cw && straightened.height==ch)
+        // The fixture brightens left to right. Straightening changes
+        // the slope with opposite signs for positive and negative angles.
+        for angle in [15.0,-15.0] {
+            var tilt=CropSettings()
+            tilt.angle=angle
+            let pixels=try raw.cropped(tilt,width:160,height:120)
+            let rgb=try NativePipeline.data(pl_rgb8(pixels.pointer,0))
+            let top=Int(rgb[(24*160+80)*3])
+            let bottom=Int(rgb[(96*160+80)*3])
+            precondition(angle>0 ? bottom>top+10 : top>bottom+10)
+        }
         // A narrow crop of a high-resolution RAW must have a full preview
         // sample, even when the old whole-image proxy would be undersized.
         let large=try NativePixels(pl_test_image(2400,1600))

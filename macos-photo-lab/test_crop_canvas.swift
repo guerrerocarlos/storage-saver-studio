@@ -75,17 +75,17 @@ import QuartzCore
         canvas.beginDrag(at:pointer(0),shiftHeld:false)
         precondition(canvas.layer!.sublayers![5..<21].allSatisfy{!$0.isHidden})
         for i in 1...120 {canvas.dragTo(pointer(Double(i)/4),shiftHeld:false)}
-        precondition(abs(canvas.currentCrop.angle+30)<1e-8 && canvas.currentCrop.rect==beforeRotation.rect)
+        precondition(abs(canvas.currentCrop.angle-30)<1e-8 && canvas.currentCrop.rect==beforeRotation.rect)
         precondition(photo.affineTransform() != oldTransform)
         precondition(commits.count==oldCommits && session.currentCrop==canvas.currentCrop)
         RunLoop.current.run(until:Date().addingTimeInterval(0.09))
         precondition(session.live.crop==canvas.currentCrop)
         canvas.configure(image:image,sourceSize:image.size,crop:beforeRotation,grid:true,rotating:false)
-        precondition(abs(canvas.currentCrop.angle+30)<1e-8)
+        precondition(abs(canvas.currentCrop.angle-30)<1e-8)
         canvas.dragTo(pointer(70),shiftHeld:true)
-        precondition(canvas.currentCrop.angle == -45 && canvas.currentCrop.rect==beforeRotation.rect)
+        precondition(canvas.currentCrop.angle == 45 && canvas.currentCrop.rect==beforeRotation.rect)
         canvas.dragTo(pointer(65),shiftHeld:false)
-        precondition(abs(canvas.currentCrop.angle+40)<1e-8)
+        precondition(abs(canvas.currentCrop.angle-40)<1e-8)
         canvas.endDrag()
         precondition(commits.count==oldCommits+1 && commits.last==canvas.currentCrop && session.draft==canvas.currentCrop)
         precondition(publications.count-oldPublications<12 && freeChanges==oldFreeChanges)
@@ -108,7 +108,7 @@ import QuartzCore
         eventCanvas.mouseDown(with:event(.leftMouseDown,marginStart))
         eventCanvas.mouseDragged(with:event(.leftMouseDragged,marginEnd))
         eventCanvas.mouseUp(with:event(.leftMouseUp,marginEnd))
-        precondition(abs(eventCanvas.currentCrop.angle+15)<1e-8 && eventCanvas.currentCrop.rect==CropSettings.identity.rect)
+        precondition(abs(eventCanvas.currentCrop.angle-15)<1e-8 && eventCanvas.currentCrop.rect==CropSettings.identity.rect)
         // Rasterize the native layer tree: the corner must stay black even
         // when the transformed photo extends beyond the fitted viewport.
         let ctx=CGContext(data:nil,width:800,height:500,bitsPerComponent:8,bytesPerRow:3200,
@@ -137,6 +137,22 @@ import QuartzCore
             precondition(max(b.redComponent,b.blueComponent)>0.5)
             precondition(abs(a.redComponent-b.redComponent)<0.05 && abs(a.blueComponent-b.blueComponent)<0.05,
                          "The added clipping layer must preserve the original photo orientation")
+        }
+        // The source is red above blue. A clockwise rotation puts blue
+        // on the left and red on the right along the canvas centerline.
+        for (angle, turns, leftIsBlue) in [(15.0,0,true),(-15.0,0,false),(0.0,1,true),(0.0,3,false)] {
+            var crop=CropSettings()
+            crop.angle=angle
+            crop.quarterTurns=turns
+            eventCanvas.configure(image:image,sourceSize:image.size,crop:crop,grid:false,rotating:false)
+            ctx.clear(eventCanvas.bounds)
+            eventCanvas.layer!.render(in:ctx)
+            let rotated=NSBitmapImageRep(cgImage:ctx.makeImage()!)
+            let left=rotated.colorAt(x:320,y:250)!.usingColorSpace(.deviceRGB)!
+            let right=rotated.colorAt(x:480,y:250)!.usingColorSpace(.deviceRGB)!
+            let matches=leftIsBlue ? left.blueComponent>0.9 && right.redComponent>0.9
+                                  : left.redComponent>0.9 && right.blueComponent>0.9
+            precondition(matches,"Crop editor must show the same direction as the applied crop")
         }
         window.close()
         print("Black-margin rotation, immediate cached-photo transform, exact angle, dense grid and coalesced commit verified")
