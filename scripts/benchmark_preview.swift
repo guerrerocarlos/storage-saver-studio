@@ -56,7 +56,15 @@ import Darwin
             let start=ProcessInfo.processInfo.systemUptime
             let result=try job()
             readings[label,default:[]].append((ProcessInfo.processInfo.systemUptime-start)*1000)
-            var data=result["image"] as? Data ?? result["original_image"] as? Data
+            var data=result["image"] as? Data
+            // Preserve historical PNG digests outside the measured interval.
+            if let bitmap=(result["original_image"] ?? result["image"]) as? PreviewBitmap {
+                let png=NSMutableData()
+                let destination=CGImageDestinationCreateWithData(png,UTType.png.identifier as CFString,1,nil)!
+                CGImageDestinationAddImage(destination,bitmap.image,nil)
+                precondition(CGImageDestinationFinalize(destination))
+                data=png as Data
+            }
             if let pixels=(result["display"] as? LiveDisplayFrame)?.image.dataProvider?.data {data=pixels as Data}
             if let data=data {digests[label]=SHA256.hash(data:data).map{String(format:"%02x",$0)}.joined()}
         }
@@ -66,6 +74,13 @@ import Darwin
         for iteration in 0..<5 {
             let cold=try Worker()
             try measure("cold_load") {try cold.request(["op":"load","path":sources[0].path,"advanced":defaults,"original_options":defaults["raw_options"]!])}
+            if arguments.isEmpty {
+                try measure("crop_editor") {try cold.request(["op":"crop_preview","path":sources[0].path,"advanced":defaults,"settings":neutral])}
+                var crop=advanced,region=CropSettings()
+                region.setRect(CGRect(x:0.2,y:0.2,width:0.6,height:0.6))
+                crop.crop=region
+                try measure("crop_apply") {try cold.request(["op":"live_preview","path":sources[0].path,"advanced":crop.dictionary,"settings":neutral,"comparison_options":defaults["raw_options"]!])}
+            }
             _=try request("preview",sources[0])
             var edit=neutral;edit["exposure"]=Double(iteration+1)*0.1
             try measure("live_adjustment") {try request("live_preview",sources[0],edit)}

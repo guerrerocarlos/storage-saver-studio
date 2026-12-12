@@ -179,11 +179,12 @@ import Darwin
         _=try raw.styled(narrow,stage:0) // Saved direct curves can have sub-float-precision knot spacing.
         let brighter=NativePipeline.preset(settings:["hdr":1,"exposure":0.5],advanced:advanced,baseline:baseline)
         let edited=try raw.styled(brighter,stage:0).styled(brighter,stage:1)
-        let originalPNG=try NativePipeline.neutral(styled),editedPNG=try NativePipeline.neutral(edited);precondition(originalPNG != editedPNG)
+        let metadataImage=try NativePipeline.bitmap(styled,gammaEncode:true)
+        let editedImage=try NativePipeline.bitmap(edited,gammaEncode:true)
+        precondition(metadataImage.dataProvider!.data! as Data != editedImage.dataProvider!.data! as Data)
         let fm=FileManager.default,tmp=fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try fm.createDirectory(at:tmp,withIntermediateDirectories:false);defer{try? fm.removeItem(at:tmp)}
         let metadataFixture=tmp.appendingPathComponent("metadata-source.jpg")
-        let metadataImage=CGImageSourceCreateImageAtIndex(CGImageSourceCreateWithData(originalPNG as CFData,nil)!,0,nil)!
         let metaDest=CGImageDestinationCreateWithURL(metadataFixture as CFURL,UTType.jpeg.identifier as CFString,1,nil)!
         let inputMetadata:[String:Any]=[
             kCGImagePropertyOrientation as String:6,
@@ -324,7 +325,11 @@ import Darwin
         try awaitBackground {
             let worker=try Worker()
             let loaded=try worker.request(["op":"load","path":jpegSource.path,"advanced":jpegAdvanced.dictionary,"original_options":[:]])
-            precondition(loaded["original_image"] is Data && loaded["width"] as? Int==320)
+            let original=(loaded["original_image"] as! PreviewBitmap).image
+            precondition(original.dataProvider!.data! as Data==originalRGB && loaded["width"] as? Int==320)
+            let editor=try worker.request(["op":"crop_preview","path":jpegSource.path,"advanced":jpegAdvanced.dictionary,"settings":Controls().dictionary])
+            let editorImage=(editor["image"] as! PreviewBitmap).image
+            precondition(editorImage.dataProvider!.data! as Data==styledRGB)
             let preview=try worker.request(["op":"preview","path":jpegSource.path,"advanced":jpegAdvanced.dictionary,"settings":Controls().dictionary])
             precondition(preview["development_cached"] as? Bool==true && preview["preview_format"] as? String=="jpeg_sdr")
             let miniature=try worker.request(["op":"filmstrip_thumbnail","path":jpegSource.path,"advanced":jpegAdvanced.dictionary,"settings":Controls().dictionary,"include_original":true])
@@ -370,20 +375,18 @@ import Darwin
             var jpegCrop=CropSettings();jpegCrop.setRect(CGRect(x:0.25,y:0.25,width:0.5,height:0.5));cropped.crop=jpegCrop
             let cropPreview=try worker.request(["op":"preview","path":jpegSource.path,"advanced":cropped.dictionary,"settings":Controls().dictionary,"comparison_options":[:]])
             precondition(cropPreview["development_cached"] as? Bool==false && cropPreview["target_width"] as? Int==160 && cropPreview["target_height"] as? Int==120)
-            let comparison=cropPreview["comparison_image"] as! Data
-            let compareSource=CGImageSourceCreateWithData(comparison as CFData,nil)!
-            let compareImage=CGImageSourceCreateImageAtIndex(compareSource,0,nil)!
-            precondition(compareImage.width==160 && compareImage.height==120)
-            let expected=try NativePipeline.neutral(NativePipeline.cropSample(decodedJPEG,crop:jpegCrop,edge:1440))
-            precondition(comparison==expected,"Comparison must use the exact unedited region, not just the right aspect")
+            let comparison=(cropPreview["comparison_image"] as! PreviewBitmap).image
+            precondition(comparison.width==160 && comparison.height==120)
+            let region=try NativePipeline.cropSample(decodedJPEG,crop:jpegCrop,edge:1440)
+            let expected=try NativePipeline.data(pl_rgb8(region.pointer,1))
+            precondition(comparison.dataProvider!.data! as Data==expected,"Comparison must use the exact unedited region")
             var changed=Controls();changed.exposure=0.5
             let adjusted=try worker.request(["op":"preview","path":jpegSource.path,"advanced":cropped.dictionary,"settings":changed.dictionary,"comparison_options":[:]])
-            precondition(adjusted["comparison_image"] as? Data==comparison)
+            precondition((adjusted["comparison_image"] as! PreviewBitmap).image === comparison)
             precondition(adjusted["image"] as? Data != cropPreview["image"] as? Data)
             var rotated=jpegCrop;rotated.rotateQuarter(1);cropped.crop=rotated
             let turned=try worker.request(["op":"preview","path":jpegSource.path,"advanced":cropped.dictionary,"settings":changed.dictionary,"comparison_options":[:]])
-            let turnedData=turned["comparison_image"] as! Data
-            let turnedImage=CGImageSourceCreateImageAtIndex(CGImageSourceCreateWithData(turnedData as CFData,nil)!,0,nil)!
+            let turnedImage=(turned["comparison_image"] as! PreviewBitmap).image
             precondition(turnedImage.width==120 && turnedImage.height==160)
             let restored=try worker.request(["op":"preview","path":jpegSource.path,"advanced":jpegAdvanced.dictionary,"settings":changed.dictionary,"comparison_options":[:]])
             precondition(restored["comparison_image"]==nil && restored["development_cached"] as? Bool==true)
@@ -503,7 +506,7 @@ import Darwin
             let customMini=try worker.request(customRequest)
             precondition(customMini["reduced_development"] as? Bool==false,"Custom RAW settings must use full development")
             let load=try worker.request(["op":"load","path":path,"advanced":options,"original_options":options["raw_options"]!])
-            precondition(load["original_image"] is Data)
+            precondition(load["original_image"] is PreviewBitmap)
             let first=try worker.request(["op":"preview","path":path,"advanced":options,"settings":settings])
             precondition(first["image"] is Data && first["development_cached"] as? Bool==true)
             var edited=settings;edited["exposure"]=0.5
@@ -515,7 +518,9 @@ import Darwin
             let rawStage=try worker.request(["op":"preview","path":path,"advanced":changedRAW,"settings":settings])
             precondition(rawStage["development_cached"] as? Bool==false)
             let withNeutral=try worker.request(["op":"load","path":path,"advanced":changedRAW,"original_options":options["raw_options"]!])
-            precondition(withNeutral["original_development_cached"] as? Bool==true && withNeutral["original_image"] as? Data==load["original_image"] as? Data,
+            let neutralBytes=(withNeutral["original_image"] as! PreviewBitmap).image.dataProvider!.data! as Data
+            let initialBytes=(load["original_image"] as! PreviewBitmap).image.dataProvider!.data! as Data
+            precondition(withNeutral["original_development_cached"] as? Bool==true && neutralBytes==initialBytes,
                          "An edited RAW can reuse independently developed neutral comparison pixels")
             let activeEdited=try worker.request(["op":"preview","path":path,"advanced":changedRAW,"settings":settings])
             precondition(activeEdited["development_cached"] as? Bool==true && activeEdited["image"] as? Data==rawStage["image"] as? Data,
@@ -538,12 +543,12 @@ import Darwin
             precondition(cropped["target_width"] as? Int==targetWidth && cropped["target_height"] as? Int==targetHeight)
             let again=try worker.request(["op":"preview","path":path,"advanced":croppedOptions,"settings":settings,"comparison_options":neutralOptions])
             precondition(again["development_cached"] as? Bool==true)
-            let rawComparison=cropped["comparison_image"] as! Data
-            precondition(again["comparison_image"] as? Data==rawComparison)
+            let rawComparison=(cropped["comparison_image"] as! PreviewBitmap).image
+            precondition((again["comparison_image"] as! PreviewBitmap).image === rawComparison)
             var changedRaw=croppedOptions
             var rawSettings=options["raw_options"] as! [String:Any];rawSettings["raw_ev"]=0.5;changedRaw["raw_options"]=rawSettings
             let rawEdited=try worker.request(["op":"preview","path":path,"advanced":changedRaw,"settings":settings,"comparison_options":neutralOptions])
-            precondition(rawEdited["comparison_image"] as? Data==rawComparison,"RAW development edits must not change the original comparison")
+            precondition((rawEdited["comparison_image"] as! PreviewBitmap).image === rawComparison,"RAW development edits must not change the original comparison")
             let restored=try worker.request(["op":"preview","path":path,"advanced":options,"settings":settings])
             precondition(restored["development_cached"] as? Bool==true)
             print("Real preview timing: \(second["ms"] ?? "?") ms (encode \(second["encode_ms"] ?? "?") ms), Metal dispatches: \(pl_metal_dispatch_count())")

@@ -25,6 +25,10 @@ struct SavedSettings:Codable,Identifiable,Equatable {
     }
 }
 
+private func bitmapImage(_ image:CGImage)->NSImage {
+    NSImage(cgImage:image,size:NSSize(width:image.width,height:image.height))
+}
+
 private func thumbnailImage(_ source:CGImageSource?)->NSImage? {
     guard let source=source,
           let image=CGImageSourceCreateThumbnailAtIndex(source,0,[
@@ -89,9 +93,9 @@ final class Model: ObservableObject {
         guard let id=filmstrip.selectedID else{return nil}
         if showsOriginal {
             if let comparison=previewCache.latest(id)?.comparison {
-                return .init(id:comparison.id,data:comparison.data)
+                return .init(id:comparison.id,data:Data(),image:comparison.image)
             }
-            return previewCache.original(id).map{.init(id:$0.id,data:$0.data)}
+            return previewCache.original(id).map{.init(id:$0.id,data:Data(),image:$0.image)}
         }
         if let render=previewCache.latest(id) {
             if previewMode == .encoded,let encoded=encodedPresentation {
@@ -112,7 +116,6 @@ final class Model: ObservableObject {
         let source:URL
         let exported:URL?
         let encoded:Data?
-        let original:Data?
     }
     private let quickPreviewQueue=DispatchQueue(label:"PhotoLab.instant-photo",qos:.userInitiated)
     private var quickPreviewPending:QuickPreviewRequest?
@@ -129,11 +132,12 @@ final class Model: ObservableObject {
             offerSwitchPreview(NSImage(cgImage:frame,size:NSSize(width:frame.width,height:frame.height)),quality:.completedRender,for:id)
             return
         }
-        if let thumb=filmstripThumbnails[id] {
-            if let image=thumb.preview {offerSwitchPreview(image,quality:.editedThumbnail,for:id)}
-            else if let image=thumb.exported {offerSwitchPreview(image,quality:.exportedThumbnail,for:id)}
-            else if let image=thumb.original {offerSwitchPreview(image,quality:.originalThumbnail,for:id)}
-        }
+        let thumb=filmstripThumbnails[id]
+        if let image=thumb?.preview {offerSwitchPreview(image,quality:.editedThumbnail,for:id)}
+        else if let image=thumb?.exported {offerSwitchPreview(image,quality:.exportedThumbnail,for:id)}
+        else if let original=previewCache.original(id) {
+            offerSwitchPreview(bitmapImage(original.image),quality:.developedOriginal,for:id)
+        } else if let image=thumb?.original {offerSwitchPreview(image,quality:.originalThumbnail,for:id)}
     }
     private func prepareSwitchPreview(_ entry:FilmstripSession<EditState>.Entry) {
         let id=entry.id
@@ -144,9 +148,10 @@ final class Model: ObservableObject {
         // current presentation is blank. Never keep the outgoing photo.
         refreshMountedPreview()
         let encoded=previewCache.latest(id)?.data
-        if switchPreview?.image==nil || (encoded?.isEmpty==false && switchPreview?.quality != .completedRender) {
-            quickPreviewPending=QuickPreviewRequest(owner:id,source:entry.source,
-                exported:filmstripThumbnails[id]?.exportedURL,encoded:encoded,original:previewCache.original(id)?.data)
+        let exported=filmstripThumbnails[id]?.exportedURL
+        let canUpgradeOriginal=exported != nil && switchPreview?.quality == .developedOriginal
+        if switchPreview?.image==nil || canUpgradeOriginal || (encoded?.isEmpty==false && switchPreview?.quality != .completedRender) {
+            quickPreviewPending=QuickPreviewRequest(owner:id,source:entry.source,exported:exported,encoded:encoded)
             startQuickPreview()
         } else {quickPreviewPending=nil}
     }
@@ -165,8 +170,6 @@ final class Model: ObservableObject {
                 image=cached;quality = .completedRender
             } else if let url=job.exported,let exported=thumbnailImage(url:url) {
                 image=exported;quality = .exportedThumbnail
-            } else if let data=job.original,let original=NSImage(data:data) {
-                image=original;quality = .developedOriginal
             } else if let embedded=NativePipeline.embeddedThumbnailBitmap(job.source) {
                 image=NSImage(cgImage:embedded,size:NSSize(width:embedded.width,height:embedded.height))
             }
@@ -820,7 +823,7 @@ final class Model: ObservableObject {
         for entry in ordered {
             let id=entry.id
             let original=previewCache.original(id),render=previewCache.latest(id)
-            let cost=(original?.data.count ?? 0)+(render?.byteCost ?? 0)+(render?.comparison?.data.count ?? 0)
+            let cost=(original?.byteCost ?? 0)+(render?.byteCost ?? 0)
             let keep=cost<=remaining
             if keep {remaining-=cost}
             var thumbnail=filmstripThumbnails[id]
@@ -1513,7 +1516,7 @@ final class Model: ObservableObject {
             do {
                 if self.previewWorker==nil {self.previewWorker=try Worker()}
                 let response=try self.previewWorker!.request(["op":"crop_preview","path":source.path,"settings":settings,"advanced":advancedSettings])
-                let image=(response["image"] as? Data).flatMap{NSImage(data:$0)}
+                let image=(response["image"] as? PreviewBitmap).map{bitmapImage($0.image)}
                 DispatchQueue.main.async {
                     guard self.cropEditing,self.cropEditorToken==token,let image=image else{return}
                     self.cropEditorImage=image
@@ -1778,7 +1781,7 @@ final class Model: ObservableObject {
             developmentCached:response["development_cached"] as? Bool ?? false,
             previewMS:(response["ms"] as? NSNumber)?.intValue,
             encodeMS:(response["encode_ms"] as? NSNumber)?.intValue,
-            comparison:(response["comparison_image"] as? Data).map{.init(data:$0)})
+            comparison:(response["comparison_image"] as? PreviewBitmap).map{.init(image:$0.image)})
     }
     /// Push completed frames directly into the mounted AppKit viewer so
     /// native slider tracking cannot postpone display until mouse-up.
@@ -1789,7 +1792,7 @@ final class Model: ObservableObject {
     private func showCachedRender(_ render:PreviewCache<RenderKey>.Render,image:NSImage) {
         if let id=filmstrip.selectedID {queueCachedThumbnail(render,for:id)}
         sliderDraftImage=nil;sliderDraftSDR=nil;onDragScope?(nil)
-        comparisonPhoto=render.comparison.flatMap{NSImage(data:$0.data)}
+        comparisonPhoto=render.comparison.map{bitmapImage($0.image)}
         liveSDRPhoto=render.sdrDisplay.map{NSImage(cgImage:$0,size:NSSize(width:$0.width,height:$0.height))}
         photo=image
         finishSwitchPreview(for:filmstrip.selectedID)
@@ -1967,8 +1970,8 @@ final class Model: ObservableObject {
         rawWidth=0;rawHeight=0
         outputSizes=[:];originalBytes=0;sizesPending=true;sizesExact=false
         rawDevelopmentMS=nil;rawDevelopmentCached=false;previewMS=nil;previewEncodeMS=nil;previewFormat=""
-        if let itemID=filmstrip.selectedID,let original=previewCache.original(itemID),
-           let neutral=NSImage(data:original.data) {
+        if let itemID=filmstrip.selectedID,let original=previewCache.original(itemID) {
+            let neutral=bitmapImage(original.image)
             originalPhoto=neutral;sourceURL=url
             if let id=filmstrip.selectedID {offerSwitchPreview(neutral,quality:.developedOriginal,for:id)}
             rawWidth=original.width;rawHeight=original.height
@@ -1981,7 +1984,7 @@ final class Model: ObservableObject {
                 return
             }
             if let latest=previewCache.latest(itemID) {
-                comparisonPhoto=latest.comparison.flatMap{NSImage(data:$0.data)}
+                comparisonPhoto=latest.comparison.map{bitmapImage($0.image)}
                 if latest.display != nil {
                     liveSDRPhoto=latest.sdrDisplay.map{NSImage(cgImage:$0,size:NSSize(width:$0.width,height:$0.height))}
                     photo=Self.previewImage(latest)
@@ -2002,15 +2005,15 @@ final class Model: ObservableObject {
                 if self.previewWorker == nil {self.previewWorker=try Worker()}
                 let response=try self.previewWorker!.request(["op":"load","path":url.path,"advanced":snapshot.dictionary,
                     "original_options":AdvancedSettings.defaults.dictionary["raw_options"] as! [String:Any]])
-                let originalData=(response["original_image"] as? Data)
-                let original=originalData.flatMap{NSImage(data:$0)}
-                let thumb=originalData.flatMap{thumbnailImage(data:$0)}
+                let bitmap=(response["original_image"] as? PreviewBitmap)?.image
+                let original=bitmap.map(bitmapImage)
+                let thumb=bitmap.flatMap{FilmstripThumbnailImage.make($0)}
                 DispatchQueue.main.async {
                     self.loaded = true; self.ready = true; self.busy = false
                     self.originalPhoto=original
                     if let itemID,let original {self.offerSwitchPreview(original,quality:.developedOriginal,for:itemID)}
-                    if let itemID=itemID,let data=originalData {
-                        self.previewCache.storeOriginal(.init(data:data,width:response["width"] as? Int ?? 0,height:response["height"] as? Int ?? 0),for:itemID)
+                    if let itemID,let bitmap {
+                        self.previewCache.storeOriginal(.init(image:bitmap,width:response["width"] as? Int ?? 0,height:response["height"] as? Int ?? 0),for:itemID)
                         if let thumb=thumb {self.filmstripThumbnails[itemID,default:FilmstripThumbnail()].original=thumb;self.noteThumbnail(itemID)}
                     }
                     self.sourceURL=url
@@ -2177,7 +2180,7 @@ final class Model: ObservableObject {
                 let display=frame.image,sdr=frame.sdr
                 let image=NSImage(cgImage:display,size:NSSize(width:display.width,height:display.height))
                 let thumb=FilmstripThumbnailImage.make(sdr)
-                let comparison=(r["comparison_image"] as? Data).flatMap{NSImage(data:$0)}
+                let comparison=(r["comparison_image"] as? PreviewBitmap).map{bitmapImage($0.image)}
                 RunLoop.main.perform(inModes:[.common,.eventTracking]) {
                     let completion=self.previewGate.finish(ticket)
                     // Show intermediate frames from this photo, even during a
@@ -2786,7 +2789,7 @@ struct ContentView: View {
         let defaults=AdvancedSettings.defaults.dictionary
         let response=try? worker.request(["op":"load","path":url.path,"advanced":defaults,
                                           "original_options":defaults["raw_options"]!])
-        return (response?["original_image"] as? Data).flatMap{NSImage(data:$0)}
+        return (response?["original_image"] as? PreviewBitmap).map{bitmapImage($0.image)}
     })
     @StateObject private var navigation=SliderNavigation()
     @State private var scopeStore=ScopeStore()

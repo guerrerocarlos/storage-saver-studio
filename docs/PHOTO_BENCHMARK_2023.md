@@ -879,3 +879,28 @@ Process peak RSS was approximately 1.93 GiB with either engine. Keep the
 existing Metal submission path; the prototype is not shipped. The
 reproducible export profile remains available for investigating future
 bottlenecks.
+
+### Milestone 7 — direct bitmaps for original and crop previews
+
+The native worker hands immutable sRGB bitmaps to the viewer, thumbnail
+resizer and scopes. The cache charges the full raster size for originals
+and cropped comparisons, and counts a shared SDR display frame once.
+The encoded File preview and export codecs are unchanged.
+
+Five-run worker medians in milliseconds on Apple Silicon with Metal,
+using `./scripts/benchmark-preview.sh` and its `--hdr-fixtures` option.
+The SDR inputs are 6000×4000 JPEGs and the Ultra HDR inputs are 3840×2560.
+The baseline used the same crop requests on commit `8619169`.
+
+| Operation | SDR before | SDR after | Ultra HDR before | Ultra HDR after |
+|---|---:|---:|---:|---:|
+| Load with neutral original | 71.52 | 40.19 | 83.40 | 54.34 |
+| Build full-frame crop editor preview | 36.38 | 5.29 | 38.64 | 7.48 |
+| Apply center 60% crop with neutral comparison | 329.16 | 295.23 | 286.21 | 261.12 |
+
+The editor request measures the fallback when no current full-frame
+display proxy is available. Crop application includes full source decoding
+and rendering. Timings exclude AppKit presentation and digest generation.
+For comparison with the baseline, the benchmark PNG-encodes the new
+original and crop editor bitmaps after timing. All recorded SHA-256
+digests matched, including the live frame after applying the crop.

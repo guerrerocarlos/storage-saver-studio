@@ -49,6 +49,11 @@ final class NativePixels {
     }
 }
 
+/// Immutable, display-only pixels carried through the worker response.
+struct PreviewBitmap {
+    let image:CGImage
+}
+
 struct CarouselRaster {
     let image:CGImage
     let original:CGImage?
@@ -201,14 +206,6 @@ enum NativePipeline {
             throw nativeFailure("Cannot decode HDR encoded preview")
         }
         return .init(image:expanded,sdr:sdr)
-    }
-    static func neutral(_ p:NativePixels,gammaEncode:Bool=true)throws->Data {
-        let image=try bitmap(p,gammaEncode:gammaEncode)
-        let output=NSMutableData()
-        guard let dest=CGImageDestinationCreateWithData(output,UTType.png.identifier as CFString,1,nil) else{throw nativeFailure("Cannot encode original")}
-        CGImageDestinationAddImage(dest,image,nil)
-        guard CGImageDestinationFinalize(dest) else{throw nativeFailure("Cannot encode original")}
-        return output as Data
     }
     /// Extract only an existing embedded preview; never wait for RAW development.
     static func embeddedThumbnailBitmap(_ url:URL)->CGImage? {
@@ -518,7 +515,7 @@ final class Worker {
         let width:Int
         let height:Int
     }
-    private var comparisonCache:(key:ComparisonKey,data:Data)?
+    private var comparisonCache:(key:ComparisonKey,bitmap:PreviewBitmap)?
     // Only developed preview samples are retained, never full-size export RAWs.
     // The worker owns this small LRU exclusively on its serial queue.
     private struct SampleKey:Equatable {
@@ -630,28 +627,28 @@ final class Worker {
         }
         return (sample,false)
     }
-    private func original(options:[String:Any])throws->(data:Data,reused:Bool) {
+    private func original(options:[String:Any])throws->(bitmap:PreviewBitmap,reused:Bool) {
         guard let source=source,let raw=raw else{throw nativeFailure("Open a RAW photo first")}
         let key=try sampleKey(source,options:options,edge:1440,crop:.identity)
         let (pixels,reused)=try sampleCrop.isIdentity && rawKey==key.options ? (raw,true):neutralSample(key,options:options)
         let (w,h)=NativePipeline.fit(pixels.width,pixels.height,boxWidth:1440,boxHeight:1440)
-        return (try NativePipeline.neutral(pixels.resized(w,h)),reused)
+        return (PreviewBitmap(image:try NativePipeline.bitmap(pixels.resized(w,h),gammaEncode:true)),reused)
     }
     /// The neutral comparison must use the same crop geometry and pixel
     /// dimensions, but never inherit RAW development or styling edits.
-    private func comparison(options:[String:Any],crop:CropSettings,width:Int,height:Int)throws->Data {
+    private func comparison(options:[String:Any],crop:CropSettings,width:Int,height:Int)throws->PreviewBitmap {
         guard let source=source,let raw=raw else{throw nativeFailure("Open a photo first")}
         let version=try sampleKey(source,options:options,edge:edge,crop:crop)
         let key=ComparisonKey(sample:version,width:width,height:height)
-        if let cached=comparisonCache,cached.key==key {return cached.data}
+        if let cached=comparisonCache,cached.key==key {return cached.bitmap}
         let sample=try rawKey==version.options && sampleCrop==crop ? raw:neutralSample(version,options:options).pixels
-        let data=try NativePipeline.neutral(sample.resized(width,height))
-        comparisonCache=(key,data)
-        return data
+        let bitmap=PreviewBitmap(image:try NativePipeline.bitmap(sample.resized(width,height),gammaEncode:true))
+        comparisonCache=(key,bitmap)
+        return bitmap
     }
     private func addOriginal(options:[String:Any],to result:inout [String:Any])throws {
         let original=try original(options:options)
-        result["original_image"]=original.data;result["original_development_cached"]=original.reused
+        result["original_image"]=original.bitmap;result["original_development_cached"]=original.reused
     }
     private func ensure(_ url:URL,preset:[String:Any],edge:Int,crop:CropSettings = .identity)throws->Bool {
         try load(url,options:dictionary(preset,"raw_options"),edge:edge,crop:crop)
@@ -792,7 +789,8 @@ final class Worker {
             guard let url=url else{throw nativeFailure("Open a RAW photo first")}
             _=try ensure(url,preset:preset,edge:1440)
             guard let raw=raw else{throw nativeFailure("RAW missing")}
-            return ["image":try NativePipeline.neutral(style(raw:raw,preset:preset,cache:true),gammaEncode:false)]
+            let styled=try style(raw:raw,preset:preset,cache:true)
+            return ["image":PreviewBitmap(image:try NativePipeline.bitmap(styled))]
         case "preview","filmstrip_preview","live_preview":
             guard let url=url else{throw nativeFailure("Open a RAW photo first")}
             return try preview(url,preset:preset,edge:integer(q,"long_edge",1440),originalOptions:q["original_options"] as? [String:Any],comparisonOptions:q["comparison_options"] as? [String:Any],live:op=="live_preview")

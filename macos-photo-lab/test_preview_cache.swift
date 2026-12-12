@@ -4,13 +4,15 @@ import CoreGraphics
 @main struct PreviewCacheTests {
     static func main() {
         let a=UUID(),b=UUID()
+        let context=CGContext(data:nil,width:2,height:2,bitsPerComponent:8,bytesPerRow:8,space:CGColorSpace(name:CGColorSpace.sRGB)!,bitmapInfo:CGImageAlphaInfo.premultipliedLast.rawValue)!
+        let bitmap=context.makeImage()!
         var cache=PreviewCache<Int>()
         func render(_ key:Int,_ marker:UInt8)->PreviewCache<Int>.Render {
             .init(key:key,data:Data([marker]),sizes:["jpeg_sdr":100],format:"jpeg_sdr",originalBytes:200,
                 developmentMS:20,developmentCached:false,previewMS:30,encodeMS:10)
         }
         precondition(cache.matching(a,key:1)==nil)
-        cache.storeOriginal(.init(data:Data([9]),width:6000,height:4000),for:a)
+        cache.storeOriginal(.init(image:bitmap,width:6000,height:4000),for:a)
         cache.store(render(1,1),for:a)
         cache.store(render(2,2),for:b)
         for _ in 0..<10 {
@@ -21,30 +23,32 @@ import CoreGraphics
         precondition(cache.matching(a,key:2)==nil)
         precondition(cache.latest(a)?.data==Data([1]))
         var cropped=render(2,3)
-        cropped.comparison = .init(data:Data([8]))
+        cropped.comparison = .init(image:bitmap)
         cache.store(cropped,for:a)
-        precondition(cache.matching(a,key:2)?.comparison?.data==Data([8]))
+        precondition(cache.matching(a,key:2)?.comparison?.image === bitmap)
         precondition(cache.latest(b)?.comparison==nil)
         precondition(cache.matching(a,key:1)==nil)
         precondition(cache.matching(a,key:2)?.data==Data([3]))
-        precondition(cache.original(a)?.data==Data([9]))
+        precondition(cache.original(a)?.image === bitmap)
         precondition(cache.original(b)==nil)
-        let context=CGContext(data:nil,width:2,height:2,bitsPerComponent:8,bytesPerRow:8,space:CGColorSpace(name:CGColorSpace.sRGB)!,bitmapInfo:CGImageAlphaInfo.premultipliedLast.rawValue)!
-        let bitmap=context.makeImage()!
         var direct=render(3,3);direct.data=Data();direct.display=bitmap;direct.sdrDisplay=bitmap
+        let cost=bitmap.bytesPerRow*bitmap.height
+        precondition(direct.byteCost==cost && cropped.byteCost==cost+1)
+        direct.sdrDisplay=context.makeImage()!
+        precondition(direct.byteCost==2*cost)
         let pending=UUID()
         cache.store(direct,for:pending)
         precondition(cache.latest(pending)?.display != nil && cache.matching(pending,key:3)==nil)
         direct.data=Data([5]);cache.store(direct,for:pending)
         for _ in 0..<3 {cache.store(direct,for:UUID())}
         precondition(cache.matching(pending,key:3)?.data==Data([5]) && cache.latest(pending)?.display==nil)
-        var bounded=PreviewCache<Int>(maxBytes:12,maxPhotos:2)
+        var bounded=PreviewCache<Int>(maxBytes:2*cost,maxPhotos:3)
         bounded.pin(a)
-        bounded.storeOriginal(.init(data:Data(repeating:0,count:8),width:2,height:2),for:a)
+        bounded.storeOriginal(.init(image:bitmap,width:2,height:2),for:a)
         bounded.store(render(1,1),for:b)
         let c=UUID()
-        bounded.storeOriginal(.init(data:Data(repeating:0,count:4),width:2,height:2),for:c)
-        precondition(bounded.residentPhotos==2 && bounded.residentBytes==12 && bounded.original(a) != nil && bounded.latest(b)==nil)
+        bounded.storeOriginal(.init(image:bitmap,width:2,height:2),for:c)
+        precondition(bounded.residentPhotos==2 && bounded.residentBytes==2*cost && bounded.original(a) != nil && bounded.latest(b)==nil)
         var miniature=ThumbnailResidencyBudget(limit:10)
         miniature.touch(a);miniature.touch(b);miniature.touch(c)
         precondition(miniature.evictions(costs:[a:5,b:5,c:5],protected:[a])==[b])

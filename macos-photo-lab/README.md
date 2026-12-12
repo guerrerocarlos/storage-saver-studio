@@ -76,10 +76,11 @@ The native close, minimize and zoom/full-screen buttons share the top toolbar, w
    development if unavailable). First opening a RAW applies the latest
    active adjustments, then updates the thumbnail with the rendered preview.
    Revisited photos retain their individual edits and undo/redo history.
-   Completed full-size preview proxies, neutral comparison images and
-   measurements are kept in a compressed session cache per photo. Switching
-   to an unchanged photo displays the cached result immediately, without
-   RAW development or encoding. Changed settings invalidate the matching
+   A bounded session cache keeps encoded previews, measurements and recent
+   display frames. Neutral originals and cropped comparisons stay in memory
+   as sRGB bitmaps shared with the viewer and scopes. The crop editor also
+   receives its full-frame preview directly. Switching to an unchanged
+   photo with a cached display frame shows it immediately. Changed settings invalidate the matching
    preview; the next render activates the correct source lazily.
    Thumbnail dots are gray while queued for a new render, red while
    rendering, and green after completion. Exported photos also

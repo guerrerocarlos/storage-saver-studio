@@ -7,13 +7,15 @@ import CoreGraphics
 struct PreviewCache<Key:Equatable> {
     struct Original {
         let id=UUID()
-        let data:Data
+        let image:CGImage
+        var byteCost:Int {image.bytesPerRow*image.height}
         let width:Int
         let height:Int
     }
     struct Comparison {
         let id=UUID()
-        let data:Data
+        let image:CGImage
+        var byteCost:Int {image.bytesPerRow*image.height}
     }
     struct Render {
         let id=UUID()
@@ -30,7 +32,12 @@ struct PreviewCache<Key:Equatable> {
         let encodedID=UUID()
         var display:CGImage?=nil
         var sdrDisplay:CGImage?=nil
-        var byteCost:Int {data.count+(display.map{$0.bytesPerRow*$0.height} ?? 0)+(sdrDisplay.map{$0.bytesPerRow*$0.height} ?? 0)}
+        var byteCost:Int {
+            var bytes=data.count + (comparison?.byteCost ?? 0)
+            if let display {bytes+=display.bytesPerRow*display.height}
+            if let sdrDisplay,sdrDisplay !== display {bytes+=sdrDisplay.bytesPerRow*sdrDisplay.height}
+            return bytes
+        }
     }
     private let maxBytes:Int
     private let maxPhotos:Int
@@ -45,8 +52,8 @@ struct PreviewCache<Key:Equatable> {
     private mutating func touch(_ id:UUID) {recent.removeAll{$0==id};recent.append(id)}
     var residentPhotos:Int {Set(originals.keys).union(renders.keys).count}
     var residentBytes:Int {
-        originals.values.reduce(0){$0+$1.data.count} +
-            renders.values.reduce(0){$0+$1.byteCost+($1.comparison?.data.count ?? 0)}
+        originals.values.reduce(0){$0+$1.byteCost} +
+            renders.values.reduce(0){$0+$1.byteCost}
     }
     private mutating func prune() {
         while (residentPhotos>maxPhotos || residentBytes>maxBytes),
