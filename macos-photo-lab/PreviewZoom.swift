@@ -117,6 +117,12 @@ final class PreviewZoomController {
     }
 
     func select(_ preset:PreviewZoomGeometry.Preset) {view?.select(preset)}
+
+    func step(inward:Bool) {
+        guard let view else{return}
+        let step:CGFloat=1.25
+        view.zoom(by:inward ? step:1/step,at:CGPoint(x:view.bounds.midX,y:view.bounds.midY))
+    }
     func attach(_ view:ZoomablePreviewView,role:PreviewPaneRole = .live) {
         if role == .live {self.view=view} else {referenceView=view}
         view.controller=self;view.role=role

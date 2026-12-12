@@ -87,6 +87,11 @@ import AppKit
         }
         closeFrames()
         controller.select(.multiple(3));closeFrames()
+        let stepStart=view.imageFrame
+        controller.step(inward:true);closeFrames()
+        precondition(abs(view.imageFrame.width-stepStart.width*1.25)<0.0001)
+        controller.step(inward:false);closeFrames()
+        precondition(abs(view.imageFrame.width-stepStart.width)<0.0001)
         view.pan(by:CGSize(width:64,height:-55));closeFrames()
         referenceView.zoom(by:1.25,at:CGPoint(x:190,y:175));closeFrames()
         referenceView.pan(by:CGSize(width:-95,height:35));closeFrames()

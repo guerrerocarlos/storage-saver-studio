@@ -1120,6 +1120,13 @@ final class Model: ObservableObject {
                     if !event.isARepeat {self.exitImageFullscreen()}
                     return nil
                 }
+                // Handle both the physical Shift+= chord and unshifted Cmd+=.
+                if modifiers == .command || modifiers == [.command,.shift],
+                   let key=event.charactersIgnoringModifiers,["=","+"].contains(key),
+                   !self.cropEditing,let view=self.previewZoom.view,view.window===event.window {
+                    self.previewZoom.step(inward:true)
+                    return nil
+                }
                 if event.charactersIgnoringModifiers?.lowercased()=="x",modifiers == .command,
                    self.photo != nil, self.previewZoom.view?.window===NSApp.keyWindow {
                     if !self.imageFullscreen,let responder=NSApp.keyWindow?.firstResponder as? NSTextView,responder.isEditable{return event}
@@ -4194,6 +4201,13 @@ struct StorageSaverStudioCommands:Commands {
             Button(model?.imageFullscreen==true ? "Exit Image Full Screen":"Show Image Full Screen") {model?.toggleImageFullscreen()}
                 .keyboardShortcut("x",modifiers:.command)
                 .disabled(model?.photo==nil)
+            Divider()
+            Button("Zoom In") {model?.previewZoom.step(inward:true)}
+                .keyboardShortcut("+",modifiers:.command)
+                .disabled(model?.photo==nil || model?.cropEditing==true)
+            Button("Zoom Out") {model?.previewZoom.step(inward:false)}
+                .keyboardShortcut("-",modifiers:.command)
+                .disabled(model?.photo==nil || model?.cropEditing==true)
             Divider()
             Button("Fit to Window") {model?.previewZoom.select(.fit)}
                 .keyboardShortcut("1",modifiers:.command)
