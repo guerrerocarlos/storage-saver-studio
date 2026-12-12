@@ -20,6 +20,8 @@ external rendering subprocess.
 See the [photo benchmark record](../docs/PHOTO_BENCHMARK_2023.md) for
 the underlying pipeline. The updater checks GitHub at launch and hourly; see [In-app updates](../README.md#in-app-updates). Photo processing remains local.
 
+The native CPU path and [browser WebAssembly engine](../web/README.md) both include [shared/Pixel.h](../shared/Pixel.h) for exposure, tone, OKLab color ranges and generated HDR highlight gain. The macOS build still uses its own Metal acceleration and Apple imaging frameworks. Building the app does not require the web toolchain.
+
 ## UI colors
 
 Press **⌘,** or choose **Storage Saver Studio → Settings…** to open

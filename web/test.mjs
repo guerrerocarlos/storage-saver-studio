@@ -1,6 +1,6 @@
 import { chromium } from "playwright";
 import { fileURLToPath } from "node:url";
-import { readFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import assert from "node:assert/strict";
 import { unzipSync, strFromU8 } from "fflate";
 import exif from "piexifjs";
@@ -66,6 +66,7 @@ function dng() {
 const browser = await chromium.launch({
   channel: process.env.CHROME_CHANNEL || "chrome",
   headless: true,
+  args: process.env.SSS_CPU_ONLY ? ["--disable-features=WebGPUService"] : [],
 });
 try {
   const page = await browser.newPage({ offline: true, acceptDownloads: true });
@@ -165,6 +166,47 @@ try {
   await wait();
   assert.equal(await text("dimensions"), "384 × 256");
   assert((await pixel()) > 20);
+  await page.click("[data-tab=Edit]");
+  await page.selectOption("#opt-Whitebalance", "1");
+  await page.fill('[aria-label="RAW EV value"]', "-1");
+  await page.keyboard.press("Enter");
+  await page.click("#session");
+  await page.check("#remember");
+  await page.waitForFunction(() =>
+    document.querySelector("#storageStatus").textContent.startsWith("Saved"),
+  );
+  await page.reload();
+  await wait();
+  assert.equal(await text("name"), "chart.dng");
+  assert.equal(await page.inputValue("#range-rawEV"), "-1");
+  await page.click("#session");
+  await page.uncheck("#remember");
+  await page.waitForFunction(
+    () =>
+      document.querySelector("#storageStatus").textContent ===
+      "No session stored",
+  );
+  await page.click("#closeStorage");
+  await page.click('[aria-label="RAW development"]');
+  await page.locator("#range-exposure").evaluate((el) => {
+    el.value = "-1";
+    el.dispatchEvent(new Event("input"));
+  });
+  await page.waitForFunction(() =>
+    ["WebGPU", "WebAssembly"].includes(
+      document.querySelector("#stage").dataset.backend,
+    ),
+  );
+  const backend = await page.getAttribute("#stage", "data-backend");
+  if (process.env.SSS_CPU_ONLY) assert.equal(backend, "WebAssembly");
+  const draft = await pixel();
+  await page.locator("#range-exposure").dispatchEvent("change");
+  await page.waitForFunction(
+    () => document.querySelector("#stage").dataset.backend === "WebAssembly",
+  );
+  assert(Math.abs((await pixel()) - draft) <= 2);
+  console.log("Draft renderer:", backend, "· persisted RAW edits restored");
+  await page.click("#undo");
   await page.click("#crop");
   await page.click("#turn");
   await page.click("#apply");
@@ -172,6 +214,31 @@ try {
   assert.deepEqual(await dimensions(rotated.data), [256, 384]);
   console.log("LibRaw DNG import and rotated JPEG export passed");
 
+  await page.click("[data-tab=Output]");
+  let ultra;
+  for (const format of ["heic", "pq", "ultra"]) {
+    await page.selectOption("#opt-Format", format);
+    const { data, name } = await download();
+    if (format === "ultra") {
+      assert(data.includes(Buffer.from("MPF\0")));
+      assert(data.includes(Buffer.from("hdrgm:")));
+      ultra = data;
+    } else {
+      assert.equal(data.toString("ascii", 4, 12), "ftypheic");
+      const offset = data.indexOf("nclx");
+      assert(offset > 0);
+      assert.equal(data.readUInt16BE(offset + 6), format === "pq" ? 16 : 13);
+    }
+    if (process.env.SSS_CHECK_DIR)
+      writeFileSync(
+        process.env.SSS_CHECK_DIR + "/" + format + "-" + name,
+        data,
+      );
+  }
+  await page.selectOption("#opt-Format", "jpeg");
+  console.log(
+    "10-bit HEIC, PQ transfer and Ultra HDR gain-map containers passed",
+  );
   const sample = readFileSync(
     fileURLToPath(
       new URL("samples/1501785888041-af3ef285b470.jpg", import.meta.url),
@@ -255,6 +322,97 @@ try {
         "orientation.jpg · Copy" &&
       document.querySelector("#dimensions").textContent === "1280 × 1920",
   );
+  await page.setInputFiles("#picker", {
+    name: "gain.jpg",
+    mimeType: "image/jpeg",
+    buffer: ultra,
+  });
+  await wait();
+  await page.click("[data-tab=Output]");
+  await page.selectOption("#opt-Format", "ultra");
+  const roundtrip = await download();
+  assert(roundtrip.data.includes(Buffer.from("MPF\0")));
+  if (process.env.SSS_CHECK_DIR)
+    writeFileSync(process.env.SSS_CHECK_DIR + "/roundtrip.jpg", roundtrip.data);
+  await page.reload();
+  await wait();
+  assert.equal(await page.locator("#photos button").count(), 7);
+  // Intercept a localhost navigation to exercise OPFS without a server.
+  const hosted = await browser.newPage();
+  hosted.setDefaultTimeout(12000);
+  hosted.on("pageerror", (e) => failures.push(e.message));
+  await hosted.route("**/*", (route) =>
+    route.fulfill({
+      path: fileURLToPath(new URL("dist/index.html", import.meta.url)),
+      contentType: "text/html",
+    }),
+  );
+  if (backend === "WebGPU")
+    await hosted.addInitScript(() => {
+      // Simulate the display capability only. Submit real WebGPU textures.
+      const match = window.matchMedia.bind(window);
+      window.matchMedia = (q) =>
+        q === "(dynamic-range: high)" ? match("all") : match(q);
+      const write = GPUQueue.prototype.writeTexture;
+      GPUQueue.prototype.writeTexture = function (dest, data, ...args) {
+        if (dest.texture.format === "rgba16float")
+          window.extended = new Uint16Array(data.buffer).some(
+            (v) => v > 0x3c00 && v < 0x7c00,
+          );
+        return write.call(this, dest, data, ...args);
+      };
+    });
+  await hosted.goto("http://localhost/studio.html");
+  await hosted.waitForFunction(
+    () => document.querySelector("#dimensions").textContent,
+  );
+  await hosted.setInputFiles("#picker", dng());
+  await hosted.click("#session");
+  await hosted.check("#remember");
+  await hosted.waitForFunction(() =>
+    document.querySelector("#storageStatus").textContent.startsWith("Saved"),
+  );
+  const countFiles = () =>
+    hosted.evaluate(async () => {
+      const root = await navigator.storage.getDirectory();
+      const dir = await root.getDirectoryHandle("storage-saver-studio");
+      let count = 0;
+      for await (const key of dir.keys()) count++;
+      return count;
+    });
+  assert.equal(await countFiles(), 1);
+  await hosted.reload();
+  await hosted.waitForFunction(
+    () => document.querySelector("#name").textContent === "chart.dng",
+  );
+  await hosted.click("#session");
+  await hosted.uncheck("#remember");
+  await hosted.waitForFunction(
+    () =>
+      document.querySelector("#storageStatus").textContent ===
+      "No session stored",
+  );
+  assert.equal(await countFiles(), 0);
+  await hosted.click("#closeStorage");
+  await hosted.click("[data-tab=Output]");
+  await hosted.selectOption("#opt-Format", "ultra");
+  const [restored] = await Promise.all([
+    hosted.waitForEvent("download"),
+    hosted.click("#export"),
+  ]);
+  assert(readFileSync(await restored.path()).includes(Buffer.from("MPF\0")));
+  if (backend === "WebGPU") {
+    await hosted.waitForFunction(
+      () => window.extended && !document.querySelector("#hdr").hidden,
+    );
+    await hosted.click("#stage", { position: { x: 2, y: 2 } });
+    await hosted.keyboard.down("h");
+    assert(await hosted.isHidden("#hdr"));
+    await hosted.keyboard.up("h");
+    assert(await hosted.isVisible("#hdr"));
+    console.log("Float16 HDR texture submission and SDR comparison passed");
+  }
+  console.log("OPFS restore, purge and continued export passed");
   assert.deepEqual(failures, []);
   console.log(
     "Oriented JPEG, EXIF sanitation, crop, resizing, WebP, ZIP, virtual copies, settings, removal and offline checks passed",

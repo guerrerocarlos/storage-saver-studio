@@ -1,7 +1,7 @@
 {
   "name": "storage-saver-studio-web",
   "scripts": {
-    "build": "node build.mjs",
+    "build": "bash compile.sh && node build.mjs",
     "test": "npm run build && node test.mjs",
     "format": "prettier --write *.js *.mjs *.html *.css"
   },

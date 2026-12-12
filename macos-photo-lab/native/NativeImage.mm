@@ -1,5 +1,6 @@
 #import <Foundation/Foundation.h>
 #include "NativeImage.h"
+#include "../../shared/Pixel.h"
 #include <libraw/libraw.h>
 #include <jpeglib.h>
 #include <libheif/heif.h>
@@ -16,7 +17,6 @@
 #include <thread>
 #include <dlfcn.h>
 
-struct RGB { float r,g,b; };
 struct PLImage { int w,h; PixelStorage<RGB> pixels; PLImage(int w,int h):w(w),h(h),pixels(size_t(w)*h){} };
 static thread_local std::string lastError;
 extern "C" const char *pl_error(){return lastError.c_str();}
@@ -35,8 +35,6 @@ static NSString *str(NSDictionary *d,NSString *k,NSString *def){id x=d[k];return
 static NSDictionary *dict(NSDictionary *d,NSString *k){id x=d[k];return [x isKindOfClass:[NSDictionary class]]?x:@{};}
 static std::vector<float> arr(id v){std::vector<float> a;if([v isKindOfClass:[NSArray class]])for(id x in v)a.push_back([x floatValue]);return a;}
 static void checkRaw(int r){if(r!=LIBRAW_SUCCESS)throw std::runtime_error(libraw_strerror(r));}
-static float clip(float v,float lo=0,float hi=1){return std::clamp(v,lo,hi);}
-static float lum(RGB v){return .2126f*v.r+.7152f*v.g+.0722f*v.b;}
 // Meter the linear RGB developed RAW, before baseline or creative edits.
 // A bounded grid is enough for stable scene percentiles, even at full size.
 extern "C" int pl_auto_exposure(const PLImage *image,double *ev,double *median,double *peak) {
@@ -68,15 +66,7 @@ extern "C" int pl_auto_exposure(const PLImage *image,double *ev,double *median,d
         return 1;
     }catch(const std::exception&e){lastError=e.what();return 0;}
 }
-static RGB mul(RGB v,float f){return {v.r*f,v.g*f,v.b*f};}
-static float gamma(float x){x=clip(x);return x<=.0031308f?12.92f*x:1.055f*powf(x,1.f/2.4f)-.055f;}
-static float linear(float x){return x<=.04045f?x/12.92f:powf((x+.055f)/1.055f,2.4f);}
-static RGB gam(RGB v){return {gamma(v.r),gamma(v.g),gamma(v.b)};}
-static RGB lin(RGB v){return {linear(v.r),linear(v.g),linear(v.b)};}
-static RGB lab(RGB v){v=lin(v);float l=cbrtf(.4122214708f*v.r+.5363325363f*v.g+.0514459929f*v.b),m=cbrtf(.2119034982f*v.r+.6806995451f*v.g+.1073969566f*v.b),s=cbrtf(.0883024619f*v.r+.2817188376f*v.g+.6299787005f*v.b);return {.2104542553f*l+.7936177850f*m-.0040720468f*s,1.9779984951f*l-2.4285922050f*m+.4505937099f*s,.0259040371f*l+.7827717662f*m-.8086757660f*s};}
-static RGB unlab(RGB v){float l=v.r+.3963377774f*v.g+.2158037573f*v.b,m=v.r-.1055613458f*v.g-.0638541728f*v.b,s=v.r-.0894841775f*v.g-1.2914855480f*v.b;l=l*l*l;m=m*m*m;s=s*s*s;return gam({4.0767416621f*l-3.3077115913f*m+.2309699292f*s,-1.2684380046f*l+2.6097574011f*m-.3413193965f*s,-.0041960863f*l-.7034186147f*m+1.7076147010f*s});}
 static float interp(const std::vector<double>& a,const std::vector<double>& b,double x){if(x<=a.front())return b.front();if(x>=a.back())return b.back();auto it=std::upper_bound(a.begin(),a.end(),x);size_t i=it-a.begin()-1;return b[i]+(b[i+1]-b[i])*(x-a[i])/(a[i+1]-a[i]);}
-static float hueValue(const std::vector<float>& v,float angle){if(v.empty())return 0;float pos=(angle<0?angle+2*M_PI:angle)*v.size()/(2*M_PI);int i=int(pos)%v.size();float f=pos-floorf(pos);return v[i]*(1-f)+v[(i+1)%v.size()]*f;}
 static std::vector<double> curveArray(id v){std::vector<double> a;if([v isKindOfClass:[NSArray class]])for(id x in v)a.push_back([x doubleValue]);return a;}
 static bool any(const std::vector<float>& v){return std::any_of(v.begin(),v.end(),[](float x){return x!=0;});}
 static int cpuThreads(){
@@ -235,7 +225,6 @@ static bool metalBaseline(const PLImage *src,PLImage *dst,const std::vector<doub
         [e setBuffer:a offset:0 atIndex:0];[e setBuffer:b offset:0 atIndex:1];[e setBuffer:k offset:0 atIndex:2];[e setBuffer:c offset:0 atIndex:3];[e setBuffer:h offset:0 atIndex:4];[e setBytes:&p length:sizeof(p) atIndex:5];
     });
 }
-struct GPUEditParams {uint32_t count,ns,nl,nr;float ev,wr,wg,wb,shadow,highlight,contrast,sat,vib;};
 static bool metalEdit(const PLImage *src,PLImage *dst,GPUEditParams p,const std::vector<float>& hs,const std::vector<float>& hl,const std::vector<float>& hr) {
     auto a=src->pixels.buffer(),b=dst->pixels.buffer();if(!a||!b||cpuOnly)return false;
     auto s=inputBuffer(hs.data(),hs.size()*sizeof(float)),l=inputBuffer(hl.data(),hl.size()*sizeof(float)),r=inputBuffer(hr.data(),hr.size()*sizeof(float));
@@ -262,7 +251,7 @@ extern "C" PLImage *pl_style(const PLImage *src,const char *preset,int stage){
             float ev=exp2(num(l,@"exposure")),wr=exp2(num(l,@"warmth")*.45),wg=exp2(-num(l,@"tint")*.35),wb=exp2(-num(l,@"warmth")*.45),shadow=num(l,@"shadows"),highlight=num(l,@"highlights"),contrast=1+num(l,@"contrast"),sat=num(s,@"saturation_response")*.16,vib=num(s,@"vibrance_response")*.26,detail=num(d,@"sharpen")-num(d,@"smooth");
             auto hs=arr(h[@"saturation"]),hl=arr(h[@"luminance"]),hr=arr(h[@"shift"]);bool hues=any(hs)||any(hl)||any(hr);
             GPUEditParams params{(uint32_t)src->pixels.size(),hues?(uint32_t)hs.size():0,hues?(uint32_t)hl.size():0,hues?(uint32_t)hr.size():0,ev,wr,wg,wb,shadow,highlight,contrast,sat,vib};
-            if(!metalEdit(src,o,params,hs,hl,hr)) rows(src->h,^(int j){for(int i=0;i<src->w;i++){size_t n=size_t(j)*src->w+i;auto a=mul(lin(src->pixels[n]),ev);a={a.r*wr,a.g*wg,a.b*wb};float lum0=lum(a),x=clip(lum0),target=lum0*exp2f(shadow*powf(1-x,3)+highlight*x*x);target=.18f*powf(std::max(target/.18f,1e-7f),contrast);auto b=gam(mul(a,lum0>1e-7?target/lum0:0));if(sat||vib){auto z=lab(b);float c=hypotf(z.g,z.b),factor=1+clip(c/.018f)*(sat+vib*clip(1-c/.20f));z.g*=factor;z.b*=factor;b=unlab(z);}if(hues){auto z=lab(b);float c=hypotf(z.g,z.b),angle=atan2f(z.b,z.g),gate=clip(c/.035f);c*=std::max(0.f,1+gate*hueValue(hs,angle));z.r=clip(z.r+gate*hueValue(hl,angle));angle+=gate*hueValue(hr,angle)*M_PI/180;z.g=c*cosf(angle);z.b=c*sinf(angle);b=unlab(z);}o->pixels[n]=b;}});
+            if(!metalEdit(src,o,params,hs,hl,hr)) rows(src->h,^(int j){for(int i=0;i<src->w;i++){size_t n=size_t(j)*src->w+i;o->pixels[n]=editPixel(src->pixels[n],params,hs,hl,hr);}});
             if(detail){auto smooth=std::make_unique<PLImage>(o->w,o->h);auto sm=smooth.get();if(!metalDetail(o,sm,detail)) rows(o->h,^(int y){for(int x=0;x<o->w;x++){size_t n=size_t(y)*o->w+x;auto v=o->pixels[n],a=o->pixels[size_t(std::max(0,y-1))*o->w+x],b=o->pixels[size_t(std::min(o->h-1,y+1))*o->w+x],c=o->pixels[size_t(y)*o->w+std::max(0,x-1)],d=o->pixels[size_t(y)*o->w+std::min(o->w-1,x+1)];sm->pixels[n]={clip(v.r+detail*(v.r-(a.r+b.r+c.r+d.r+4*v.r)/8)),clip(v.g+detail*(v.g-(a.g+b.g+c.g+d.g+4*v.g)/8)),clip(v.b+detail*(v.b-(a.b+b.b+c.b+d.b+4*v.b)/8))};}});out=std::move(smooth);}
         }return out.release();
     }catch(const std::exception&e){lastError=e.what();return nullptr;}}
@@ -316,7 +305,7 @@ static void renderHDRPixels(const PLImage *raw,const PLImage *p,NSDictionary *pr
             t[i*4]=clip(l.r*gain,0,64);t[i*4+1]=clip(l.g*gain,0,64);t[i*4+2]=clip(l.b*gain,0,64);t[i*4+3]=1;
         }});
     } else
-    if(!generated) rows(p->h,^(int y){for(int x=0;x<p->w;x++){size_t i=size_t(y)*p->w+x;auto v=p->pixels[i],l=lin(v);float light=lum(l),scene=lum(raw->pixels[i])*scale,w=clip((scene-threshold)/std::max(transition,1e-6f));w=w*w*(3-2*w);float gain=clip((light+strength*w*std::max(scene-light,0.f))/std::max(light,1e-5f),1,cap);s[i*4]=lrintf(v.r*255);s[i*4+1]=lrintf(v.g*255);s[i*4+2]=lrintf(v.b*255);s[i*4+3]=255;t[i*4]=clip(l.r*gain,0,cap);t[i*4+1]=clip(l.g*gain,0,cap);t[i*4+2]=clip(l.b*gain,0,cap);t[i*4+3]=1;}});
+    if(!generated) rows(p->h,^(int y){for(int x=0;x<p->w;x++){size_t i=size_t(y)*p->w+x;auto v=p->pixels[i],l=lin(v);float gain=highlightGain(raw->pixels[i],l,cap,scale,threshold,transition,strength);s[i*4]=lrintf(v.r*255);s[i*4+1]=lrintf(v.g*255);s[i*4+2]=lrintf(v.b*255);s[i*4+3]=255;t[i*4]=clip(l.r*gain,0,cap);t[i*4+1]=clip(l.g*gain,0,cap);t[i*4+2]=clip(l.b*gain,0,cap);t[i*4+3]=1;}});
  }
 extern "C" PLBytes pl_preview_hdr(const PLImage *raw,const PLImage *p,const PLImage *sourceHDR,const char *preset){
     @autoreleasepool{try{

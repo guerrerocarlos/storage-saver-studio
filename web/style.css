@@ -900,3 +900,33 @@ body.drag #stage:after {
   object-fit: contain;
   pointer-events: none;
 }
+#hdr {
+  z-index: 1;
+}
+.pane label {
+  z-index: 2;
+}
+#storage .row {
+  font-size: 14px;
+  display: flex;
+  justify-content: space-between;
+}
+#session {
+  color: #c6c8ce;
+}
+@media (max-width: 960px) {
+  #session span {
+    display: none;
+  }
+}
+@media (max-width: 510px) {
+  header .right {
+    gap: 1px;
+  }
+  header .primary span {
+    display: none;
+  }
+  header .primary {
+    gap: 0;
+  }
+}

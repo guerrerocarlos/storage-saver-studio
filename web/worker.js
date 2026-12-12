@@ -1,7 +1,9 @@
-import { colorRanges } from "./color.js";
+import { creative, encodeSpecial } from "./processing.js";
+import { isRaw, development, isHDR, special } from "./options.js";
+import { exifBytes, withMetadata } from "./metadata.js";
 import init from "libraw-wasm-nothread/dist/libraw.js";
 import wasm from "libraw-wasm-nothread/dist/libraw.wasm";
-import exif from "piexifjs";
+
 import { zipSync, strToU8 } from "fflate";
 
 let engine, cache;
@@ -12,12 +14,8 @@ function surface(w, h) {
   if (!ctx) throw Error("Not enough memory for this image");
   return ctx;
 }
-async function decode(file, small = false) {
-  if (
-    !/\.(cr[23]|nef|arw|dng|raf|raw|rw2|pef|orf|srw|nrw|3fr|iiq)$/i.test(
-      file.name,
-    )
-  )
+async function decode(file, small, options) {
+  if (!isRaw(file))
     return createImageBitmap(file, { imageOrientation: "from-image" });
   engine ??= await init({
     instantiateWasm(imports, ready) {
@@ -28,7 +26,17 @@ async function decode(file, small = false) {
   try {
     decoder.open(new Uint8Array(await file.arrayBuffer()), {
       halfSize: small,
-      useCameraWb: true,
+      useCameraWb: options.whiteBalance === 0,
+      useAutoWb: options.whiteBalance === 1,
+      userQual: options.demosaic,
+      highlight: options.highlightsMode,
+      noAutoBright: !options.autoBright,
+      expCorrec: options.rawEV !== 0,
+      expShift: 2 ** options.rawEV,
+      expPreser: options.preserve / 100,
+      threshold: options.denoise,
+      medPasses: options.median,
+      fbddNoiserd: options.fbdd,
       outputColor: 1,
       outputBps: 8,
       gamm: [1 / 2.4, 12.92],
@@ -62,18 +70,34 @@ async function sample(job, edge) {
     id,
     edit: { crop, turn },
   } = job;
-  const key = JSON.stringify([id, crop, turn, edge]);
+  const raw = { ...development };
+  if (isRaw(file) && job.edit.enabled && job.edit.raw)
+    for (const k in raw) raw[k] = job.edit[k];
+  const key = JSON.stringify([
+    id,
+    crop,
+    turn,
+    edge,
+    raw,
+    job.output?.type === "ultra",
+  ]);
   if (cache?.key === key) return cache;
+  cache?.neutral?.close();
   cache?.original.close();
   cache = null;
-  const src = await decode(file, job.thumbnail);
+  const src = await decode(file, job.thumbnail, raw);
   try {
     const { width, height } = src;
     const [W, H] = turn % 2 ? [height, width] : [width, height];
     const [x, y, cw, ch] = crop;
     const fw = Math.max(1, Math.round(W * cw)),
       fh = Math.max(1, Math.round(H * ch));
-    const [w, h] = fit(fw, fh, edge);
+    let [w, h] = fit(fw, fh, edge);
+    if (job.output?.type === "ultra" && !job.thumbnail) {
+      w -= w % 2;
+      h -= h % 2;
+      if (w < 8 || h < 8) throw Error("Image too small for Ultra HDR");
+    }
     if (w * h > 64000000 || Math.max(w, h) > 16384)
       throw Error("Image too large. Choose a smaller output size.");
     const c = surface(w, h);
@@ -84,6 +108,23 @@ async function sample(job, edge) {
     c.translate(W * (0.5 - x), H * (0.5 - y));
     c.rotate((turn * Math.PI) / 2);
     c.drawImage(src, -width / 2, -height / 2);
+    const original = c.canvas.transferToImageBitmap();
+    let neutral;
+    if (
+      !job.jobs &&
+      !job.thumbnail &&
+      !job.exporting &&
+      JSON.stringify(raw) !== JSON.stringify(development)
+    ) {
+      src.close();
+      const base = await decode(file, false, development);
+      try {
+        c.drawImage(base, -width / 2, -height / 2);
+        neutral = c.canvas.transferToImageBitmap();
+      } finally {
+        base.close();
+      }
+    }
     return (cache = {
       key,
       width,
@@ -92,23 +133,13 @@ async function sample(job, edge) {
       fh,
       w,
       h,
-      original: c.canvas.transferToImageBitmap(),
+      original,
+      neutral,
     });
   } finally {
     src.close();
   }
 }
-const linear = Float32Array.from({ length: 256 }, (_, i) =>
-  i <= 10 ? i / 3294.6 : ((i / 255 + 0.055) / 1.055) ** 2.4,
-);
-const gamma = Uint8ClampedArray.from(
-  { length: 16385 },
-  (_, i) =>
-    255 *
-    (i < 52 ? (12.92 * i) / 16384 : 1.055 * (i / 16384) ** (1 / 2.4) - 0.055),
-);
-const encode = (v) =>
-  gamma[Math.max(0, Math.min(16384, Math.round(v * 16384)))];
 function toneTable(points) {
   let j = 1;
   return Uint8ClampedArray.from({ length: 256 }, (_, x) => {
@@ -118,57 +149,13 @@ function toneTable(points) {
     return b + ((x - a) * (d - b)) / (c - a);
   });
 }
-function adjust(c, e) {
+async function adjust(c, e, draft) {
   const { width: w, height: h } = c.canvas;
-  const light = e.enabled && e.light,
-    color = e.enabled && e.color;
   const detail = e.enabled && e.detail ? e.sharpen - e.smooth : 0;
   const curves = e.curves && e.points.some(([x, y]) => x !== y);
-  const exposure = light ? 2 ** e.exposure : 1,
-    contrast = light ? 1 + e.contrast / 100 : 1;
-  const warmth = color ? e.warmth / 250 : 0,
-    tint = color ? e.tint / 250 : 0;
-  const sat = color ? e.saturation / 100 : 0,
-    vib = color ? e.vibrance / 100 : 0;
-  const sectors =
-    e.enabled && e.ranges && e.sectors.some((row) => row.some(Boolean))
-      ? e.sectors
-      : null;
-  const basic =
-    exposure !== 1 ||
-    contrast !== 1 ||
-    warmth ||
-    tint ||
-    (light && (e.highlights || e.shadows || e.whites || e.blacks));
-  if (!basic && !curves && !detail && !sat && !vib && !sectors) return;
   const pixels = c.getImageData(0, 0, w, h),
     p = pixels.data;
-  if (basic) {
-    // Map luminance to a linear gain once per bin, keeping neutrals neutral.
-    const gains = Float32Array.from({ length: 4097 }, (_, i) => {
-      const y = Math.max(i / 4096, 0.0001),
-        s = Math.sqrt(y);
-      const ev = light
-        ? (e.shadows * (1 - s) ** 3 +
-            e.highlights * s ** 3 +
-            e.whites * y ** 4 +
-            e.blacks * (1 - s) ** 8) /
-          75
-        : 0;
-      return exposure * 2 ** ev * (y / 0.18) ** (contrast - 1);
-    });
-    for (let i = 0; i < p.length; i += 4) {
-      let r = linear[p[i]] * (1 + warmth),
-        g = linear[p[i + 1]] * (1 - tint),
-        b = linear[p[i + 2]] * (1 - warmth);
-      const y = 0.2126 * r + 0.7152 * g + 0.0722 * b;
-      const k = gains[Math.min(4096, Math.round(y * 4096))];
-      p[i] = encode(k * r);
-      p[i + 1] = encode(k * g);
-      p[i + 2] = encode(k * b);
-    }
-  }
-  if (sat || vib || sectors) colorRanges(p, linear, encode, sat, vib, sectors);
+  const backend = await creative(p, e, draft);
   if (curves) {
     const lut = toneTable(e.points);
     for (let i = 0; i < p.length; i += 4) {
@@ -195,7 +182,8 @@ function adjust(c, e) {
                 4);
         }
   }
-  c.putImageData(pixels, 0, 0);
+  if (backend !== "Neutral" || curves || detail) c.putImageData(pixels, 0, 0);
+  return { backend, p };
 }
 function scope(canvas, mode) {
   if (mode === "None") return;
@@ -271,13 +259,45 @@ async function render(job, preview) {
   const s = await sample(job, preview ? Math.min(1440, edge) : edge);
   const c = surface(s.w, s.h);
   c.drawImage(s.original, 0, 0);
-  adjust(c, edit);
-  const [width, height] = fit(s.fw, s.fh, edge);
-  if (preview && job.draft) {
+  const raw = isHDR(output.type) ? c.getImageData(0, 0, s.w, s.h).data : null;
+  const { backend, p } = await adjust(c, edit, job.draft);
+  let [width, height] = fit(s.fw, s.fh, edge);
+  if (output.type === "ultra") {
+    width -= width % 2;
+    height -= height % 2;
+  }
+  if (special(output.type)) {
+    const metadata =
+      !preview && output.metadata
+        ? await exifBytes(job.file, width, height)
+        : null;
+    const result = await encodeSpecial(job, s, raw, p, metadata, preview);
+    if (!preview) return { blob: result, width, height };
     const shown = c.canvas.transferToImageBitmap(),
-      original = await createImageBitmap(s.original);
+      original = await createImageBitmap(s.neutral || s.original);
+    const mini = surface(...fit(s.w, s.h, 220));
+    mini.drawImage(shown, 0, 0, mini.canvas.width, mini.canvas.height);
     return {
       shown,
+      original,
+      backend,
+      hdr: result,
+      plot: scope(job.eye ? original : shown, job.scope),
+      width,
+      height,
+      sw: s.width,
+      sh: s.height,
+      thumb: job.draft
+        ? null
+        : await mini.canvas.convertToBlob({ type: "image/jpeg" }),
+    };
+  }
+  if (preview && job.draft) {
+    const shown = c.canvas.transferToImageBitmap(),
+      original = await createImageBitmap(s.neutral || s.original);
+    return {
+      shown,
+      backend,
       original,
       plot: scope(job.eye ? original : shown, job.scope),
       width,
@@ -297,12 +317,13 @@ async function render(job, preview) {
   const shown = job.encoded
     ? await createImageBitmap(blob)
     : c.canvas.transferToImageBitmap();
-  const original = await createImageBitmap(s.original);
+  const original = await createImageBitmap(s.neutral || s.original);
   const plot = scope(job.eye ? original : shown, job.scope);
   const mini = surface(...fit(s.w, s.h, 220));
   mini.drawImage(shown, 0, 0, mini.canvas.width, mini.canvas.height);
   return {
     shown,
+    backend,
     original,
     plot,
     width,
@@ -313,51 +334,11 @@ async function render(job, preview) {
     thumb: await mini.canvas.convertToBlob({ type: "image/jpeg" }),
   };
 }
-async function binary(blob) {
-  return new Promise((resolve, reject) => {
-    const r = new FileReader();
-    r.onload = () => resolve(r.result);
-    r.onerror = reject;
-    r.readAsBinaryString(blob);
-  });
-}
-async function withMetadata(file, { blob, width, height }) {
-  if (!/\.jpe?g$/i.test(file.name)) return blob;
-  const src = exif.load(await binary(file));
-  const pick = (dict, keys) =>
-    Object.fromEntries(
-      keys.filter((k) => dict[k] != null).map((k) => [k, dict[k]]),
-    );
-  const clean = {
-    "0th": {
-      ...pick(src["0th"], [270, 271, 272, 305, 306, 315, 33432]),
-      274: 1,
-    },
-    Exif: {
-      ...pick(
-        src.Exif,
-        [
-          33434, 33437, 34850, 34855, 36867, 36868, 37377, 37378, 37379, 37380,
-          37381, 37383, 37384, 37385, 37386, 37510, 37520, 37521, 37522, 41986,
-          41987, 41989, 42032, 42033, 42035, 42036, 42037,
-        ],
-      ),
-      40962: width,
-      40963: height,
-      40961: 1,
-    },
-    GPS: src.GPS,
-  };
-  const bytes = exif.insert(exif.dump(clean), await binary(blob));
-  return new Blob([Uint8Array.from(bytes, (v) => v.charCodeAt(0))], {
-    type: blob.type,
-  });
-}
 async function save(jobs) {
   const entries = Object.create(null);
   for (const job of jobs) {
     const { file, output } = job;
-    const result = await render(job, false);
+    const result = await render({ ...job, exporting: true }, false);
     let blob = result.blob;
     if (output.metadata && output.type === "jpeg") {
       try {
@@ -371,7 +352,11 @@ async function save(jobs) {
     const base =
       file.name.replace(/\.[^.]+$/, "").replace(/[^\p{L}\p{N} _-]/gu, "_") ||
       "Photo";
-    const ext = output.type === "jpeg" ? "jpg" : output.type;
+    const ext = ["jpeg", "ultra"].includes(output.type)
+      ? "jpg"
+      : output.type === "pq"
+        ? "heic"
+        : output.type;
     let n = 1,
       name = base + "-edited." + ext;
     while (entries[name]) name = base + "-edited-" + ++n + "." + ext;
@@ -404,7 +389,9 @@ self.onmessage = async ({ data: job }) => {
     } else result = await render(job, true);
     postMessage(
       result,
-      [result.shown, result.original, result.plot].filter(Boolean),
+      [result.shown, result.original, result.plot, result.hdr?.buffer].filter(
+        Boolean,
+      ),
     );
   } catch (err) {
     postMessage({ error: err.message || "Cannot decode this file" });

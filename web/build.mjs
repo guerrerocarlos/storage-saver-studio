@@ -30,7 +30,7 @@ const samples = [
   readFileSync("samples/" + id + ".jpg").toString("base64"),
 ]);
 const symbols = {};
-for (const name of "Aperture Plus Download Images RotateCcw RotateCw Undo2 Redo2 Crop Columns2 Eye ChevronDown ChevronRight ChevronLeft Minus Maximize2 X SlidersHorizontal ChartSpline Settings2 CircleHelp Sun Palette Focus CircleDashed ArrowRight FileImage".split(
+for (const name of "Database Aperture Plus Download Images RotateCcw RotateCw Undo2 Redo2 Crop Columns2 Eye ChevronDown ChevronRight ChevronLeft Minus Maximize2 X SlidersHorizontal ChartSpline Settings2 CircleHelp Sun Palette Focus CircleDashed ArrowRight FileImage".split(
   " ",
 )) {
   if (!icons[name]) throw Error("Unknown icon " + name);
@@ -56,6 +56,16 @@ const script = await bundle("studio.js", {
   ICONS: JSON.stringify(symbols),
 });
 const licenses =
+  [
+    "libheif/COPYING",
+    "kvazaar/LICENSE",
+    "libultrahdr/LICENSE",
+    "webjpeg/LICENSE.md",
+    "webjpeg/README.ijg",
+  ]
+    .map((path) => path + "\n" + read("../.deps/" + path))
+    .join("\n") +
+  "\n" +
   ["LibRaw-COPYRIGHT", "LibRaw-LICENSE.CDDL"]
     .map((n) => read("notices/" + n))
     .join("\n") +

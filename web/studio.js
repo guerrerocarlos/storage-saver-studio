@@ -1,3 +1,16 @@
+import {
+  development,
+  formats,
+  hdrDefaults,
+  isHDR,
+  special,
+  isRaw,
+  validateRaw,
+} from "./options.js";
+import { restoreSession, storeSession } from "./session.js";
+import { available, present, setupDisplay } from "./display.js";
+let hdrDisplay = true,
+  hHeld = false;
 const $ = (s) => document.querySelector(s),
   by = (id) => document.getElementById(id);
 const symbols = ICONS;
@@ -13,6 +26,7 @@ const size = (n) =>
     : Math.max(1, Math.round(n / 1024)) + " KB";
 const identity = () => [0, 0, 1, 1];
 const defaults = () => ({
+  ...development,
   enabled: true,
   light: true,
   color: true,
@@ -40,6 +54,7 @@ const defaults = () => ({
   smooth: 0,
 });
 const output = {
+  ...hdrDefaults,
   type: "jpeg",
   edge: 3840,
   quality: 40,
@@ -147,6 +162,7 @@ function tile(p) {
   el.append(badge);
 }
 function strip() {
+  scheduleStore();
   const row = by("photos");
   for (const p of photos) {
     if (!p.tile) {
@@ -237,6 +253,7 @@ function attach(file) {
   if (!active || crop || !file) return;
   discardReference();
   active.reference = file;
+  scheduleStore();
   split = false;
   by("compare").classList.remove("active");
   panel();
@@ -270,11 +287,12 @@ function showPlaceholder() {
   else img.removeAttribute("src");
 }
 function clearFrame() {
+  present(by("hdr"), null, false);
   showPlaceholder();
   frame?.shown.close();
   frame?.original.close();
   frame = null;
-  for (const c of document.querySelectorAll(".pane canvas,#graph"))
+  for (const c of document.querySelectorAll(".pane canvas:not(#hdr),#graph"))
     c.getContext("2d").clearRect(0, 0, c.width, c.height);
   by("dimensions").textContent = "";
   by("left").hidden = true;
@@ -283,6 +301,7 @@ function clearFrame() {
   by("eye").classList.remove("active");
 }
 function request() {
+  scheduleStore();
   summary();
   if (!active) return;
   if (busy) {
@@ -299,9 +318,9 @@ function request() {
   pending = false;
   const task = {
     ...job(active),
-    draft: editing && !encoded,
+    draft: editing && (!encoded || special(output.type)),
     scope: by("scope").value,
-    encoded: encoded && !crop,
+    encoded: encoded && !crop && !special(output.type),
     eye: holding,
   };
   if (crop) task.edit = { ...active.edit, crop: identity(), turn: crop.turn };
@@ -325,7 +344,8 @@ preview.onmessage = ({ data: r }) => {
   } else if (valid) {
     frame?.shown.close();
     frame?.original.close();
-    if (!r.estimate && frame) r.estimate = frame.estimate;
+    if (!r.estimate && frame && !special(output.type))
+      r.estimate = frame.estimate;
     frame = r;
     if (!crop && r.thumb) thumbnail(active, r.thumb);
     if (r.plot) {
@@ -365,6 +385,17 @@ function draw() {
     $("#live canvas"),
     useReference ? refImage : holding ? frame.original : frame.shown,
   );
+  present(
+    by("hdr"),
+    frame,
+    hdrDisplay &&
+      !hHeld &&
+      !holding &&
+      !useReference &&
+      !crop &&
+      isHDR(output.type),
+  );
+  by("stage").dataset.backend = frame.backend || "";
   by("dimensions").textContent = frame.sw + " × " + frame.sh;
   layout();
 }
@@ -461,7 +492,11 @@ function release() {
   }
   eye(false);
 }
-window.onblur = release;
+window.onblur = () => {
+  hHeld = false;
+  release();
+  draw();
+};
 by("full").onclick = () => document.body.classList.toggle("focus");
 by("stage").ondblclick = () => {
   if (!crop && active) by("full").click();
@@ -550,9 +585,10 @@ function clearSession() {
   queue = [];
 }
 function applyRecipe(data) {
-  const e = data.edit;
+  const e = data.edit && { ...development, ...data.edit };
   if (data.studio_web !== 1 || !e)
     throw Error("Expected a Studio web settings file");
+  validateRaw(e);
   const clean = defaults();
   for (const [k, v] of Object.entries(clean)) {
     if (Array.isArray(v)) continue;
@@ -608,7 +644,7 @@ function applyRecipe(data) {
   const out = data.output;
   if (
     out &&
-    ["jpeg", "webp", "png"].includes(out.type) &&
+    Object.hasOwn(formats, out.type) &&
     [0, 3840, 2560, 1920, 1440, 1080].includes(out.edge) &&
     Number.isInteger(out.quality) &&
     out.quality >= 1 &&
@@ -617,6 +653,8 @@ function applyRecipe(data) {
     // Keep local privacy and download preferences when applying someone else's recipe.
     Object.assign(output, {
       type: out.type,
+      strength: Number.isFinite(out.strength) ? clamp(out.strength, 0, 2) : 1,
+      headroom: [2, 4, 8].includes(out.headroom) ? out.headroom : 4,
       edge: out.edge,
       quality: out.quality,
     });
@@ -656,7 +694,12 @@ async function load(files, sample = false) {
   queue.push(...added);
   fillStrip();
   if (!sample)
-    note("Local session · Exports are SDR. Export before closing.", 5000);
+    note(
+      remembering
+        ? "Local session enabled"
+        : "Session in memory · Use Session to keep photos after closing.",
+      4500,
+    );
 }
 function samples() {
   load(
@@ -703,6 +746,7 @@ const groups = [
     ["exposure", "contrast", "highlights", "shadows", "whites", "blacks"],
   ],
   ["color", "Color", "Palette", ["warmth", "tint", "vibrance", "saturation"]],
+  ["raw", "RAW development", "Aperture", []],
   ["ranges", "Color ranges", "CircleDashed", []],
   ["detail", "Detail", "Focus", ["sharpen", "smooth"]],
 ];
@@ -714,6 +758,45 @@ const gradients = {
 };
 let sector = 0;
 const closed = new Set(["ranges"]);
+function rawPanel(e) {
+  for (const [key, name, values] of [
+    ["whiteBalance", "White balance", ["Camera", "Auto", "Daylight"]],
+    ["demosaic", "Demosaic", ["Linear", "VNG", "PPG", "AHD"]],
+    [
+      "highlightsMode",
+      "Highlights",
+      [
+        "Clip",
+        "Unclip",
+        "Blend",
+        "Rebuild 3",
+        "Rebuild 4",
+        "Rebuild 5",
+        "Rebuild 6",
+        "Rebuild 7",
+        "Rebuild 8",
+        "Rebuild 9",
+      ],
+    ],
+    ["fbdd", "FBDD", ["Off", "Light", "Full"]],
+  ]) {
+    option(
+      name,
+      values.map((v, i) => [i, v]),
+      e[key],
+      (v) => update({ [key]: Number(v) }),
+    );
+  }
+  setting("Auto brightness", e.autoBright, (v) => update({ autoBright: v }));
+  for (const [key, min, max, step] of [
+    ["rawEV", -2, 2, 0.01],
+    ["preserve", 0, 100, 1],
+    ["denoise", 0, 100, 1],
+    ["median", 0, 5, 1],
+  ]) {
+    slider(area, key, e[key], min, max, step, (v) => patch({ [key]: v }));
+  }
+}
 function huePanel(parent, e) {
   const dots = element(parent, "div", "dots");
   for (let i = 0; i < 12; i++) {
@@ -757,10 +840,14 @@ function toggle(parent, label, on, fn) {
   el.type = "checkbox";
   el.checked = on;
   el.setAttribute("aria-label", label);
-  el.onchange = () => fn(el.checked);
+  el.onchange = () => {
+    fn(el.checked);
+    scheduleStore();
+  };
 }
 function slider(parent, key, value, low, high, step, fn, save = true) {
-  const label = key[0].toUpperCase() + key.slice(1);
+  const label =
+    key === "rawEV" ? "RAW EV" : key[0].toUpperCase() + key.slice(1);
   const row = element(parent, "div", "row");
   const text = element(row, "label", "", label);
   const range = element(row, "input", "");
@@ -796,7 +883,7 @@ function slider(parent, key, value, low, high, step, fn, save = true) {
     request();
   };
   range.ondblclick = () => {
-    apply(low === 1 ? 40 : 0);
+    apply(key === "strength" ? 1 : low === 1 ? 40 : 0);
     tracking = false;
   };
   number.onchange = () => {
@@ -831,6 +918,7 @@ function heading(name, reset) {
 function showTab(next) {
   tab = next;
   area.scrollTop = 0;
+  scheduleStore();
   panel();
 }
 for (const b of document.querySelectorAll("[data-tab]"))
@@ -856,6 +944,7 @@ function panel() {
     master.style.marginRight = "auto";
     toggle(master, "Adjustments", e.enabled, (v) => update({ enabled: v }));
     for (const [key, title, symbol, controls] of groups) {
+      if (key === "raw" && !isRaw(active.file)) continue;
       const g = element(area, "section", "group");
       const head = element(g, "div", "groupTitle");
       const btn = element(head, "button", "");
@@ -874,6 +963,7 @@ function panel() {
       if (closed.has(key)) continue;
       const sliders = element(g, "div", "sliders");
       if (!e.enabled || !e[key]) sliders.style.opacity = 0.45;
+      if (key === "raw") rawPanel(e);
       if (key === "ranges") huePanel(sliders, e);
       for (const k of controls)
         slider(
@@ -897,6 +987,7 @@ function panel() {
       element(ref, "button", "", "Detach").onclick = () => {
         discardReference();
         active.reference = null;
+        scheduleStore();
         split = false;
         by("compare").classList.remove("active");
         draw();
@@ -927,6 +1018,7 @@ function panel() {
   } else {
     heading("Export settings", () => {
       Object.assign(output, {
+        ...hdrDefaults,
         type: "jpeg",
         quality: 40,
         edge: 3840,
@@ -936,20 +1028,11 @@ function panel() {
       panel();
       request();
     });
-    option(
-      "Format",
-      [
-        ["jpeg", "JPEG"],
-        ["webp", "WebP"],
-        ["png", "PNG"],
-      ],
-      output.type,
-      (v) => {
-        output.type = v;
-        panel();
-        request();
-      },
-    );
+    option("Format", Object.entries(formats), output.type, (v) => {
+      output.type = v;
+      panel();
+      request();
+    });
     option(
       "Long edge",
       [
@@ -980,11 +1063,58 @@ function panel() {
         },
         false,
       );
-    setting("Preview compression", encoded, (v) => {
-      encoded = v;
-      request();
-    });
-    if (output.type === "jpeg")
+    if (isHDR(output.type)) {
+      option(
+        "Headroom",
+        [
+          [2, "2×"],
+          [4, "4×"],
+          [8, "8×"],
+        ],
+        output.headroom,
+        (v) => {
+          output.headroom = +v;
+          request();
+        },
+      );
+      slider(
+        area,
+        "strength",
+        output.strength,
+        0,
+        2,
+        0.01,
+        (v) => {
+          output.strength = v;
+          request();
+        },
+        false,
+      );
+      setting("HDR display", hdrDisplay, (v) => {
+        hdrDisplay = v;
+        draw();
+      });
+      element(
+        area,
+        "p",
+        "",
+        available()
+          ? "Hold H to check SDR."
+          : "SDR preview on this display. The export still contains HDR.",
+      );
+      element(
+        area,
+        "p",
+        "",
+        "Calibrated JPEGs use their embedded gain. Other SDR images use generated highlight expansion. Ultra HDR rounds odd dimensions down.",
+      );
+    }
+    if (!special(output.type))
+      setting("Preview compression", encoded, (v) => {
+        encoded = v;
+        request();
+      });
+    if (output.type === "jpeg" || special(output.type))
       setting(
         "Keep JPEG EXIF and GPS",
         output.metadata,
@@ -999,9 +1129,11 @@ function panel() {
       area,
       "p",
       "",
-      "Exports are SDR in sRGB, without upscaling. Transparency is flattened onto white. Preview size estimates can differ from the final file.",
+      special(output.type)
+        ? "Full codec compression runs on export. Transparent areas become white."
+        : "SDR in sRGB. Transparent areas become white. Sizes are estimates.",
     );
-    if (output.type === "jpeg")
+    if (output.type === "jpeg" || special(output.type))
       element(
         area,
         "p",
@@ -1088,7 +1220,7 @@ function curveEditor(canvas) {
   paint();
 }
 function summary() {
-  const type = output.type.toUpperCase();
+  const type = formats[output.type];
   by("format").textContent = [
     type,
     output.edge === 3840
@@ -1281,7 +1413,7 @@ for (const [key, action] of [
 }
 let clipboard;
 window.onkeydown = (e) => {
-  if (by("info").open) return;
+  if (by("info").open || by("storage").open) return;
   const k = e.key.toLowerCase(),
     cmd = e.metaKey || e.ctrlKey;
   if (crop) {
@@ -1311,6 +1443,11 @@ window.onkeydown = (e) => {
   )
     return;
   if (!cmd && e.target.matches("input") && k.startsWith("arrow")) return;
+  if (!cmd && k === "h" && !e.repeat) {
+    hHeld = true;
+    draw();
+    return;
+  }
   if (e.ctrlKey && k === " " && active.reference) {
     e.preventDefault();
     if (!e.repeat) {
@@ -1362,6 +1499,95 @@ window.onkeydown = (e) => {
   else action();
 };
 window.onkeyup = (e) => {
+  if (e.key.toLowerCase() === "h") {
+    hHeld = false;
+    draw();
+  }
   if (e.key === " ") release();
 };
-samples();
+
+let remembering = false,
+  debounce,
+  generation = 0,
+  revision = 0;
+const status = by("storageStatus");
+by("session").onclick = () => by("storage").showModal();
+by("closeStorage").onclick = () => by("storage").close();
+function scheduleStore() {
+  if (!remembering || demo) return;
+  clearTimeout(debounce);
+  status.textContent = "Saving…";
+  const token = ++generation;
+  debounce = setTimeout(() => persist(token), 250);
+}
+async function persist(token) {
+  const state = remembering
+    ? {
+        photos,
+        active: photos.indexOf(active),
+        selected: photos.map((p) => selected.has(p)),
+        output: { ...output },
+        scope: by("scope").value,
+        tab,
+        hdrDisplay,
+      }
+    : null;
+  try {
+    await storeSession(state);
+    if (token !== generation) return;
+    revision = token;
+    status.textContent = remembering
+      ? "Saved in this browser"
+      : "No session stored";
+  } catch (error) {
+    if (token !== generation) return;
+    status.textContent = "Storage failed. " + error.message;
+    note(status.textContent, 0);
+  }
+}
+by("remember").onchange = () => {
+  clearTimeout(debounce);
+  remembering = by("remember").checked;
+  status.textContent = remembering ? "Saving…" : "Removing stored copies…";
+  if (remembering && demo) {
+    status.textContent = "Waiting for imported photos";
+    return;
+  }
+  persist(++generation);
+};
+window.addEventListener("beforeunload", (e) => {
+  if (saving || (remembering && generation !== revision)) {
+    e.preventDefault();
+    e.returnValue = true;
+  }
+});
+async function start() {
+  try {
+    const state = await restoreSession();
+    if (photos.length) return;
+    if (state) {
+      remembering = by("remember").checked = true;
+      status.textContent = "Saved in this browser";
+      photos = state.photos;
+      for (const p of photos) sequence = Math.max(sequence, p.source);
+      selected = new Set(photos.filter((_, i) => state.selected[i]));
+      Object.assign(output, state.output);
+      by("scope").value = state.scope;
+      by("graph").hidden = state.scope === "None";
+      tab = state.tab;
+      hdrDisplay = state.hdrDisplay;
+      activate(photos[state.active]);
+      queue.push(...photos);
+      fillStrip();
+      return;
+    }
+  } catch (error) {
+    status.textContent = "Cannot restore. " + error.message;
+  }
+  if (!photos.length) samples();
+}
+setupDisplay(by("hdr"), () => {
+  draw();
+  if (tab === "Output") panel();
+});
+start();

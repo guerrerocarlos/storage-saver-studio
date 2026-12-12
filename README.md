@@ -6,7 +6,9 @@ Native macOS RAW and JPEG editor, photo compressor and JPEG / HEIC HDR experimen
 
 ## Browser edition
 
-[Storage Saver Studio Web](web/README.md) runs locally in a single offline HTML file. Import photos, edit and compare them, and download SDR JPEG, WebP or PNG images. To build it, run `cd web && npm ci && npm run build`, then open `web/dist/index.html` from the repository in Chrome. The browser edition has its own settings format. Use the native app for HDR and HEIC export.
+[Storage Saver Studio Web](web/README.md) runs offline in one HTML file. Develop RAW photos, compare edits and export JPEG, Ultra HDR JPEG, 10-bit SDR or PQ HDR HEIC, WebP and PNG. Choose **Session → Remember session** to keep local copies and edits between visits. The web and native apps share C++ color and highlight processing. Each has its own settings format.
+
+See the [build prerequisites](web/README.md#build-and-verify), run `cd web && npm ci && npm run build` from the repository root and open `web/dist/index.html` in Chrome.
 
 ## SSS Light CLI (SDR RAW batch renderer)
 

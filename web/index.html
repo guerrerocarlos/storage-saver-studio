@@ -37,6 +37,9 @@
         ></button>
       </div>
       <div class="right">
+        <button id="session" title="Local session">
+          <i data-icon="Database"></i><span>Session</span>
+        </button>
         <button
           id="help"
           title="Help and shortcuts"
@@ -56,7 +59,8 @@
             </div>
             <div class="pane" id="live">
               <img id="placeholder" hidden alt="" />
-              <canvas></canvas><label hidden>Edited</label>
+              <canvas></canvas><canvas id="hdr" hidden></canvas
+              ><label hidden>Edited</label>
             </div>
           </div>
           <div id="cropbox" hidden>
@@ -170,19 +174,37 @@
       hidden
       accept="image/*,.dng,.cr2,.cr3,.arw,.nef,.raf,.orf,.rw2,.pef,.srw,.raw,.nrw,.3fr,.iiq,.json"
     />
+    <dialog id="storage">
+      <button id="closeStorage" title="Close" data-icon="X"></button>
+      <h2>Local session</h2>
+      <p>
+        Keep copies of imported photos and references, edits, marks and output
+        settings in this browser on this device. Leave this page at the same
+        address to resume.
+      </p>
+      <label class="row option"
+        >Remember session<input class="switch" id="remember" type="checkbox"
+      /></label>
+      <p id="storageStatus" role="status">No session stored</p>
+      <p>
+        Wait for saving to finish before closing. Turning this off removes
+        stored copies. Originals on disk are untouched. Browser storage can be
+        cleared, so always keep your originals.
+      </p>
+    </dialog>
     <dialog id="info">
       <button id="closeHelp" title="Close" data-icon="X"></button>
       <h2>Storage Saver Studio</h2>
       <p>
         Photos stay on this device. Drop files anywhere or use Import. Your
-        first import replaces the samples. Edits last until you close or reload
-        the page. Export before leaving.
+        first import replaces the samples. Use Session to keep local copies
+        between visits. Otherwise export before leaving.
       </p>
       <p>
-        Output is SDR in sRGB. HDR sources lose their gain maps. JPEGs can
-        retain selected EXIF including GPS. Other exports omit source metadata.
-        Use Output to include a reusable web settings file, then drop that JSON
-        onto a selected photo to apply it.
+        Output defaults to SDR. Select Ultra HDR JPEG or PQ HEIC to export HDR.
+        JPEG and HEIC can retain selected EXIF including GPS. Other exports omit
+        source metadata. Use Output to include a reusable web settings file,
+        then drop that JSON onto a selected photo to apply it.
       </p>
       <p>
         Use Attach reference in Edit or Option-drop one image on the viewer.
@@ -203,6 +225,10 @@
           libraw-wasm-nothread. LibRaw 0.22.1 (CDDL 1.0) source at
           https://github.com/LibRaw/LibRaw/tree/0.22.1. Build scripts at
           https://github.com/garbarok/libraw-wasm-nothread. Icons by Lucide.
+          HEIC uses libheif and Kvazaar. Ultra HDR uses Google libultrahdr. This
+          software is based in part on the work of the Independent JPEG Group.
+          Codec sources and relinking instructions are in web/build-codecs.sh
+          and web/README.md in guerrerocarlos/storage-saver-studio.
         </p>
         <pre><!--LICENSES--></pre>
       </details>
