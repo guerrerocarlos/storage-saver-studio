@@ -36,7 +36,9 @@ Set colors as `name = #RRGGBB` and save to apply them to the open app.
 Lines beginning with `#` are comments. Remove or comment out individual
 settings to restore their defaults. If a line is invalid, the app displays
 its line number and keeps the last valid palette until the file is fixed.
-Native macOS menus, dialogs and system cursors use the system appearance.
+The Opt., Prog. and Lossless checkboxes use the same gray `window.accent`
+as the adjustment panel checkboxes. Native macOS menus, dialogs and system
+cursors use the system appearance.
 Theme settings are local and affect UI drawing only.
 
 The compact top toolbar shares the window’s traffic-light row. Use the

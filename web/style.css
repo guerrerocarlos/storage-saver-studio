@@ -187,7 +187,30 @@ nav button {
 }
 #jpegControls input {
   margin: 0;
-  accent-color: #888;
+  cursor: pointer;
+}
+@media (forced-colors: none) {
+  #jpegControls input {
+    appearance: none;
+    width: 14px;
+    height: 14px;
+    border-radius: 4px;
+    background: #333;
+    display: grid;
+    place-items: center;
+  }
+  #jpegControls input:checked {
+    background: #777;
+  }
+  #jpegControls input:checked::before {
+    content: "";
+    box-sizing: border-box;
+    width: 6px;
+    height: 9px;
+    border: solid white;
+    border-width: 0 2px 2px 0;
+    transform: translateY(-1px) rotate(45deg);
+  }
 }
 #resolution input {
   background: #2b2b2b;

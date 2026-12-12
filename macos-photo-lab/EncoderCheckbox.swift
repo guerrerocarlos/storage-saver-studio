@@ -15,6 +15,8 @@ struct EncoderCheckbox:NSViewRepresentable {
     let fullName:String
     let detail:String
     @Binding var isOn:Bool
+    // AppKit checkboxes do not inherit the surrounding SwiftUI tint.
+    private let accent=UITheme.native("window.accent")
 
     final class Coordinator:NSObject {
         var parent:EncoderCheckbox
@@ -25,6 +27,7 @@ struct EncoderCheckbox:NSViewRepresentable {
     func makeNativeButton(target:AnyObject?,action:Selector?)->NSButton {
         let button=PointingButton(checkboxWithTitle:title,target:target,action:action)
         button.controlSize = .small
+        button.bezelColor=accent
         button.font=NSFont.systemFont(ofSize:NSFont.smallSystemFontSize)
         button.focusRingType = .none
         button.toolTip=fullName+" — "+detail
@@ -38,6 +41,7 @@ struct EncoderCheckbox:NSViewRepresentable {
     }
     func updateNSView(_ button:NSButton,context:Context) {
         context.coordinator.parent=self
+        if button.bezelColor != accent {button.bezelColor=accent}
         let state:NSControl.StateValue=isOn ? .on:.off
         if button.state != state {button.state=state}
     }

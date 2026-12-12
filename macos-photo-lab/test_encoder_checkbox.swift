@@ -11,12 +11,15 @@ import SwiftUI
         let button=control.makeNativeButton(target:coordinator,action:#selector(EncoderCheckbox.Coordinator.changed(_:)))
         precondition(button.toolTip=="Optimized — Huffman tables")
         precondition(button.title=="Opt." && button.state == .on)
+        let accent=UITheme.native("window.accent")
+        precondition(button.bezelColor==accent && accent.redComponent==accent.greenComponent && accent.greenComponent==accent.blueComponent)
         button.state = .off
         coordinator.changed(button)
         precondition(!enabled)
         let progressive=EncoderCheckbox(title:"Prog.",fullName:"Progressive",detail:"JPEG scans",isOn:binding)
         let other=progressive.makeNativeButton(target:nil,action:nil)
         precondition(other.toolTip=="Progressive — JPEG scans" && other.title=="Prog." && other.state == .off)
+        precondition(other.bezelColor==accent && button.bezelColor==accent)
         precondition(button.fittingSize.width>0 && other.fittingSize.width>0)
         var depth=0
         let popup=EncoderPopup(fullName:"TU intra depth",detail:"Maximum subdivision depth",
