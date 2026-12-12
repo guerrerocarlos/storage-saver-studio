@@ -11,6 +11,8 @@ on:
       - macos-photo-lab/native/bundle-libraries.*
       - scripts/verify-macos-bundle.sh
       - scripts/package-macos.sh
+      - linux-desktop/package.sh
+      - linux-desktop/test.py
   workflow_dispatch:
 
 # A newer version must not cancel a release already building.
@@ -147,7 +149,7 @@ jobs:
           sudo apt-get install -y desktop-file-utils xvfb xauth
           ./linux-desktop/package.sh
           sudo apt-get install -y ./linux-desktop/dist/*.deb
-          xvfb-run -a -s "-screen 0 1600x1000x24" /usr/bin/python3 linux-desktop/test.py
+          timeout 180s xvfb-run -a -s "-screen 0 1600x1000x24" /usr/bin/python3 linux-desktop/test.py
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:
           name: installer-linux

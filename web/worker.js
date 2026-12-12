@@ -24,7 +24,8 @@ function surface(w, h) {
 async function decode(file, small, options) {
   if (!isRaw(file)) {
     try {
-      return await createImageBitmap(file, { imageOrientation: "from-image" });
+      // EXIF orientation is the default. Qt 6.4 rejects the explicit "from-image" option.
+      return await createImageBitmap(file);
     } catch {
       throw Error("This browser could not decode the source image.");
     }
