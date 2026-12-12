@@ -157,8 +157,9 @@ The native close, minimize and zoom/full-screen buttons share the top toolbar, w
    embedded gain map. AVIF offers 8-bit SDR, 10-bit SDR or 10-bit PQ HDR.
    The HDR panel switch enables HDR independently of panel visibility.
    The Save pill's chevron opens save options.
-   For SDR AVIF the gear opens AV1 speed and lossless controls. Lossless
-   mode uses full-resolution RGB at the selected bit depth. Lossy SDR
+   For SDR AVIF, choose AV1 speed and **Lossless** directly in the top toolbar.
+   Lossless mode hides quality and chroma controls and uses full-resolution
+   RGB at the selected bit depth. Lossy SDR
    supports 4:2:0, 4:2:2 and 4:4:4. LibRaw and AV1 share the CPU budget.
    JPEG supports optimized Huffman tables and progressive scans. Ultra HDR
    offers Realtime and Best quality presets. Legacy HEIC selections map to

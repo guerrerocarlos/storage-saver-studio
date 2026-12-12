@@ -2815,7 +2815,6 @@ struct ContentView: View {
     @State private var editorPanelDragWidth:Double?
     @FocusState private var exportFocused:Bool
     @State private var initialExportFocusApplied=false
-    @State private var showAdvancedAVIF=false
     private var filmstripHeight:CGFloat {CGFloat(FilmstripSizing.clamped(storedFilmstripHeight))}
     typealias SidebarMode=EditorSidebarMode
     @State private var sidebarMode:SidebarMode = .edit
@@ -3239,35 +3238,29 @@ struct ContentView: View {
         }
     }
     var outputSelectors:some View {
-                HStack(spacing:6) {
-                        formatSelector
-                        if m.advanced.outputSelection != "avif_sdr" || !(m.advanced.avifLossless ?? false) {
-                            qualityPicker(m.advanced.outputFamily=="AVIF" ? "AVIF quality":"JPEG quality",value:m.advanced.outputFamily=="AVIF" ? Binding(get:{m.advanced.avifQuality ?? 40},set:{m.advanced.avifQuality=$0}):$m.advanced.jpegQuality)
-                        }
-                        if m.advanced.outputFamily=="JPEG" {
-                            chromaPicker
-                            jpegEncodingChecks
-                        } else {
-                            if m.advanced.outputSelection=="avif_sdr" && !(m.advanced.avifLossless ?? false) {chromaPicker}
-                            Picker("AVIF format / bit depth",selection:Binding(get:{m.advanced.avifFormatChoice},set:{choice in
-                                var next=m.advanced;next.avifFormatChoice=choice;m.advanced=next
-                            })) {
-                                ForEach(AVIFFormatChoice.allCases,id:\.self) {choice in
-                                    Text(choice.rawValue).tag(choice)
-                                }
-                            }.labelsHidden().frame(width:145).controlSize(.small).pointingCursor()
-                             .help("Choose 8-bit SDR, 10-bit SDR or 10-bit PQ HDR AVIF.")
-                            if m.advanced.outputSelection=="avif_sdr" {
-                                Toggle(isOn:$showAdvancedAVIF) {
-                                    Image(systemName:showAdvancedAVIF ? "gearshape.fill":"gearshape")
-                                        .font(.system(size:13,weight:.medium))
-                                }
-                                    .toggleStyle(.button).controlSize(.small).focusEffectDisabled().pointingCursor()
-                                    .help(showAdvancedAVIF ? "Hide advanced AVIF encoder settings":"Show advanced AVIF encoder settings")
-                                    .accessibilityLabel("Advanced AVIF settings")
-                            }
-                        }
-                }.fixedSize(horizontal:true,vertical:false).focusEffectDisabled()
+        HStack(spacing:6) {
+            formatSelector
+            if m.advanced.outputFamily=="JPEG" {
+                qualityPicker("JPEG quality",value:$m.advanced.jpegQuality)
+                chromaPicker
+                jpegEncodingChecks
+            } else {
+                Picker("AVIF format / bit depth",selection:Binding(get:{m.advanced.avifFormatChoice},set:{choice in
+                    var next=m.advanced;next.avifFormatChoice=choice;m.advanced=next
+                })) {
+                    ForEach(AVIFFormatChoice.allCases,id:\.self) {choice in
+                        Text(choice.rawValue).tag(choice)
+                    }
+                }.labelsHidden().frame(width:120).controlSize(.small).pointingCursor()
+                 .help("Choose 8-bit SDR, 10-bit SDR or 10-bit PQ HDR AVIF.")
+                let sdr=m.advanced.outputSelection=="avif_sdr"
+                if sdr {avifEncodingControls}
+                if !sdr || !(m.advanced.avifLossless ?? false) {
+                    qualityPicker("AVIF quality",value:Binding(get:{m.advanced.avifQuality ?? 40},set:{m.advanced.avifQuality=$0}))
+                    if sdr {chromaPicker}
+                }
+            }
+        }.fixedSize(horizontal:true,vertical:false).focusEffectDisabled()
     }
     private func photoToolPill(_ title:String,icon:String,selected:Bool,iconOnly:Bool=false)->some View {
         Group {
@@ -3367,53 +3360,44 @@ struct ContentView: View {
                             isOn:Binding(get:{m.advanced.jpegProgressive ?? false},set:{m.advanced.jpegProgressive=$0}))
         }.fixedSize()
     }
-    var codecSettingsRow:some View {
-        HStack(spacing:10) {
+    private var avifEncodingControls:some View {
+        HStack(spacing:6) {
             EncoderPopup<Int>(fullName:"AV1 speed",detail:"Higher speeds encode faster. Lower speeds spend more time compressing the image.",
                               options:[("Fastest",10),("Fast",8),("Balanced",6),("Slow",4)],
                               selection:Binding(get:{m.advanced.avifSpeed ?? 8},set:{m.advanced.avifSpeed=$0}))
-                .frame(width:110)
-            EncoderCheckbox(title:"Lossless codec",fullName:"Lossless AV1",detail:"Use full-resolution RGB at the selected bit depth with lossless AV1 compression.",
+            EncoderCheckbox(title:"Lossless",fullName:"Lossless AV1",detail:"Use full-resolution RGB at the selected bit depth with lossless AV1 compression.",
                             isOn:Binding(get:{m.advanced.avifLossless ?? false},set:{m.advanced.avifLossless=$0}))
-            Spacer(minLength:8)
-        }.controlSize(.small).frame(maxWidth:.infinity,alignment:.leading).focusEffectDisabled()
+        }.fixedSize()
     }
     var outputToolbar:some View {
-        VStack(spacing:6) {
-            ViewThatFits(in:.horizontal) {
+        ViewThatFits(in:.horizontal) {
+            HStack(spacing:12) {
+                outputSelectors
+                Divider().frame(height:28)
+                resolutionControls
+                Divider().frame(height:28)
+                photoTools
+                toolbarDragSpace(minLength:8)
+                updateButton
+                exportControls
+            }
+            VStack(spacing:6) {
                 HStack(spacing:12) {
                     outputSelectors
                     Divider().frame(height:28)
                     resolutionControls
-                    Divider().frame(height:28)
+                    toolbarDragSpace(minLength:0)
+                }
+                HStack(spacing:12) {
                     photoTools
-                    toolbarDragSpace(minLength:8)
+                    toolbarDragSpace(minLength:0)
                     updateButton
                     exportControls
                 }
-                VStack(spacing:6) {
-                    HStack(spacing:12) {
-                        outputSelectors
-                        Divider().frame(height:28)
-                        resolutionControls
-                        Divider().frame(height:28)
-                        photoTools
-                        toolbarDragSpace(minLength:0)
-                    }
-                    HStack {
-                        toolbarDragSpace(minLength:0)
-                        updateButton
-                        exportControls
-                    }
-                }
             }
-            if m.advanced.outputSelection=="avif_sdr" && showAdvancedAVIF {codecSettingsRow}
         }.padding(.leading,92).padding(.trailing,15).padding(.vertical,5).background(UITheme.color("window.chrome"))
          .onAppear{updater.start()}
-         .onChange(of:m.advanced.outputSelection){_,selection in
-             if selection != "avif_sdr" {showAdvancedAVIF=false}
-             updateOutputNavigation()
-         }
+         .onChange(of:m.advanced.outputSelection){_,_ in updateOutputNavigation()}
     }
     private var updateButton:some View {
         UpdateToolbarButton(updater:updater,canRestart: !m.exporting && !m.cropEditing,flush:m.flushSettings)
