@@ -17,6 +17,12 @@ open -a "Google Chrome" dist/index.html
 
 The test runs Chrome offline with Playwright, exercises the sample gallery, generates a Bayer DNG and an EXIF-oriented JPEG, and checks downloaded images, ZIP entries, settings, metadata and selection behavior. It checks for unexpected network requests and page errors. The tests also restore and clear an IndexedDB session, exercise the origin-private file system (OPFS) on an intercepted localhost page, inspect the AVIF transfer tags and re-export a generated Ultra HDR JPEG. On WebGPU machines they simulate an HDR-capable display to check float16 texture uploads and the H shortcut. This cannot verify a physical monitor's highlight brightness. Use `SSS_CPU_ONLY=1 npm test` to test the WebAssembly fallback. Current Chrome is the tested target. Support for OffscreenCanvas, WebAssembly, workers, browser decoders and available memory varies on other browsers and phones.
 
+## W7S deployment
+
+[Open the hosted editor](https://carlosguerrero.com/app/storage-saver-studio). The app uses the existing W7S deployment for `carlosguerrero.com`. The build compresses the worker and its WebAssembly codecs together. The browser uses `DecompressionStream` once at startup and reuses the worker script locally. The web tests check the 10 MB W7S file limit.
+
+To publish an update, run `npm test` here and copy the tested `dist/index.html` to `public/app/storage-saver-studio/index.html` in [the site repository](https://github.com/guerrerocarlos/carlosguerrero.com). Follow the [site runbook](https://github.com/guerrerocarlos/carlosguerrero.com/blob/main/docs/agent/RUNBOOK.md#storage-saver-studio) to verify the build and push to the site's `main` branch. The site workflow deploys that snapshot.
+
 ## Editor layout
 
 The toolbar follows the macOS editor. Choose JPEG or AVIF, quality, resolution and crop on the left. Use the HDR display switch and **Curves / HDR / Edit** selector on the right. Click the active panel again to hide it and its scope. The **Save** pill downloads the selection. Its chevron opens Save All, Output settings, Local session and Help. Use the settings icon beside Format for metadata, web recipes and precise quality settings.

@@ -1,6 +1,6 @@
 import { chromium } from "playwright";
 import { fileURLToPath } from "node:url";
-import { readFileSync, writeFileSync } from "node:fs";
+import { readFileSync, statSync, writeFileSync } from "node:fs";
 import assert from "node:assert/strict";
 import { unzipSync, strFromU8 } from "fflate";
 import exif from "piexifjs";
@@ -93,6 +93,10 @@ function dng() {
   };
 }
 
+const studioPage = new URL("./dist/index.html", import.meta.url);
+const pageSize = statSync(studioPage).size;
+assert(pageSize <= 10_000_000, `W7S file limit exceeded: ${pageSize} bytes`);
+
 const browser = await chromium.launch({
   channel: process.env.CHROME_CHANNEL || "chrome",
   headless: true,
@@ -162,7 +166,7 @@ try {
       return post.call(this, job, ...args);
     };
   });
-  await page.goto(new URL("./dist/index.html", import.meta.url).href);
+  await page.goto(studioPage.href);
   await wait();
   assert.equal(await page.locator("#photos button").count(), 7);
   const idle = () =>

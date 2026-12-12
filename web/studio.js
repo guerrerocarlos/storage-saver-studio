@@ -1,3 +1,4 @@
+import compressedWorker from "../.deps/wasm/worker.js.gz";
 import { setupResizing } from "./layout.js";
 import { curveEditor, disconnectCurve } from "./curves.js";
 import {
@@ -107,8 +108,14 @@ function note(msg, timeout = 3200) {
     noticeTimer = setTimeout(() => (by("toast").hidden = true), timeout);
 }
 by("toast").onclick = () => note("");
+// Inflate once, then share the same script URL across preview and export workers.
+const workerStream = new Blob([compressedWorker])
+  .stream()
+  .pipeThrough(new DecompressionStream("gzip"));
 const url = URL.createObjectURL(
-  new Blob([WORKER], { type: "text/javascript" }),
+  await new Response(workerStream, {
+    headers: { "Content-Type": "text/javascript" },
+  }).blob(),
 );
 function worker() {
   return new Worker(url);

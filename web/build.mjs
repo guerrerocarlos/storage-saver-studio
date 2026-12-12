@@ -1,22 +1,25 @@
 import { createHash } from "node:crypto";
+import { gzipSync } from "node:zlib";
 import { build } from "esbuild";
 import { readFileSync, writeFileSync, mkdirSync } from "node:fs";
 import * as icons from "lucide";
 const read = (p) => readFileSync(p, "utf8");
-const bundle = async (entry, define = {}) =>
+const bundle = async (entry, format, define = {}) =>
   (
     await build({
       entryPoints: [entry],
       bundle: true,
       write: false,
-      format: "iife",
+      format,
       platform: "browser",
       minify: true,
-      loader: { ".wasm": "binary" },
+      loader: { ".wasm": "binary", ".gz": "binary" },
       define: { "import.meta.url": '"file:///worker.js"', ...define },
     })
   ).outputFiles[0].text;
-const worker = await bundle("worker.js");
+// Compress the worker and its embedded codecs together for the single-file build.
+const worker = await bundle("worker.js", "iife");
+writeFileSync("../.deps/wasm/worker.js.gz", gzipSync(worker, { level: 9 }));
 const samples = [
   ["Lago di Braies", "1501785888041-af3ef285b470"],
   ["Boathouse", "1470770841072-f978cf4d019e"],
@@ -50,8 +53,7 @@ for (const name of "Database Aperture Plus Download Images RotateCcw RotateCw Un
       .join("") +
     "</svg>";
 }
-const script = await bundle("studio.js", {
-  WORKER: JSON.stringify(worker),
+const script = await bundle("studio.js", "esm", {
   SAMPLES: JSON.stringify(samples),
   ICONS: JSON.stringify(symbols),
 });
@@ -89,6 +91,6 @@ const page = read("index.html")
 mkdirSync("dist", { recursive: true });
 // Pin the inline bundle. Emscripten's Embind glue generates JS adapters in
 // the worker, which still requires unsafe-eval. No remote requests are used.
-const inline = page.split("<script>")[1].split("</script>")[0];
+const inline = page.split('<script type="module">')[1].split("</script>")[0];
 const hash = createHash("sha256").update(inline).digest("base64");
 writeFileSync("dist/index.html", page.replace("SCRIPT_HASH", hash));
