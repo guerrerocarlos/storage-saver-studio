@@ -2839,9 +2839,10 @@ struct ContentView: View {
          .background(UITheme.color("window.chrome"))
          .foregroundStyle(UITheme.color("text.primary"))
          .background(RememberWindowPlacement().allowsHitTesting(false))
-         .ignoresSafeArea(.container,edges:.top)
          .contentShape(Rectangle())
          .dropDestination(for:URL.self) {urls,_ in handleFileDrop(urls)}
+         // Extend the drop target and its hit shape along with the toolbar.
+         .ignoresSafeArea(.container,edges:.top)
          .defaultFocus($exportFocused,true)
          .onChange(of:m.ready,initial:true){_,ready in
              if ready && !initialExportFocusApplied {

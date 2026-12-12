@@ -36,6 +36,10 @@ its line number and keeps the last valid palette until the file is fixed.
 Native macOS menus, dialogs and system cursors use the system appearance.
 Theme settings are local and affect UI drawing only.
 
+The compact top toolbar shares the window’s traffic-light row. Use the
+blank space between its controls to drag the window. The toolbar accepts
+photo drops as part of the window-wide import target.
+
 
 ## Browser integration
 
