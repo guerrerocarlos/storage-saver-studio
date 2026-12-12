@@ -3898,8 +3898,8 @@ struct BaselineEditor: View {
     let shortTerms=["1","L","L²","R−L","G−L","B−L","RL","GL","BL","R²","G²","B²","RB"]
     var colors:[Color] {["red","green","blue"].map { UITheme.color("curve."+String($0)) }}
     let channels=["Red","Green","Blue"]
-    func scaleX(_ x:Double)->Double { logarithmic ? log1p(x*10000)/log1p(10000) : x }
-    func unscaleX(_ u:Double)->Double { logarithmic ? expm1(u*log1p(10000))/10000 : u }
+    func scaleX(_ x:Double)->Double { LuminanceKnots.scale(x,log:logarithmic) }
+    func unscaleX(_ u:Double)->Double { LuminanceKnots.unscale(u,log:logarithmic) }
     func originalValue(_ x:Double)->Double {
         let xs=original.toneIn,ys=original.toneOut
         if x<=xs[0]{return ys[0]}
@@ -3927,6 +3927,33 @@ struct BaselineEditor: View {
             let pa=point(a,size),pb=point(b,size)
             return hypot(pa.x-location.x,pa.y-location.y)<hypot(pb.x-location.x,pb.y-location.y)
         }
+    }
+    private var knots:LuminanceKnots {
+        LuminanceKnots(inputs:draft.toneIn!,outputs:draft.toneOut!)
+    }
+    private func setKnots(_ values:LuminanceKnots) {
+        var next=draft
+        next.toneIn=values.inputs;next.toneOut=values.outputs
+        draft=next
+    }
+    private func beginPoint(_ location:CGPoint,_ size:CGSize) {
+        if tab==0 {
+            var values=knots
+            guard let index=values.press(location,size:size,log:logarithmic) else{return}
+            setKnots(values)
+            selected=PointID(row:index,channel:0)
+        } else {selected=nearest(location,size)}
+        dragging=true;hovering=true;navigation.graphHovering=true
+    }
+    private func doubleClickPoint(_ location:CGPoint,_ size:CGSize) {
+        dragging=false
+        guard tab==0 else {selected=nearest(location,size);return}
+        var values=knots
+        guard let index=values.hit(location,size:size,log:logarithmic),
+              index>0,index<values.inputs.count-1 else{return}
+        selected=nil
+        values.remove(at:index)
+        setKnots(values)
     }
     func dragPoint(_ id:PointID,_ location:CGPoint,_ size:CGSize) {
         let x=max(0,min(1,Double(location.x/size.width))),y=max(0,min(1,Double(1-location.y/size.height)))
@@ -4084,7 +4111,7 @@ struct BaselineEditor: View {
         }.padding(6).background(UITheme.color("window.card"),in:RoundedRectangle(cornerRadius:6))
     }
     private var editingHint:some View {
-        Text("Hover + ↑↓ · Shift coarse · live preview")
+        Text(tab==0 ? "Click to add · Drag to move · Double-click to remove · ↑↓" : "Hover + ↑↓ · Shift coarse · live preview")
             .font(.caption2).foregroundStyle(UITheme.color("text.secondary")).lineLimit(1).minimumScaleFactor(0.65)
             .frame(maxWidth:.infinity,alignment:.trailing)
     }
@@ -4155,11 +4182,10 @@ struct BaselineEditor: View {
                         selected=nearest(location,size)
                     }
                 },exit:{hovering=false;navigation.graphHovering=false},
-                begin:{location in
-                    selected=nearest(location,size);dragging=true;hovering=true;navigation.graphHovering=true
-                },drag:{location in if let id=activeSelection {dragPoint(id,location,size)}},
+                begin:{location in beginPoint(location,size)},
+                drag:{location in if dragging,let id=activeSelection {dragPoint(id,location,size)}},
                 end:{dragging=false},
-                doubleClick:{location in dragging=false;selected=nearest(location,size)},
+                doubleClick:{location in doubleClickPoint(location,size)},
                 arrow:{amount in increment(amount)})
                 .accessibilityLabel("Interactive graph mouse tracking")
             }

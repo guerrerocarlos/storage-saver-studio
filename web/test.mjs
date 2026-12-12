@@ -113,6 +113,157 @@ try {
   await page.goto(new URL("./dist/index.html", import.meta.url).href);
   await wait();
   assert.equal(await page.locator("#photos button").count(), 7);
+  const idle = () =>
+    page.waitForFunction(
+      () =>
+        document.querySelector("#status").getAttribute("aria-label") ===
+          "Idle" && !!document.querySelector("#dimensions").textContent,
+    );
+  const panelButton = (name) => page.locator('[data-tab="' + name + '"]');
+  const resize = async (selector, dx, dy) => {
+    const { x, y, width, height } = await page.locator(selector).boundingBox();
+    await page.mouse.move(x + width / 2, y + height / 2);
+    await page.mouse.down();
+    await page.mouse.move(x + width / 2 + dx, y + height / 2 + dy, {
+      steps: 4,
+    });
+    await page.mouse.up();
+  };
+  const dim = async (sel, key) => (await page.locator(sel).boundingBox())[key];
+  await idle();
+  assert.equal(await dim("aside", "width"), 340);
+  await panelButton("Edit").click();
+  assert(await page.isHidden("aside"));
+  await panelButton("Edit").click();
+  await resize("#railResize", -40, 0);
+  assert.equal(await dim("aside", "width"), 380);
+  const stripBefore = await dim("#strip", "height");
+  await resize("#stripResize", 0, 32);
+  assert.equal(await dim("#strip", "height"), stripBefore - 32);
+  const scopeBefore = await dim("#graph", "height");
+  await resize("#scopeResize", 0, 24);
+  assert(Math.abs((await dim("#graph", "height")) - scopeBefore - 24) < 2);
+  await page.reload();
+  await wait();
+  assert.equal(await dim("aside", "width"), 380);
+  assert.equal(await dim("#strip", "height"), stripBefore - 32);
+  for (const selector of ["#railResize", "#stripResize", "#scopeResize"])
+    await page.dblclick(selector);
+  await page.click("#file");
+  assert.equal(await text("srgb"), "Original");
+  await page.click("#encoded");
+  assert.equal(await text("srgb"), "File · SDR");
+  await page.click("#adjusted");
+  assert.equal(await text("srgb"), "Adjustments · SDR");
+  await page.keyboard.press("Control+x");
+  assert(await page.isHidden("header"));
+  await page.keyboard.press("Escape");
+  assert(await page.isVisible("header"));
+  await page.click("#saveMenu");
+  assert(await page.isVisible("#saveAll"));
+  await page.keyboard.press("Escape");
+  await page.selectOption("#quality", "70");
+  await page.selectOption("#chroma", "4:4:4");
+  await page.check("#progressive");
+  await page.fill("#outWidth", "600");
+  await page.keyboard.press("Enter");
+  await idle();
+  const progressive = await download();
+  assert.deepEqual(await dimensions(progressive.data), [600, 400]);
+  const sof = progressive.data.indexOf(Buffer.from([255, 194]));
+  assert(
+    sof > 0 && progressive.data[sof + 11] === 0x11,
+    "Progressive 4:4:4 JPEG",
+  );
+  await page.selectOption("#resolutionChoice", "3840");
+  await page.click('[data-family="heic"]');
+  assert.equal(await page.inputValue("#quality"), "40");
+  await panelButton("HDR").click();
+  await page.check('[aria-label="Enable HDR"]');
+  assert.equal(await page.inputValue("#variant"), "pq");
+  await page.click('[data-family="jpeg"]');
+  assert.equal(await page.inputValue("#quality"), "70");
+  assert(await page.isChecked("#progressive"));
+  assert(!(await page.isChecked('[aria-label="Enable HDR"]')));
+  await page.check('[aria-label="Enable HDR"]');
+  await page.fill('[aria-label="Highlight boost value"]', "1.2");
+  await page.keyboard.press("Enter");
+  assert.equal(await text("format"), "Ultra HDR JPEG");
+  await page.click("#encoded");
+  await idle();
+  assert((await text("estimate")).includes("≈"));
+  await page.click("#adjusted");
+  await page.uncheck('[aria-label="Enable HDR"]');
+  await page.uncheck("#progressive");
+  await page.selectOption("#chroma", "4:2:0");
+  await page.selectOption("#quality", "40");
+  await panelButton("Curves").click();
+  await idle();
+  const chart = await page.locator("#curve").boundingBox();
+  const x = chart.x + chart.width * 0.5,
+    y = chart.y + chart.height * 0.27;
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  assert((await text("curveReadout")).startsWith("Point 2"));
+  await page.mouse.move(x + 20, y + 10);
+  await page.mouse.up();
+  assert.equal(
+    await panelButton("Curves").getAttribute("data-modified"),
+    "true",
+  );
+  await page.mouse.dblclick(x + 20, y + 10);
+  assert.equal(
+    await panelButton("Curves").getAttribute("data-modified"),
+    "false",
+  );
+  await page
+    .getByRole("button", { name: "Shadow detail", exact: true })
+    .click();
+  const shadowX = chart.x + 38 + (chart.width - 48) * 0.15;
+  await page.mouse.click(shadowX, y);
+  assert((await text("curveReadout")).startsWith("Point 2 · In 0.000"));
+  await page.mouse.dblclick(shadowX, y);
+  assert.equal(
+    await panelButton("Curves").getAttribute("data-modified"),
+    "false",
+  );
+  await page.getByRole("button", { name: "Linear", exact: true }).click();
+  await page.getByRole("button", { name: "RGB", exact: true }).click();
+  await page.getByRole("button", { name: "Red", exact: true }).click();
+  await idle();
+  const beforeRGB = await pixel();
+  const pos = await page.locator("#curve").boundingBox();
+  await page.mouse.move(pos.x + 38, pos.y + 8 + (pos.height - 44) / 2);
+  await page.mouse.down();
+  await page.mouse.move(pos.x + 38, pos.y + pos.height * 0.77);
+  await page.mouse.up();
+  await idle();
+  assert((await pixel()) < beforeRGB);
+  await page.uncheck('[aria-label="Enable Curves"]');
+  await idle();
+  assert.equal(await pixel(), beforeRGB);
+  await page.check('[aria-label="Enable Curves"]');
+  await idle();
+  assert((await pixel()) < beforeRGB);
+  await page.getByRole("button", { name: "Reset All", exact: true }).click();
+  await page.getByRole("button", { name: "Luminance", exact: true }).click();
+  await panelButton("Edit").click();
+  for (const width of [320, 390, 768, 1024, 1280, 1440]) {
+    await page.setViewportSize({ width, height: 844 });
+    assert(
+      await page.evaluate(
+        () =>
+          document.body.scrollWidth <= innerWidth &&
+          document.querySelector("#export").getBoundingClientRect().right <=
+            innerWidth,
+      ),
+    );
+  }
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await idle();
+  console.log(
+    "Toolbar settings, progressive JPEG, HDR, resizing, footer, click-drag curves, RGB bypass and responsive layout passed",
+  );
   const initial = await pixel();
   await page.fill('[aria-label="Exposure value"]', "-2");
   await page.keyboard.press("Enter");
@@ -141,7 +292,7 @@ try {
       document.querySelector("#left label").textContent === "Reference" &&
       document.querySelector("#left canvas").width === 1440,
   );
-  await page.getByText("Color ranges", { exact: true }).click();
+  await page.getByText("Individual color ranges", { exact: true }).click();
   await page.click('[aria-label="OKLab hue 180°"]');
   await page.fill('[aria-label="Rotation value"]', "35");
   await page.keyboard.press("Enter");

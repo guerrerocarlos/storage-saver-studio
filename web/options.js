@@ -22,7 +22,32 @@ export const formats = {
   webp: "WebP",
   png: "PNG",
 };
-export const hdrDefaults = { strength: 1, headroom: 4 };
+export const hdrDefaults = {
+  strength: 1,
+  headroom: 4,
+  sceneScale: 4,
+  threshold: 0.65,
+  transition: 0.35,
+  mapScale: 4,
+  mapQuality: 85,
+  mapGamma: 1,
+  preset: 1,
+  multi: true,
+};
+export const jpegDefaults = { sampling: 2, optimize: true, progressive: false };
+export const family = (type) =>
+  type === "ultra" ? "jpeg" : type === "pq" ? "heic" : type;
+export const matrix = () => Array.from({ length: 13 }, () => [0, 0, 0]);
+export const hdrControls = [
+  ["strength", "Highlight boost", 0, 2, 0.01],
+  ["headroom", "Maximum headroom", 1.1, 8, 0.01],
+  ["sceneScale", "RAW scene scale", 1, 8, 0.01],
+  ["threshold", "Highlight threshold", 0.05, 2, 0.01],
+  ["transition", "Transition width", 0.05, 2, 0.01],
+  ["mapScale", "Gain map downsample", 1, 128, 1],
+  ["mapQuality", "Gain map quality", 1, 100, 1],
+  ["mapGamma", "Gain map gamma", 0.01, 10, 0.01],
+];
 export const isHDR = (type) => type === "ultra" || type === "pq";
 export const special = (type) => isHDR(type) || type === "heic";
 export function validateRaw(edit) {

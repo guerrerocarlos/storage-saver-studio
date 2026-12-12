@@ -1,5 +1,7 @@
 #include "../shared/Pixel.h"
+#include <csetjmp>
 #include <emscripten.h>
+#include <jpeglib.h>
 #include <libheif/heif.h>
 #include <memory>
 #include <string>
@@ -39,6 +41,67 @@ API void adjust(Byte *rgba, int count, const float *v) {
     rgba[1] = lrintf(255 * b.g);
     rgba[2] = lrintf(255 * b.b);
   }
+}
+
+// Apply the 13 native regression features to the web sRGB base.
+API void coefficients(Byte *pixels, int count, const float *matrix) {
+  for (int i = 0; i < count; i++, pixels += 4) {
+    auto v = rgb(pixels);
+    float l = lum(v), r = v.r - l, g = v.g - l, b = v.b - l;
+    float terms[] = {1,     l,     l * l, r,     g,     b,    r * l,
+                     g * l, b * l, r * r, g * g, b * b, r * b};
+    for (int ch = 0; ch < 3; ch++) {
+      float delta = 0;
+      for (int k = 0; k < 13; k++)
+        delta += terms[k] * matrix[k * 3 + ch];
+      pixels[ch] =
+          lrintf(255 * clip(pixels[ch] / 255.f + clip(delta, -.18f, .18f)));
+    }
+  }
+}
+
+struct JpegFailure {
+  jpeg_error_mgr base;
+  jmp_buf target;
+};
+API int jpeg(Byte *pixels, int w, int h, int quality, int sampling,
+             int optimize, int progressive) {
+  jpeg_compress_struct c{};
+  JpegFailure failure{};
+  c.err = jpeg_std_error(&failure.base);
+  failure.base.error_exit = [](j_common_ptr info) {
+    longjmp(reinterpret_cast<JpegFailure *>(info->err)->target, 1);
+  };
+  if (setjmp(failure.target)) {
+    jpeg_destroy_compress(&c);
+    error = "JPEG compression failed";
+    return 0;
+  }
+  jpeg_create_compress(&c);
+  unsigned char *data = nullptr;
+  unsigned long length = 0;
+  jpeg_mem_dest(&c, &data, &length);
+  c.image_width = w;
+  c.image_height = h;
+  c.input_components = 4;
+  c.in_color_space = JCS_EXT_RGBA;
+  jpeg_set_defaults(&c);
+  jpeg_set_quality(&c, quality, TRUE);
+  c.comp_info[0].h_samp_factor = sampling == 0 ? 1 : 2;
+  c.comp_info[0].v_samp_factor = sampling == 2 ? 2 : 1;
+  c.optimize_coding = optimize;
+  if (progressive)
+    jpeg_simple_progression(&c);
+  jpeg_start_compress(&c, TRUE);
+  while (c.next_scanline < c.image_height) {
+    JSAMPROW row = pixels + c.next_scanline * w * 4;
+    jpeg_write_scanlines(&c, &row, 1);
+  }
+  jpeg_finish_compress(&c);
+  jpeg_destroy_compress(&c);
+  encoded.assign(data, data + length);
+  free(data);
+  return encoded.size();
 }
 
 static bool ok(uhdr_error_info_t status) {
@@ -102,14 +165,16 @@ API int sourceLight(Byte *bytes, int size, float *light, int w, int h, int sw,
   return 1;
 }
 API void expand(const Byte *raw, const Byte *styled, const float *source,
-                int count, float cap, float strength, uint16_t *hdr) {
+                int count, float cap, float strength, uint16_t *hdr,
+                float sceneScale, float threshold, float transition) {
   for (int i = 0; i < count; i++, raw += 4, styled += 4, hdr += 4) {
     auto a = lin(rgb(raw)), b = lin(rgb(styled));
     float gain =
         source
             ? powf(clip((source[i] + .0001f) / (lum(a) + .0001f), 1.f / 64, 64),
                    strength)
-            : highlightGain(a, b, cap, 4, .65, .35, strength);
+            : highlightGain(a, b, cap, sceneScale, threshold, transition,
+                            strength);
     auto channel = [&](float x) {
       return ultrahdr::floatToHalf(clip(x * gain, 0, source ? 64 : cap));
     };
@@ -121,7 +186,8 @@ API void expand(const Byte *raw, const Byte *styled, const float *source,
 }
 
 API int ultra(Byte *sdr, uint16_t *hdr, int w, int h, int quality, float cap,
-              Byte *exif, int length) {
+              Byte *exif, int length, int mapScale, int mapQuality,
+              float mapGamma, int preset, int multi) {
   unique_ptr<uhdr_codec_private_t, decltype(&uhdr_release_encoder)> enc(
       uhdr_create_encoder(), uhdr_release_encoder);
   auto e = enc.get();
@@ -143,8 +209,11 @@ API int ultra(Byte *sdr, uint16_t *hdr, int w, int h, int quality, float cap,
   if ((length && !ok(uhdr_enc_set_exif_data(e, &metadata))) ||
       !ok(uhdr_enc_set_raw_image(e, &a, UHDR_SDR_IMG)) ||
       !ok(uhdr_enc_set_quality(e, quality, UHDR_BASE_IMG)) ||
-      !ok(uhdr_enc_set_quality(e, 85, UHDR_GAIN_MAP_IMG)) ||
-      !ok(uhdr_enc_set_gainmap_scale_factor(e, 4)) ||
+      !ok(uhdr_enc_set_quality(e, mapQuality, UHDR_GAIN_MAP_IMG)) ||
+      !ok(uhdr_enc_set_gainmap_scale_factor(e, mapScale)) ||
+      !ok(uhdr_enc_set_gainmap_gamma(e, mapGamma)) ||
+      !ok(uhdr_enc_set_preset(e, static_cast<uhdr_enc_preset_t>(preset))) ||
+      !ok(uhdr_enc_set_using_multi_channel_gainmap(e, multi)) ||
       !ok(uhdr_enc_set_target_display_peak_brightness(e, cap * 203)) ||
       !ok(uhdr_encode(e)))
     return 0;

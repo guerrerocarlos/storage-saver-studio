@@ -9,6 +9,25 @@ import Foundation
             precondition(graph.coefficients == (useDefault ? Array(repeating:[0.0,0.0,0.0],count:13):canonical.coefficients))
         }
         print("Repeated learned/default baseline switching verified")
+        let size=CGSize(width:300,height:200)
+        for log in [false,true] {
+            var knots=LuminanceKnots(inputs:[0,0.2,1],outputs:[0,0.45,1])
+            let click=CGPoint(x:150,y:40)
+            guard let added=knots.press(click,size:size,log:log) else{fatalError("No new handle")}
+            precondition(knots.inputs.count==4 && knots.outputs[added]==0.8)
+            precondition(abs(LuminanceKnots.scale(knots.inputs[added],log:log)-0.5)<1e-9)
+            precondition(zip(knots.inputs,knots.inputs.dropFirst()).allSatisfy{$0<$1})
+            precondition(knots.press(CGPoint(x:154,y:43),size:size,log:log)==added)
+            precondition(knots.press(CGPoint(x:150,y:110),size:size,log:log)==added)
+            precondition(knots.inputs.count==4)
+            knots.outputs=NeighborInfluence.moveCurve(knots.outputs,index:added,to:0.3,amount:0)
+            precondition(knots.hit(CGPoint(x:150,y:140),size:size,log:log)==added)
+            knots.remove(at:0);knots.remove(at:3)
+            precondition(knots.inputs.count==4)
+            knots.remove(at:added)
+            precondition(knots.inputs==canonical.toneIn && knots.outputs==canonical.toneOut)
+        }
+        print("Direct click insertion, hit testing, drag ownership, endpoint protection and removal verified on both scales")
         var curve=BezierCurve(x:[0,0.4,1],y:[0,0.5,1],handles:[[0.2,0.05,0.75,0.9],[0.1,0.55,0.8,0.95]])
         let original=curve
         precondition(curve.insert(at:0.23) != nil)

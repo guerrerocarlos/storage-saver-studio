@@ -81,6 +81,41 @@ struct BezierCurve: Equatable {
     }
 }
 
+/// The editable baseline uses direct luminance knots, including in legacy
+/// profiles migrated from Bézier curves. Hit testing is in screen points.
+struct LuminanceKnots {
+    var inputs:[Double]
+    var outputs:[Double]
+    static func scale(_ x:Double,log:Bool)->Double {log ? log1p(x*10000)/log1p(10000):x}
+    static func unscale(_ x:Double,log:Bool)->Double {log ? expm1(x*log1p(10000))/10000:x}
+    func hit(_ location:CGPoint,size:CGSize,log:Bool)->Int? {
+        var best:Int?,distance=7.0
+        for i in inputs.indices {
+            let dx=Self.scale(inputs[i],log:log)*size.width-location.x
+            let dy=(1-outputs[i])*size.height-location.y
+            let d=hypot(dx,dy)
+            if d<=distance {best=i;distance=d}
+        }
+        return best
+    }
+    mutating func press(_ location:CGPoint,size:CGSize,log:Bool)->Int? {
+        guard size.width>0,size.height>0,inputs.count>=2,inputs.count==outputs.count else{return nil}
+        if let index=hit(location,size:size,log:log) {return index}
+        let x=Self.unscale(BezierCurve.clamp(location.x/size.width),log:log)
+        let i=inputs.firstIndex(where:{$0>=x}) ?? inputs.count
+        // Never create duplicate input coordinates, even at the graph edges.
+        if i<inputs.count && inputs[i]-x<1e-8 {return i}
+        if i>0 && x-inputs[i-1]<1e-8 {return i-1}
+        inputs.insert(x,at:i)
+        outputs.insert(BezierCurve.clamp(1-location.y/size.height),at:i)
+        return i
+    }
+    mutating func remove(at index:Int) {
+        guard index>0,index<inputs.count-1 else{return}
+        inputs.remove(at:index);outputs.remove(at:index)
+    }
+}
+
 /// Neighbor influence is an editing gesture, never an extra rendering effect.
 /// Weight falls off with distance; zero leaves other controls untouched.
 enum NeighborInfluence {

@@ -1,6 +1,6 @@
 # Storage Saver Studio Web
 
-Build a single file that includes the interface, processing workers, sample photos, WebAssembly image engine and codecs and third-party notices. Once built, you can copy the HTML file to another computer, open it directly in Chrome, or serve it unchanged on a static site. No API, server, account, local helper or network connection is required to edit and export.
+Build a single file that includes the interface, processing workers, sample photos, WebAssembly image engine, codecs and third-party notices. Once built, you can copy the HTML file to another computer, open it directly in Chrome, or serve it unchanged on a static site. No API, server, account, local helper or network connection is required to edit and export.
 
 ## Build and verify
 
@@ -17,15 +17,25 @@ open -a "Google Chrome" dist/index.html
 
 The test runs Chrome offline with Playwright, exercises the sample gallery, generates a Bayer DNG and an EXIF-oriented JPEG, and checks downloaded images, ZIP entries, settings, metadata and selection behavior. It checks for unexpected network requests and page errors. The tests also restore and clear an IndexedDB session, exercise the origin-private file system (OPFS) on an intercepted localhost page, inspect the HEIC transfer tags and re-export a generated Ultra HDR JPEG. On WebGPU machines they simulate an HDR-capable display to check float16 texture uploads and the H shortcut. This cannot verify a physical monitor's highlight brightness. Use `SSS_CPU_ONLY=1 npm test` to test the WebAssembly fallback. Current Chrome is the tested target. Support for OffscreenCanvas, WebAssembly, workers, browser decoders and available memory varies on other browsers and phones.
 
+## Editor layout
+
+The toolbar follows the macOS editor. Choose JPEG or HEIC, quality, resolution and crop on the left. Use the HDR display switch and **Curves / HDR / Edit** selector on the right. Click the active panel again to hide it and its scope. The **Save** pill downloads the selection. Its chevron opens Save All, Output settings, Local session and Help. Use the settings icon beside Format for WebP, PNG, metadata, web recipes and precise quality settings.
+
+- The default sidebar is 340 pixels wide. Drag its left edge, the divider below the scope or the handle above the filmstrip to resize. Double-click a divider to reset it. These layout preferences are stored independently of photo sessions. Narrow screens use a stacked layout with smaller controls.
+- Select the filename below the image for a persistent original, **Adjustments Preview** for the processed image or the output format for a compressed preview. Hold Space or Eye for a temporary comparison. A red status dot indicates work in progress and green means idle. The filmstrip shows filenames, review marks and thumbnail status. Hover to see the source thumbnail.
+- **Curves** opens the luminance and RGB graphs. Click empty space to add a luminance point, drag it immediately, or double-click an interior point to remove it. Use Linear or Shadow detail and adjust Neighbor influence to move adjacent points together. RGB offers 13 fixed coefficients per channel with channel and range selectors. Select a handle and use ↑/↓ for small changes, or hold Shift for larger steps. The header switch bypasses both graphs without discarding edits.
+- JPEG and HEIC remember their own quality and HDR settings. SDR JPEG uses libjpeg-turbo with chroma sampling, optimized Huffman tables and progressive scans. Choose 2K, 4K, 8K or Native, or type a custom fit box on desktop. Output preserves aspect ratio and never enlarges the source.
+- Command-X enters image-only mode and Escape exits. Command-1 fits the photo, Command-0 shows the preview at 1×, Command-2 through Command-8 set magnification, and Command-Plus or Command-Minus step zoom when the browser passes the shortcuts through. Use the bottom controls if the browser reserves a shortcut.
+
 ## Working with photos
 
 - Import files or drop them onto the page. Your first import replaces the seven sample photos. Later imports append to the strip. Try JPEG, PNG, WebP, DNG and camera RAW files supported by the bundled LibRaw build. HEIC and AVIF input depend on the browser decoder.
 - For RAW files, open **Edit → RAW development** to choose white balance, demosaicing and highlight recovery. RAW EV, highlight preservation, auto brightness, denoise, median passes and FBDD are independent of creative edits. Bypass development to return to the default decode while retaining your values.
 - Drag a slider or enter a number. Double-click a slider to reset it. Bypass all adjustments or individual groups. Adjust the luminance curve and 12 OKLab color ranges independently. The scope menu includes a histogram, luma waveform, RGB parade and vectorscope.
 - Drag the crop handles, choose a ratio or rotate in quarter turns. Hold Shift to resize freely. Press Return to apply or Escape to cancel. Scroll to zoom and drag to pan.
-- Hold Space for the original or press B to compare side by side. Attach a display-only reference in Edit or Option-drop one image on the viewer. Hold Control-Space to see that reference. Copies inherit the link. Attaching a reference does not change export pixels.
+- Hold Space for the original or press B to compare side by side. Attach a display-only reference in Edit or Option-drop one image on the left half of the viewer. Hold Control-Space to see that reference. Copies inherit the link. Attaching a reference does not change export pixels.
 - Shift-click a range, Command-click individual photos, or press Command-A for all. Use P and X to pick or reject, Command-D for virtual copies, Command-C/V for internal edit transfer and Command-Z to undo. Use Control for Command on Windows or Linux. Delete removes photos from this session only.
-- Open Output for quality, size, compression preview, JPEG metadata and settings. A single export downloads an image. Multiple exports or settings download as one ZIP. Download location and completion belong to the browser. Export before closing unless you enable session storage.
+- Choose **Save → Output settings** for compression preview, JPEG metadata and settings. A single export downloads an image. Multiple exports or settings download as one ZIP. Download location and completion belong to the browser. Export before closing unless you enable session storage.
 - To reuse a recipe, enable **Include web settings in ZIP**, extract the archive, select photos and drop one JSON file on the page. It restores edits, crop, format, quality and size. Local metadata and ZIP choices stay unchanged. Web JSON is separate from the desktop sidecar format.
 
 ## Saving a session
@@ -36,11 +46,11 @@ The editor saves a small manifest in IndexedDB and stores each distinct imported
 
 ## HDR and HEIC
 
-Choose a format under **Output**. **Ultra HDR JPEG** includes an SDR base and an embedded gain map. Odd dimensions round down to even pixels. **HEIC · 10-bit** encodes SDR and **HDR HEIC · PQ** encodes 10-bit HEVC with the ST 2084 transfer function, BT.709 primaries and 203-nit SDR white. HEIC export works independently of the browser's ability to open HEIC. These formats skip compression previews and size estimates to avoid running full encoders during edits.
+Choose JPEG or HEIC in the toolbar, open **HDR** and turn on the switch next to **HDR Settings**. **Ultra HDR JPEG** includes an SDR base and an embedded gain map. Odd dimensions round down to even pixels. **HEIC · 10-bit** encodes SDR and **HDR HEIC · PQ** encodes 10-bit HEVC with the ST 2084 transfer function, BT.709 primaries and 203-nit SDR white. HEIC export works independently of the browser's ability to open HEIC. The adjustments preview skips expensive HEIC and Ultra HDR encoding. Select the file preview to request an encode at preview resolution and an estimated size. If the browser cannot decode that file the editor returns to adjustments and shows a notice.
 
-For HDR output choose 2×, 4× or 8× headroom and adjust strength. Supported upright Ultra HDR JPEGs use the decoded linear rendition to recover the source gain. When the editor detects a JPEG gain map it cannot calibrate or orient, it refuses HDR processing. Choose an SDR output or keep the original. For ordinary SDR and developed RAW photos the editor generates highlight expansion from the available tones. Clipped source detail cannot be recovered that way.
+Use **HDR mapping** for highlight boost, headroom, scene scale, threshold and transition. For Ultra HDR JPEG, configure gain map downsampling, quality, gamma, preset and RGB encoding separately. Supported upright Ultra HDR JPEGs use the decoded linear rendition to recover the source gain. When the editor detects a JPEG gain map it cannot calibrate or orient, it refuses HDR processing. Choose an SDR output or keep the original. For ordinary SDR and developed RAW photos the editor generates highlight expansion from the available tones. Clipped source detail cannot be recovered that way.
 
-On a compatible high-dynamic-range display, WebGPU presents linear half-float pixels. Hold **H** to compare SDR or turn off **HDR display**. The fallback preview and scopes are SDR. Display preferences never change the exported file.
+On a compatible high-dynamic-range display, WebGPU presents linear half-float pixels. Hold **H** to compare SDR or turn off **HDR display**. The fallback preview, file comparison and scopes use the SDR rendering. Display preferences never change the exported file.
 
 ## Processing and limits
 

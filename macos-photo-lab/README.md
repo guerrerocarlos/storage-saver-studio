@@ -277,9 +277,14 @@ The **Edit** panel exposes distinct processing stages; values are not Luminar's 
 
 - **Baseline:** Learned Manual Look starts with 56 input/output luminance
   knots and 39 RGB coefficients. Default (Reset All) is the identity curve
-  and zero RGB coefficients. Inline direct-edit graphs render after idle;
-  drag a point or hover with Up/Down (Shift for coarse steps). Neighbor
-  influence spreads adjacent luminance output values but not RGB.
+  and zero RGB coefficients. In **Curves → Luminance**, click an empty
+  location to add a handle at that input and output. Keep the mouse down to
+  drag the new point immediately. Clicking an existing handle selects it.
+  Double-click an interior handle to remove it. The first and last handles
+  cannot be deleted. Both Linear and Shadow detail use the displayed scale.
+  Hover and press Up/Down for fine steps or hold Shift for coarse steps.
+  Neighbor influence affects adjacent luminance outputs during adjustment.
+  RGB uses the 13 fixed regression features for each channel.
   Curves’ top-right Reset All restores the active baseline’s luminance curve and RGB matrix independently of Edit and HDR.
   Linear (default)/Shadow Detail scales and RGB channel/range filters remain.
   Input knots must increase and stay 0–1, output values 0–1, coefficients

@@ -1,4 +1,10 @@
+import { setupResizing } from "./layout.js";
+import { curveEditor, disconnectCurve } from "./curves.js";
 import {
+  family,
+  jpegDefaults,
+  hdrControls,
+  matrix,
   development,
   formats,
   hdrDefaults,
@@ -9,6 +15,9 @@ import {
 } from "./options.js";
 import { restoreSession, storeSession } from "./session.js";
 import { available, present, setupDisplay } from "./display.js";
+setupResizing();
+let outputProfiles = {},
+  pinned = false;
 let hdrDisplay = true,
   hHeld = false;
 const $ = (s) => document.querySelector(s),
@@ -34,6 +43,8 @@ const defaults = () => ({
   ranges: true,
   sectors: Array.from({ length: 12 }, () => [0, 0, 0]),
   curves: true,
+  influence: 0,
+  matrix: matrix(),
   points: [
     [0, 0],
     [255, 255],
@@ -55,6 +66,8 @@ const defaults = () => ({
 });
 const output = {
   ...hdrDefaults,
+  ...jpegDefaults,
+  box: null,
   type: "jpeg",
   edge: 3840,
   quality: 40,
@@ -110,7 +123,8 @@ function bitmap(canvas, image) {
   canvas.height = image.height;
   canvas.getContext("2d").drawImage(image, 0, 0);
 }
-function thumbnail(p, blob) {
+function thumbnail(p, blob, original = false) {
+  if (original && !p.originalThumb) p.originalThumb = URL.createObjectURL(blob);
   if (p.thumb) URL.revokeObjectURL(p.thumb);
   p.thumb = URL.createObjectURL(blob);
   if (p.tile?.isConnected) tile(p);
@@ -131,7 +145,7 @@ function fillStrip() {
     };
     thumbs.onmessage = ({ data }) => {
       if (photos.includes(p) && !p.thumb && data.thumb)
-        thumbnail(p, data.thumb);
+        thumbnail(p, data.thumb, true);
       next();
     };
     thumbs.onerror = () => {
@@ -139,7 +153,7 @@ function fillStrip() {
       thumbs = null;
       fillStrip();
     };
-    thumbs.postMessage({ ...job(p), thumbnail: true });
+    thumbs.postMessage({ ...job(p), edit: defaults(), thumbnail: true });
     return;
   }
   thumbs?.terminate();
@@ -149,6 +163,7 @@ function tile(p) {
   let el = p.tile;
   el.className = [
     p === active ? "current" : "",
+    p.thumb ? "complete" : "",
     selected.has(p) ? "selected" : "",
     p.mark === "X" ? "rejected" : "",
   ].join(" ");
@@ -156,7 +171,22 @@ function tile(p) {
   el.title = p.name + " · Shift for range · ⌘/Ctrl to toggle";
   el.setAttribute("aria-label", p.name);
   el.innerHTML = p.thumb ? '<img draggable="false" alt="">' : icon("FileImage");
-  if (p.thumb) el.firstChild.src = p.thumb;
+  if (p.thumb) {
+    const img = el.firstChild;
+    img.onload = () => {
+      if (img.src !== p.thumb) return;
+      img.style.setProperty(
+        "--aspect",
+        clamp(img.naturalWidth / img.naturalHeight, 0.25, 3),
+      );
+    };
+    img.src = p.thumb;
+    el.onmouseenter = () => {
+      if (p.originalThumb) img.src = p.originalThumb;
+    };
+    el.onmouseleave = () => (img.src = p.thumb);
+  }
+  element(el, "small", "", p.name);
   const badge = document.createElement("span");
   badge.textContent = p.mark;
   el.append(badge);
@@ -177,12 +207,14 @@ function strip() {
     ? photos.indexOf(active) + 1 + " / " + photos.length
     : "0 / 0";
   by("export").querySelector("span").textContent =
-    selected.size > 1 ? "Export (" + selected.size + ")" : "Export";
+    selected.size > 1 ? "Save (" + selected.size + ")" : "Save";
   by("prev").disabled = !active || active === photos[0];
   by("next").disabled = !active || active === photos.at(-1);
   for (const id of ["crop", "eye", "compare", "full", "fit", "minus", "plus"])
     by(id).disabled = !active;
-  by("export").disabled = !active || saving;
+  by("export").disabled = !active || saving || !!crop;
+  by("saveAll").disabled = !active || saving || !!crop;
+  statusDot();
   by("empty").hidden = !!active;
   by("name").textContent = active?.name || "";
   by("undo").disabled = !undo.length;
@@ -268,7 +300,7 @@ function activate(p) {
   if (active !== p) {
     editing = false;
     discardReference();
-    holding = false;
+    holding = pinned = false;
     active = p;
     zoom = 1;
     offset = [0, 0];
@@ -309,6 +341,7 @@ function request() {
     return;
   }
   busy = true;
+  statusDot();
   owner = {
     active,
     crop: !!crop,
@@ -318,16 +351,21 @@ function request() {
   pending = false;
   const task = {
     ...job(active),
-    draft: editing && (!encoded || special(output.type)),
+    draft: editing,
+    plotSize: [by("graph").clientWidth, by("graph").clientHeight].map((n) =>
+      Math.min(n, 800),
+    ),
     scope: by("scope").value,
-    encoded: encoded && !crop && !special(output.type),
-    eye: holding,
+    encoded: encoded && !crop && !holding && !pinned,
+    eye: holding || pinned,
+    originalThumb: !active.originalThumb && !crop,
   };
   if (crop) task.edit = { ...active.edit, crop: identity(), turn: crop.turn };
   preview.postMessage(task);
 }
 preview.onerror = (e) => {
   busy = false;
+  statusDot();
   note("Preview unavailable. " + e.message, 0);
 };
 preview.onmessage = ({ data: r }) => {
@@ -344,9 +382,19 @@ preview.onmessage = ({ data: r }) => {
   } else if (valid) {
     frame?.shown.close();
     frame?.original.close();
-    if (!r.estimate && frame && !special(output.type))
+    if (!r.estimate && frame && (editing || holding || pinned))
       r.estimate = frame.estimate;
+    if (r.codecUnavailable && !pending && encoded) {
+      encoded = false;
+      note(
+        "This browser cannot decode the file preview. Showing adjustments. Save is still available.",
+        5500,
+      );
+    }
     frame = r;
+    if (!r.plot) by("graph").width = 0;
+    if (r.originalThumb && !active.originalThumb)
+      active.originalThumb = URL.createObjectURL(r.originalThumb);
     if (!crop && r.thumb) thumbnail(active, r.thumb);
     if (r.plot) {
       bitmap(by("graph"), r.plot);
@@ -360,14 +408,17 @@ preview.onmessage = ({ data: r }) => {
     r.plot?.close();
   }
   if (pending && active) request();
+  statusDot();
 };
 function draw() {
+  updatePreviewButtons();
   if (!frame) return;
   by("placeholder").hidden = true;
-  const comparing = split && !crop;
+  const comparing =
+    split && !crop && !document.body.classList.contains("focus");
   by("left").hidden = !comparing;
   $("#live label").hidden = !comparing && !holding;
-  $("#live label").textContent = holding ? "Original" : "Edited";
+  $("#live label").textContent = holding || pinned ? "Original" : "Edited";
   if ((comparing || referenceHold) && active.reference) reference();
   const useReference = referenceHold && refImage && !crop;
   if (comparing) {
@@ -383,7 +434,7 @@ function draw() {
   }
   bitmap(
     $("#live canvas"),
-    useReference ? refImage : holding ? frame.original : frame.shown,
+    useReference ? refImage : holding || pinned ? frame.original : frame.shown,
   );
   present(
     by("hdr"),
@@ -391,6 +442,7 @@ function draw() {
     hdrDisplay &&
       !hHeld &&
       !holding &&
+      !pinned &&
       !useReference &&
       !crop &&
       isHDR(output.type),
@@ -428,8 +480,8 @@ function layout() {
 }
 new ResizeObserver(layout).observe(by("live"));
 function magnify(f, x = 0, y = 0) {
-  if (crop || !frame) return;
-  const next = clamp(f, 1, 12);
+  if (crop || !frame || !fitScale) return;
+  const next = clamp(f, Math.min(1, 1 / fitScale), Math.max(12, 8 / fitScale));
   offset = offset.map(
     (v, i) => (v * next) / zoom + (i ? y : x) * (1 - next / zoom),
   );
@@ -467,6 +519,16 @@ function drag(e, move, end = () => {}) {
 by("fit").onclick = () => magnify(1);
 by("minus").onclick = () => magnify(zoom / 1.25);
 by("plus").onclick = () => magnify(zoom * 1.25);
+by("photos").onwheel = (e) => {
+  const el = by("photos");
+  if (
+    Math.abs(e.deltaX) >= Math.abs(e.deltaY) ||
+    el.scrollWidth <= el.clientWidth
+  )
+    return;
+  e.preventDefault();
+  el.scrollLeft += e.deltaY * (e.deltaMode === 1 ? 16 : 1);
+};
 by("prev").onclick = () => select(photos[photos.indexOf(active) - 1]);
 by("next").onclick = () => select(photos[photos.indexOf(active) + 1]);
 by("compare").onclick = () => {
@@ -497,10 +559,27 @@ window.onblur = () => {
   release();
   draw();
 };
-by("full").onclick = () => document.body.classList.toggle("focus");
+by("full").onclick = () => {
+  document.body.classList.toggle("focus");
+  draw();
+};
 by("stage").ondblclick = () => {
   if (!crop && active) by("full").click();
 };
+let scopeTimer;
+new ResizeObserver(() => {
+  clearTimeout(scopeTimer);
+  const graph = by("graph");
+  if (
+    graph.clientWidth &&
+    graph.clientHeight &&
+    (graph.width !== Math.min(800, graph.clientWidth) * 2 ||
+      graph.height !== Math.min(800, graph.clientHeight) * 2)
+  )
+    scopeTimer = setTimeout(() => {
+      if (active && !crop) request();
+    }, 120);
+}).observe(by("graph"));
 by("scope").onchange = () => {
   by("graph").hidden = by("scope").value === "None";
   request();
@@ -563,7 +642,13 @@ function duplicate() {
   const copies = [];
   photos = photos.flatMap((p) => {
     if (!selected.has(p)) return [p];
-    const copy = { ...p, name: p.name + " · Copy", tile: null, thumb: null };
+    const copy = {
+      ...p,
+      name: p.name + " · Copy",
+      tile: null,
+      thumb: null,
+      originalThumb: null,
+    };
     copies.push(copy);
     queue.push(copy);
     return [p, copy];
@@ -577,15 +662,22 @@ function clearSession() {
     ...photos,
     ...undo.flatMap((s) => s.photos),
     ...redo.flatMap((s) => s.photos),
-  ]))
+  ])) {
     if (p.thumb) URL.revokeObjectURL(p.thumb);
+    if (p.originalThumb) URL.revokeObjectURL(p.originalThumb);
+  }
   photos = [];
   undo = [];
   redo = [];
   queue = [];
 }
 function applyRecipe(data) {
-  const e = data.edit && { ...development, ...data.edit };
+  const e = data.edit && {
+    ...development,
+    influence: 0,
+    matrix: matrix(),
+    ...data.edit,
+  };
   if (data.studio_web !== 1 || !e)
     throw Error("Expected a Studio web settings file");
   validateRaw(e);
@@ -622,7 +714,7 @@ function applyRecipe(data) {
       (p, i) =>
         Array.isArray(p) &&
         p.length === 2 &&
-        p.every((n) => Number.isInteger(n) && n >= 0 && n <= 255) &&
+        p.every((n) => Number.isFinite(n) && n >= 0 && n <= 255) &&
         (!i || p[0] > e.points[i - 1][0]),
     )
   )
@@ -638,6 +730,20 @@ function applyRecipe(data) {
     )
   )
     throw Error("Invalid hue sectors");
+  if (
+    !Array.isArray(e.matrix) ||
+    e.matrix.length !== 13 ||
+    !e.matrix.every(
+      (row) =>
+        Array.isArray(row) &&
+        row.length === 3 &&
+        row.every((v) => Number.isFinite(v) && Math.abs(v) <= 10),
+    ) ||
+    e.influence < 0 ||
+    e.influence > 1
+  )
+    throw Error("Invalid RGB curve or influence");
+  clean.matrix = e.matrix;
   clean.sectors = e.sectors;
   if (Math.abs(e.exposure) > 5 || e.smooth < 0 || e.sharpen < 0)
     throw Error("Invalid adjustment");
@@ -645,18 +751,41 @@ function applyRecipe(data) {
   if (
     out &&
     Object.hasOwn(formats, out.type) &&
-    [0, 3840, 2560, 1920, 1440, 1080].includes(out.edge) &&
+    [0, 7680, 3840, 2560, 1920, 1440, 1080].includes(out.edge) &&
     Number.isInteger(out.quality) &&
     out.quality >= 1 &&
     out.quality <= 100
   ) {
     // Keep local privacy and download preferences when applying someone else's recipe.
-    Object.assign(output, {
+    if (
+      out.box != null &&
+      (!Array.isArray(out.box) ||
+        out.box.length !== 2 ||
+        !out.box.every((n) => Number.isInteger(n) && n >= 1 && n <= 16384))
+    )
+      throw Error("Invalid output dimensions");
+    const profile = { ...hdrDefaults, ...jpegDefaults };
+    for (const [key, , min, max, step] of hdrControls) {
+      if (out[key] === undefined) continue;
+      if (
+        !Number.isFinite(out[key]) ||
+        out[key] < min ||
+        out[key] > max ||
+        (step === 1 && !Number.isInteger(out[key]))
+      )
+        throw Error("Invalid HDR setting");
+      profile[key] = out[key];
+    }
+    for (const key of ["multi", "optimize", "progressive"])
+      if (typeof out[key] === "boolean") profile[key] = out[key];
+    if ([0, 1].includes(out.preset)) profile.preset = out.preset;
+    if ([0, 1, 2].includes(out.sampling)) profile.sampling = out.sampling;
+    changeFamily(family(out.type));
+    Object.assign(output, profile, {
       type: out.type,
-      strength: Number.isFinite(out.strength) ? clamp(out.strength, 0, 2) : 1,
-      headroom: [2, 4, 8].includes(out.headroom) ? out.headroom : 4,
       edge: out.edge,
       quality: out.quality,
+      box: out.box ?? null,
     });
   }
   update({ ...clean, points: e.points, crop: e.crop });
@@ -733,7 +862,9 @@ window.ondrop = (e) => {
     e.altKey &&
     active &&
     e.dataTransfer.files.length === 1 &&
-    e.target.closest("#stage")
+    e.target.closest("#stage") &&
+    e.clientX <
+      by("stage").getBoundingClientRect().left + by("stage").clientWidth / 2
   )
     return attach(e.dataTransfer.files[0]);
   load([...e.dataTransfer.files]);
@@ -745,7 +876,7 @@ const groups = [
     "Sun",
     ["exposure", "contrast", "highlights", "shadows", "whites", "blacks"],
   ],
-  ["color", "Color", "Palette", ["warmth", "tint", "vibrance", "saturation"]],
+  ["color", "Color", "Palette", ["saturation", "vibrance", "warmth", "tint"]],
   ["raw", "RAW development", "Aperture", []],
   ["ranges", "Color ranges", "CircleDashed", []],
   ["detail", "Detail", "Focus", ["sharpen", "smooth"]],
@@ -758,7 +889,7 @@ const gradients = {
 };
 let sector = 0;
 const closed = new Set(["ranges"]);
-function rawPanel(e) {
+function rawPanel(e, parent) {
   for (const [key, name, values] of [
     ["whiteBalance", "White balance", ["Camera", "Auto", "Daylight"]],
     ["demosaic", "Demosaic", ["Linear", "VNG", "PPG", "AHD"]],
@@ -785,16 +916,22 @@ function rawPanel(e) {
       values.map((v, i) => [i, v]),
       e[key],
       (v) => update({ [key]: Number(v) }),
+      parent,
     );
   }
-  setting("Auto brightness", e.autoBright, (v) => update({ autoBright: v }));
+  setting(
+    "Auto brightness",
+    e.autoBright,
+    (v) => update({ autoBright: v }),
+    parent,
+  );
   for (const [key, min, max, step] of [
     ["rawEV", -2, 2, 0.01],
     ["preserve", 0, 100, 1],
     ["denoise", 0, 100, 1],
     ["median", 0, 5, 1],
   ]) {
-    slider(area, key, e[key], min, max, step, (v) => patch({ [key]: v }));
+    slider(parent, key, e[key], min, max, step, (v) => patch({ [key]: v }));
   }
 }
 function huePanel(parent, e) {
@@ -832,7 +969,7 @@ function element(parent, tag, cls, text) {
 }
 function resetButton(parent, label, fn) {
   const btn = element(parent, "button", "");
-  btn.innerHTML = icon("RotateCcw") + label;
+  btn.textContent = label;
   btn.onclick = fn;
 }
 function toggle(parent, label, on, fn) {
@@ -847,8 +984,16 @@ function toggle(parent, label, on, fn) {
 }
 function slider(parent, key, value, low, high, step, fn, save = true) {
   const label =
-    key === "rawEV" ? "RAW EV" : key[0].toUpperCase() + key.slice(1);
+    hdrControls.find((item) => item[0] === key)?.[1] ||
+    {
+      rawEV: "RAW EV",
+      influence: "Neighbor influence",
+      warmth: "Warmth offset",
+      tint: "Tint offset",
+    }[key] ||
+    key[0].toUpperCase() + key.slice(1);
   const row = element(parent, "div", "row");
+  if (label.length > 14) row.classList.add("wide");
   const text = element(row, "label", "", label);
   const range = element(row, "input", "");
   text.htmlFor = range.id = "range-" + key;
@@ -883,7 +1028,7 @@ function slider(parent, key, value, low, high, step, fn, save = true) {
     request();
   };
   range.ondblclick = () => {
-    apply(key === "strength" ? 1 : low === 1 ? 40 : 0);
+    apply(hdrDefaults[key] ?? (key === "quality" ? 40 : 0));
     tracking = false;
   };
   number.onchange = () => {
@@ -897,8 +1042,8 @@ function slider(parent, key, value, low, high, step, fn, save = true) {
     tracking = false;
   };
 }
-function option(name, values, current, fn) {
-  const row = element(area, "div", "row option");
+function option(name, values, current, fn, parent = area) {
+  const row = element(parent, "div", "row option");
   const label = element(row, "label", "", name);
   const select = element(row, "select", "");
   select.id = label.htmlFor = "opt-" + name.replaceAll(" ", "");
@@ -906,34 +1051,38 @@ function option(name, values, current, fn) {
     select.add(new Option(text, v, false, v === current));
   select.onchange = () => fn(select.value);
 }
-function setting(name, on, fn) {
-  const row = element(area, "div", "row option");
+function setting(name, on, fn, parent = area) {
+  const row = element(parent, "div", "row option");
   element(row, "label", "", name);
   toggle(row, name, on, fn);
 }
 function heading(name, reset) {
   const row = element(area, "div", "heading", name);
-  resetButton(row, "Reset", reset);
+  resetButton(row, "Reset All", reset);
 }
 function showTab(next) {
-  tab = next;
+  tab = next === tab && next !== "Output" ? "None" : next;
   area.scrollTop = 0;
   scheduleStore();
   panel();
 }
 for (const b of document.querySelectorAll("[data-tab]"))
   b.onclick = () => showTab(b.dataset.tab);
-by("settings").onclick = () => showTab("Output");
+
 function panel() {
+  disconnectCurve();
+  document.body.classList.toggle("noPanel", tab === "None");
   const scroll = area.scrollTop;
   area.replaceChildren();
   for (const b of document.querySelectorAll("[data-tab]"))
     b.classList.toggle("active", b.dataset.tab === tab);
-  if (!active) return;
+  toolbar();
+  if (!active || tab === "None") return;
   const e = active.edit;
   if (tab === "Edit") {
     heading("Adjustments", () => {
-      const { turn, crop, points, curves, ...clean } = defaults();
+      const { turn, crop, points, curves, matrix, influence, ...clean } =
+        defaults();
       update(clean);
     });
     const master = element(area.firstChild, "span", "");
@@ -951,7 +1100,11 @@ function panel() {
       btn.innerHTML =
         icon(symbol) +
         "<strong>" +
-        title +
+        (key === "light"
+          ? "Light · relative offsets"
+          : key === "ranges"
+            ? "Individual color ranges"
+            : title) +
         "</strong>" +
         icon(closed.has(key) ? "ChevronRight" : "ChevronDown");
       btn.setAttribute("aria-expanded", !closed.has(key));
@@ -960,10 +1113,11 @@ function panel() {
         panel();
       };
       toggle(head, title, e[key], (v) => update({ [key]: v }));
+      head.lastChild.disabled = !e.enabled;
       if (closed.has(key)) continue;
       const sliders = element(g, "div", "sliders");
       if (!e.enabled || !e[key]) sliders.style.opacity = 0.45;
-      if (key === "raw") rawPanel(e);
+      if (key === "raw") rawPanel(e, sliders);
       if (key === "ranges") huePanel(sliders, e);
       for (const k of controls)
         slider(
@@ -1000,25 +1154,24 @@ function panel() {
     ])
       element(actions, "button", "border", label).onclick = fn;
   } else if (tab === "Curves") {
-    heading("Luminance", () =>
-      update({ curves: true, points: defaults().points }),
-    );
-    const canvas = element(area, "canvas", "");
-    canvas.id = "curve";
-    canvas.width = canvas.height = 600;
-    canvas.setAttribute("aria-label", "Luminance curve");
-    setting("Enable curve", e.curves, (v) => update({ curves: v }));
-    element(
-      area,
-      "p",
-      "",
-      "Click the line to add a point. Drag points to adjust luminance. Double-click an interior point to remove it.",
-    );
-    curveEditor(canvas);
+    curveEditor(area, e, {
+      patch,
+      update,
+      remember,
+      drag,
+      slider,
+      toggle,
+      element,
+      panel,
+    });
+  } else if (tab === "HDR") {
+    hdrPanel();
   } else {
     heading("Export settings", () => {
       Object.assign(output, {
         ...hdrDefaults,
+        ...jpegDefaults,
+        box: null,
         type: "jpeg",
         quality: 40,
         edge: 3840,
@@ -1029,26 +1182,49 @@ function panel() {
       request();
     });
     option("Format", Object.entries(formats), output.type, (v) => {
+      changeFamily(family(v));
       output.type = v;
-      panel();
-      request();
+      outputChanged();
     });
     option(
       "Long edge",
       [
+        [7680, "8K · 7680 px"],
         [3840, "4K · 3840 px"],
         [2560, "2560 px"],
         [1920, "1920 px"],
         [1440, "1440 px"],
         [1080, "1080 px"],
         [0, "Original size"],
+        ...(output.box ? [[-1, output.box.join(" × ")]] : []),
       ],
-      output.edge,
+      output.box ? -1 : output.edge,
       (v) => {
+        if (v === "-1") return;
         output.edge = +v;
+        output.box = null;
         request();
       },
     );
+    if (output.type === "jpeg" && matchMedia("(max-width: 920px)").matches) {
+      option(
+        "JPEG chroma",
+        ["4:4:4", "4:2:2", "4:2:0"].map((v, i) => [i, v]),
+        output.sampling,
+        (v) => {
+          output.sampling = +v;
+          request();
+        },
+      );
+      setting("Optimize JPEG", output.optimize, (v) => {
+        output.optimize = v;
+        request();
+      });
+      setting("Progressive JPEG", output.progressive, (v) => {
+        output.progressive = v;
+        request();
+      });
+    }
     if (output.type !== "png")
       slider(
         area,
@@ -1063,57 +1239,14 @@ function panel() {
         },
         false,
       );
-    if (isHDR(output.type)) {
-      option(
-        "Headroom",
-        [
-          [2, "2×"],
-          [4, "4×"],
-          [8, "8×"],
-        ],
-        output.headroom,
-        (v) => {
-          output.headroom = +v;
-          request();
-        },
-      );
-      slider(
-        area,
-        "strength",
-        output.strength,
-        0,
-        2,
-        0.01,
-        (v) => {
-          output.strength = v;
-          request();
-        },
-        false,
-      );
-      setting("HDR display", hdrDisplay, (v) => {
-        hdrDisplay = v;
-        draw();
-      });
-      element(
-        area,
-        "p",
-        "",
-        available()
-          ? "Hold H to check SDR."
-          : "SDR preview on this display. The export still contains HDR.",
-      );
-      element(
-        area,
-        "p",
-        "",
-        "Calibrated JPEGs use their embedded gain. Other SDR images use generated highlight expansion. Ultra HDR rounds odd dimensions down.",
-      );
-    }
-    if (!special(output.type))
-      setting("Preview compression", encoded, (v) => {
-        encoded = v;
-        request();
-      });
+    if (["jpeg", "heic"].includes(family(output.type)))
+      element(area, "button", "border", "HDR settings…").onclick = () =>
+        showTab("HDR");
+    setting("Preview compression", encoded, (v) => {
+      pinned = false;
+      encoded = v;
+      request();
+    });
     if (output.type === "jpeg" || special(output.type))
       setting(
         "Keep JPEG EXIF and GPS",
@@ -1130,7 +1263,7 @@ function panel() {
       "p",
       "",
       special(output.type)
-        ? "Full codec compression runs on export. Transparent areas become white."
+        ? "Select the file preview to encode at preview resolution. Transparent areas become white."
         : "SDR in sRGB. Transparent areas become white. Sizes are estimates.",
     );
     if (output.type === "jpeg" || special(output.type))
@@ -1149,97 +1282,299 @@ function panel() {
   }
   area.scrollTop = scroll;
 }
-function curveEditor(canvas) {
-  const c = canvas.getContext("2d"),
-    points = structuredClone(active.edit.points);
-  const pos = (n) => 12 + (n * 576) / 255;
-  function paint() {
-    c.fillStyle = "#101113";
-    c.fillRect(0, 0, 600, 600);
-    c.strokeStyle = "#38393b";
-    c.lineWidth = 2;
-    for (let i = 12; i < 600; i += 144) {
-      c.strokeRect(i, 12, 0, 576);
-      c.strokeRect(12, i, 576, 0);
-    }
-    c.beginPath();
-    c.moveTo(12, 588);
-    c.lineTo(588, 12);
-    c.stroke();
-    c.strokeStyle = "#eee";
-    c.lineWidth = 3;
-    c.beginPath();
-    for (const [x, y] of points) c.lineTo(pos(x), pos(255 - y));
-    c.stroke();
-    for (const [x, y] of points) {
-      c.beginPath();
-      c.arc(pos(x), pos(255 - y), 9, 0, Math.PI * 2);
-      c.fillStyle = "white";
-      c.fill();
-    }
+function statusDot() {
+  const rendering = busy || saving;
+  by("status").classList.toggle("busy", rendering);
+  by("status").setAttribute("aria-label", rendering ? "Rendering" : "Idle");
+  active?.tile?.classList.toggle("rendering", busy);
+}
+function changeFamily(next) {
+  const current = family(output.type);
+  if (current === next) return;
+  const keys = [
+    "quality",
+    "type",
+    ...Object.keys(hdrDefaults),
+    ...Object.keys(jpegDefaults),
+  ];
+  outputProfiles[current] = Object.fromEntries(keys.map((k) => [k, output[k]]));
+  Object.assign(
+    output,
+    outputProfiles[next] ?? {
+      ...hdrDefaults,
+      ...jpegDefaults,
+      type: next,
+      quality: 40,
+    },
+  );
+}
+function outputChanged() {
+  panel();
+  request();
+}
+for (const button of document.querySelectorAll("[data-family]")) {
+  button.onclick = () => {
+    changeFamily(button.dataset.family);
+    outputChanged();
+  };
+}
+by("quality").onchange = (e) => {
+  output.quality = +e.target.value;
+  outputChanged();
+};
+by("variant").onchange = (e) => {
+  output.type = e.target.value;
+  outputChanged();
+};
+by("chroma").onchange = (e) => {
+  output.sampling = e.target.selectedIndex;
+  request();
+};
+for (const key of ["optimize", "progressive"])
+  by(key).onchange = (e) => {
+    output[key] = e.target.checked;
+    request();
+  };
+by("hdrDisplay").onchange = (e) => {
+  hdrDisplay = e.target.checked;
+  draw();
+  scheduleStore();
+};
+function customBox() {
+  const dims = ["outWidth", "outHeight"].map((id) => by(id).valueAsNumber);
+  if (!dims.every((n) => Number.isInteger(n) && n >= 1 && n <= 16384)) {
+    note("Enter dimensions between 1 and 16384 pixels.");
+    toolbar();
+    return;
   }
-  function coords(ev) {
-    const r = canvas.getBoundingClientRect();
-    return [ev.clientX - r.x, r.bottom - ev.clientY].map((v) =>
-      Math.round(255 * clamp(((v / r.width) * 600 - 12) / 576)),
+  output.edge = 0;
+  output.box = dims;
+  outputChanged();
+}
+by("outWidth").onchange = by("outHeight").onchange = customBox;
+by("resolutionChoice").onchange = (e) => {
+  if (e.target.value === "-1") {
+    customBox();
+    by("outWidth").select();
+    return;
+  }
+  output.edge = +e.target.value;
+  output.box = null;
+  outputChanged();
+};
+function toolbar() {
+  const type = output.type;
+  for (const button of document.querySelectorAll("[data-family]")) {
+    const selected = button.dataset.family === family(type);
+    button.classList.toggle("active", selected);
+    button.setAttribute("aria-pressed", selected);
+  }
+  by("variant").hidden = family(type) !== "heic";
+  by("variant").value = type;
+  by("jpegControls").hidden = type !== "jpeg";
+  by("chroma").selectedIndex = output.sampling;
+  by("optimize").checked = output.optimize;
+  by("progressive").checked = output.progressive;
+  by("quality").hidden = type === "png";
+  const picker = by("quality");
+  if (picker.value !== String(output.quality)) {
+    picker.replaceChildren();
+    for (let q = 1; q <= 100; q++)
+      if (q % 10 === 0 || q === output.quality)
+        picker.add(new Option("Q" + q, q, false, q === output.quality));
+  }
+  const resolution = by("resolutionChoice");
+  const choice = output.box ? -1 : output.edge;
+  if (![...resolution.options].some((o) => o.value === String(choice)))
+    resolution.add(new Option(choice + " px", choice));
+  resolution.value = choice;
+  const dims = output.box ?? [frame?.width, frame?.height];
+  for (const [i, id] of ["outWidth", "outHeight"].entries()) {
+    if (document.activeElement !== by(id)) by(id).value = dims[i] ?? "";
+    by(id).title = frame
+      ? "Actual output " + frame.width + " × " + frame.height + " px"
+      : "Output fit box";
+  }
+  const e = active?.edit;
+  const { turn, crop, points, curves, matrix, influence, ...neutral } =
+    defaults();
+  const modified = {
+    HDR: isHDR(type),
+    Curves:
+      e &&
+      (!e.curves ||
+        e.points.length !== 2 ||
+        e.points.some(([a, b]) => a !== b) ||
+        e.matrix.some((r) => r.some(Boolean))),
+    Edit:
+      e &&
+      Object.entries(neutral).some(([k, v]) =>
+        k === "sectors" ? e.sectors.some((r) => r.some(Boolean)) : e[k] !== v,
+      ),
+  };
+  for (const b of document.querySelectorAll("nav button")) {
+    b.dataset.modified = !!modified[b.dataset.tab];
+    b.setAttribute("aria-pressed", b.dataset.tab === tab);
+  }
+  updatePreviewButtons();
+}
+function updatePreviewButtons() {
+  const original = holding || pinned;
+  by("hdrDisplay").checked = hdrDisplay && !hHeld;
+  by("srgb").textContent = original
+    ? "Original"
+    : encoded
+      ? "File · SDR"
+      : "Adjustments · SDR";
+  for (const [id, on] of [
+    ["file", original],
+    ["adjusted", !original && !encoded],
+    ["encoded", !original && encoded],
+  ]) {
+    by(id).classList.toggle("active", on);
+    by(id).setAttribute("aria-pressed", on);
+    by(id).disabled = !active;
+  }
+}
+for (const id of ["file", "adjusted", "encoded"])
+  by(id).onclick = () => {
+    pinned = id === "file";
+    encoded = id === "encoded";
+    draw();
+    request();
+    if (tab === "Output") panel();
+  };
+by("saveMenu").onclick = () => {
+  const rect = by("saveMenu").getBoundingClientRect();
+  Object.assign(by("saveOptions").style, {
+    right: innerWidth - rect.right + "px",
+    top: rect.bottom + 5 + "px",
+  });
+};
+for (const [id, action] of Object.entries({
+  saveAll: () => save(photos),
+  saveSettings: () => showTab("Output"),
+  saveSession: () => by("session").click(),
+  saveHelp: () => by("help").click(),
+}))
+  by(id).onclick = () => {
+    by("saveOptions").hidePopover();
+    action();
+  };
+function hdrPanel() {
+  heading("HDR Settings", () => {
+    Object.assign(output, hdrDefaults);
+    outputChanged();
+  });
+  const slot = element(area.firstChild, "span", "");
+  area.firstChild.insertBefore(slot, area.firstChild.querySelector("button"));
+  const supported = ["jpeg", "heic"].includes(family(output.type));
+  toggle(slot, "Enable HDR", isHDR(output.type), (on) => {
+    output.type = on
+      ? family(output.type) === "jpeg"
+        ? "ultra"
+        : "pq"
+      : family(output.type);
+    outputChanged();
+  });
+  slot.firstChild.disabled = !supported;
+  if (!isHDR(output.type)) {
+    element(
+      area,
+      "p",
+      "",
+      supported
+        ? "Enable HDR to adjust " +
+            (output.type === "jpeg"
+              ? "Ultra HDR JPEG gain maps."
+              : "10-bit PQ HEIC output.")
+        : "Select JPEG or HEIC in the toolbar to enable HDR.",
+    );
+    return;
+  }
+  function card(title, keys) {
+    const g = element(area, "section", "group");
+    element(g, "div", "groupTitle", title);
+    for (const [key, , min, max, step] of hdrControls)
+      if (keys.includes(key))
+        slider(
+          g,
+          key,
+          output[key],
+          min,
+          max,
+          step,
+          (v) => {
+            output[key] = v;
+            request();
+          },
+          false,
+        );
+    return g;
+  }
+  card("HDR mapping", [
+    "strength",
+    "headroom",
+    "sceneScale",
+    "threshold",
+    "transition",
+  ]);
+  if (output.type === "ultra") {
+    const g = card("Gain map encoding", ["mapScale", "mapQuality", "mapGamma"]);
+    option(
+      "Ultra HDR preset",
+      [
+        [0, "Realtime"],
+        [1, "Best quality"],
+      ],
+      output.preset,
+      (v) => {
+        output.preset = +v;
+        request();
+      },
+      g,
+    );
+    setting(
+      "RGB gain map",
+      output.multi,
+      (v) => {
+        output.multi = v;
+        request();
+      },
+      g,
     );
   }
-  function commit() {
-    paint();
-    patch({ points: structuredClone(points) });
-  }
-  canvas.onpointerdown = (e) => {
-    let [x, y] = coords(e);
-    let i = points.findIndex((p) => Math.abs(p[0] - x) < 9);
-    remember();
-    if (i < 0) {
-      i = points.findIndex((p) => p[0] > x);
-      points.splice(i, 0, [x, y]);
-      commit();
-    }
-    drag(e, (ev) => {
-      const [x, y] = coords(ev);
-      points[i] = [
-        i && i < points.length - 1
-          ? clamp(x, points[i - 1][0] + 1, points[i + 1][0] - 1)
-          : points[i][0],
-        y,
-      ];
-      commit();
-    });
-  };
-  canvas.ondblclick = (e) => {
-    const [x] = coords(e),
-      i = points.findIndex((p) => Math.abs(p[0] - x) < 9);
-    if (i > 0 && i < points.length - 1) {
-      remember();
-      points.splice(i, 1);
-      commit();
-    }
-  };
-  paint();
+  element(
+    area,
+    "p",
+    "",
+    available()
+      ? "Hold H to check SDR."
+      : "SDR preview on this display. The export still contains HDR.",
+  );
+  element(
+    area,
+    "p",
+    "",
+    "Calibrated JPEGs use their embedded gain. Other sources use generated highlights. Ultra HDR rounds odd dimensions down.",
+  );
 }
 function summary() {
-  const type = formats[output.type];
-  by("format").textContent = [
-    type,
-    output.edge === 3840
-      ? "4K"
-      : output.edge
-        ? output.edge + " px"
-        : "Original",
-    output.type === "png" ? "Lossless" : "Q" + output.quality,
-  ].join("  ·  ");
-  by("sourceSize").textContent = active ? size(active.file.size) : "—";
-  by("estimate").textContent = frame?.estimate
-    ? "≈ " + size(frame.estimate)
+  toolbar();
+  by("format").textContent = formats[output.type];
+  by("sourceSize").textContent = active
+    ? active.file.name.split(".").pop().toUpperCase() +
+      " · " +
+      size(active.file.size)
     : "—";
+  const estimate = frame?.estimate ? frame.estimate : null;
+  by("estimate").textContent = estimate ? "≈ " + size(estimate) : "—";
   by("savings").textContent = "";
-  if (!frame || !active || !frame.estimate) return;
-  const diff = Math.round((frame.estimate / active.file.size - 1) * 100);
+  if (!frame || !active || !estimate) return;
+  const diff = Math.round((estimate / active.file.size - 1) * 100);
   by("savings").textContent = (diff > 0 ? "+" : "") + diff + "%";
   by("settings").title =
-    frame.width + " × " + frame.height + " · Output settings";
+    frame.width + " × " + frame.height + " · Output settings, WebP and PNG";
 }
 let saving = false,
   editing = false;
@@ -1248,14 +1583,7 @@ function save(items) {
   saving = true;
   strip();
   const exporter = worker();
-  note(
-    "Preparing " +
-      items.length +
-      " " +
-      (items.length === 1 ? "photo" : "photos") +
-      "…",
-    0,
-  );
+
   function finish() {
     exporter.terminate();
     saving = false;
@@ -1314,18 +1642,24 @@ function cropMode(next, commit = false) {
     "compare",
     "import",
     "eye",
-    "crop",
     "export",
+    "saveMenu",
   ])
     by(id).disabled = !!crop;
+  for (const b of document.querySelectorAll(
+    "[data-tab],#encoding input,#encoding select,#encoding button,#resolution input,#resolution select",
+  ))
+    b.disabled = !!crop;
+  by("crop").classList.toggle("active", !!crop);
   if (!crop) strip();
-  by("ratio").value = next && next.crop[2] === next.crop[3] ? -1 : 0;
+  by("ratio").value = next && next.crop[2] === next.crop[3] ? -1 : -2;
   zoom = 1;
   offset = [0, 0];
   draw();
   request();
 }
 by("crop").onclick = () => {
+  if (crop) return by("apply").click();
   if (!frame) return;
   eye(false);
   cropMode({ crop: [...active.edit.crop], turn: active.edit.turn });
@@ -1334,7 +1668,7 @@ by("turn").onclick = () => {
   const [x, y, w, h] = crop.crop;
   crop.crop = [Math.max(0, 1 - y - h), x, h, w];
   crop.turn = (crop.turn + 1) % 4;
-  by("ratio").value = 0;
+  by("ratio").value = -2;
   request();
 };
 by("clearCrop").onclick = () => cropMode({ crop: identity(), turn: 0 });
@@ -1342,11 +1676,13 @@ by("apply").onclick = () => cropMode(null, true);
 by("cancel").onclick = () => cropMode(null);
 function aspect() {
   const a = +by("ratio").value;
+  if (a === -2) return crop.crop[2] / crop.crop[3];
   return a < 0
     ? 1
     : a * (crop.turn % 2 ? frame.sw / frame.sh : frame.sh / frame.sw);
 }
 by("ratio").onchange = () => {
+  if (by("ratio").value === "-2") return;
   const ratio = aspect();
   if (!ratio) return;
   const w = Math.min(1, ratio),
@@ -1399,7 +1735,9 @@ for (const [key, action] of [
   ["Space", "Hold for original"],
   ["B", "Compare side by side"],
   ["C", "Crop and rotate"],
-  ["F / Esc", "Image only / exit"],
+  ["⌘X / F / Esc", "Image only / exit"],
+  ["H", "Hold for SDR display"],
+  ["⌘0 / ⌘2–8", "Actual size / magnify"],
   ["⌘+ / ⌘− / ⌘1", "Zoom in / out / fit"],
   ["P / X", "Pick / reject"],
   ["⌘D", "Virtual copy"],
@@ -1413,7 +1751,13 @@ for (const [key, action] of [
 }
 let clipboard;
 window.onkeydown = (e) => {
-  if (by("info").open || by("storage").open) return;
+  if (
+    e.defaultPrevented ||
+    by("info").open ||
+    by("storage").open ||
+    by("saveOptions").matches(":popover-open")
+  )
+    return;
   const k = e.key.toLowerCase(),
     cmd = e.metaKey || e.ctrlKey;
   if (crop) {
@@ -1428,6 +1772,7 @@ window.onkeydown = (e) => {
   }
   if (k === "escape") {
     document.body.classList.remove("focus");
+    draw();
     note("");
     return;
   }
@@ -1440,6 +1785,13 @@ window.onkeydown = (e) => {
     !active ||
     (!cmd && e.target.matches("select") && k.startsWith("arrow")) ||
     e.altKey
+  )
+    return;
+  if (
+    !cmd &&
+    e.target.matches("input[type=checkbox]") &&
+    k === " " &&
+    e.target.matches(":focus-visible")
   )
     return;
   if (!cmd && e.target.matches("input") && k.startsWith("arrow")) return;
@@ -1456,9 +1808,16 @@ window.onkeydown = (e) => {
     }
     return;
   }
+  if (cmd && /^[02-8]$/.test(k)) {
+    e.preventDefault();
+    magnify((+k || 1) / fitScale);
+    return;
+  }
   let action = cmd
     ? {
         s: "export",
+        x: "full",
+        delete: remove,
         d: duplicate,
         z: e.shiftKey ? "redo" : "undo",
         a: () => {
@@ -1527,6 +1886,7 @@ async function persist(token) {
         active: photos.indexOf(active),
         selected: photos.map((p) => selected.has(p)),
         output: { ...output },
+        outputProfiles: structuredClone(outputProfiles),
         scope: by("scope").value,
         tab,
         hdrDisplay,
@@ -1569,6 +1929,8 @@ async function start() {
       remembering = by("remember").checked = true;
       status.textContent = "Saved in this browser";
       photos = state.photos;
+      for (const p of photos) p.edit = { ...defaults(), ...p.edit };
+      outputProfiles = state.outputProfiles || {};
       for (const p of photos) sequence = Math.max(sequence, p.source);
       selected = new Set(photos.filter((_, i) => state.selected[i]));
       Object.assign(output, state.output);
@@ -1588,6 +1950,6 @@ async function start() {
 }
 setupDisplay(by("hdr"), () => {
   draw();
-  if (tab === "Output") panel();
+  if (tab === "HDR") panel();
 });
 start();

@@ -1,4 +1,10 @@
-import { creative, encodeSpecial } from "./processing.js";
+import { scope } from "./scope.js";
+import {
+  creative,
+  encodeSpecial,
+  encodeJPEG,
+  applyMatrix,
+} from "./processing.js";
 import { isRaw, development, isHDR, special } from "./options.js";
 import { exifBytes, withMetadata } from "./metadata.js";
 import init from "libraw-wasm-nothread/dist/libraw.js";
@@ -78,6 +84,7 @@ async function sample(job, edge) {
     crop,
     turn,
     edge,
+    job.output?.box,
     raw,
     job.output?.type === "ultra",
   ]);
@@ -92,7 +99,11 @@ async function sample(job, edge) {
     const [x, y, cw, ch] = crop;
     const fw = Math.max(1, Math.round(W * cw)),
       fh = Math.max(1, Math.round(H * ch));
-    let [w, h] = fit(fw, fh, edge);
+    const box = job.thumbnail ? null : job.output?.box;
+    const limit = box
+      ? Math.max(fw, fh) * Math.min(box[0] / fw, box[1] / fh)
+      : Infinity;
+    let [w, h] = fit(fw, fh, Math.min(edge, limit));
     if (job.output?.type === "ultra" && !job.thumbnail) {
       w -= w % 2;
       h -= h % 2;
@@ -134,6 +145,7 @@ async function sample(job, edge) {
       w,
       h,
       original,
+      limit,
       neutral,
     });
   } finally {
@@ -168,6 +180,8 @@ async function adjust(c, e, draft) {
       p[i + 2] += delta;
     }
   }
+  const rgb = e.curves && e.matrix?.some((row) => row.some(Boolean));
+  if (rgb) await applyMatrix(p, e.matrix);
   if (detail) {
     const src = p.slice(),
       stride = w * 4;
@@ -182,76 +196,9 @@ async function adjust(c, e, draft) {
                 4);
         }
   }
-  if (backend !== "Neutral" || curves || detail) c.putImageData(pixels, 0, 0);
+  if (backend !== "Neutral" || rgb || curves || detail)
+    c.putImageData(pixels, 0, 0);
   return { backend, p };
-}
-function scope(canvas, mode) {
-  if (mode === "None") return;
-  const c = surface(600, 192);
-  c.fillStyle = "#101113";
-  c.fillRect(0, 0, 600, 192);
-  c.strokeStyle = "#303133";
-  c.lineWidth = 1;
-  for (let x = 0; x <= 600; x += mode === "RGB parade" ? 100 : 150)
-    c.strokeRect(x, 0, 0, 192);
-  for (let y = 48; y < 192; y += 48) c.strokeRect(0, y, 600, 0);
-  const thumb = surface(400, 240);
-  thumb.drawImage(canvas, 0, 0, 400, 240);
-  const p = thumb.getImageData(0, 0, 400, 240).data;
-  const colors = ["#f16e68", "#6bd794", "#679fee"];
-  if (mode === "Histogram") {
-    const bins = colors.map(() => new Uint32Array(256));
-    for (let i = 0; i < p.length; i += 4)
-      for (let j = 0; j < 3; j++) bins[j][p[i + j]]++;
-    const peak = Math.max(1, ...bins.map((b) => Math.max(...b.slice(2, 254))));
-    c.globalCompositeOperation = "screen";
-    bins.forEach((b, j) => {
-      c.beginPath();
-      c.moveTo(0, 192);
-      for (let x = 0; x < 256; x++)
-        c.lineTo(
-          (x * 600) / 255,
-          192 -
-            180 *
-              Math.sqrt(
-                (b[Math.max(0, x - 1)] + 2 * b[x] + b[Math.min(255, x + 1)]) /
-                  (4 * peak),
-              ),
-        );
-      c.lineTo(600, 192);
-      c.strokeStyle = colors[j];
-      c.lineWidth = 1.7;
-      c.stroke();
-      c.fillStyle = colors[j] + "91";
-      c.fill();
-    });
-  } else {
-    if (mode === "Vectorscope") {
-      c.beginPath();
-      c.arc(300, 96, 94, 0, 2 * Math.PI);
-      c.stroke();
-    }
-    c.globalAlpha = 0.1;
-    for (let i = 0; i < p.length; i += 4) {
-      const r = p[i],
-        g = p[i + 1],
-        b = p[i + 2],
-        l = 0.2126 * r + 0.7152 * g + 0.0722 * b,
-        x = (i / 4) % 400;
-      if (mode === "RGB parade") {
-        for (let j = 0; j < 3; j++) {
-          c.fillStyle = colors[j];
-          c.fillRect(x / 2 + j * 200, 190 - p[i + j] * 0.74, 2, 2);
-        }
-      } else {
-        c.fillStyle = "#eee";
-        if (mode === "Vectorscope")
-          c.fillRect(300 + (b - l) * 0.39, 96 - (r - l) * 0.46, 2, 2);
-        else c.fillRect(x * 1.5, 190 - l * 0.74, 2, 2);
-      }
-    }
-  }
-  return c.canvas.transferToImageBitmap();
 }
 async function render(job, preview) {
   const { output, edit } = job,
@@ -261,77 +208,65 @@ async function render(job, preview) {
   c.drawImage(s.original, 0, 0);
   const raw = isHDR(output.type) ? c.getImageData(0, 0, s.w, s.h).data : null;
   const { backend, p } = await adjust(c, edit, job.draft);
-  let [width, height] = fit(s.fw, s.fh, edge);
+  let [width, height] = fit(s.fw, s.fh, Math.min(edge, s.limit));
   if (output.type === "ultra") {
     width -= width % 2;
     height -= height % 2;
   }
+  let blob, hdr;
+  const draft = preview && job.draft;
   if (special(output.type)) {
-    const metadata =
-      !preview && output.metadata
-        ? await exifBytes(job.file, width, height)
-        : null;
-    const result = await encodeSpecial(job, s, raw, p, metadata, preview);
-    if (!preview) return { blob: result, width, height };
-    const shown = c.canvas.transferToImageBitmap(),
-      original = await createImageBitmap(s.neutral || s.original);
+    if (!preview || (job.encoded && !draft)) {
+      const metadata =
+        !preview && output.metadata
+          ? await exifBytes(job.file, width, height)
+          : null;
+      blob = await encodeSpecial(job, s, raw, p, metadata, false);
+    } else if (isHDR(output.type))
+      hdr = await encodeSpecial(job, s, raw, p, null, true);
+  } else if (!draft) {
+    const type = "image/" + output.type;
+    blob =
+      output.type === "jpeg"
+        ? await encodeJPEG(p, s.w, s.h, output)
+        : await c.canvas.convertToBlob({ type, quality: output.quality / 100 });
+    if (blob.type !== type)
+      throw Error("This browser cannot encode " + output.type);
+  }
+  if (!preview) return { blob, width, height };
+  let shown,
+    codecUnavailable = false;
+  if (job.encoded && blob) {
+    try {
+      shown = await createImageBitmap(blob);
+    } catch {
+      codecUnavailable = true;
+    }
+  }
+  shown ??= c.canvas.transferToImageBitmap();
+  const original = await createImageBitmap(s.neutral || s.original);
+  const plot = scope(job.eye ? original : shown, job);
+  let thumb;
+  if (!draft) {
     const mini = surface(...fit(s.w, s.h, 220));
     mini.drawImage(shown, 0, 0, mini.canvas.width, mini.canvas.height);
-    return {
-      shown,
-      original,
-      backend,
-      hdr: result,
-      plot: scope(job.eye ? original : shown, job.scope),
-      width,
-      height,
-      sw: s.width,
-      sh: s.height,
-      thumb: job.draft
-        ? null
-        : await mini.canvas.convertToBlob({ type: "image/jpeg" }),
-    };
+    thumb = await mini.canvas.convertToBlob({ type: "image/jpeg" });
   }
-  if (preview && job.draft) {
-    const shown = c.canvas.transferToImageBitmap(),
-      original = await createImageBitmap(s.neutral || s.original);
-    return {
-      shown,
-      backend,
-      original,
-      plot: scope(job.eye ? original : shown, job.scope),
-      width,
-      height,
-      sw: s.width,
-      sh: s.height,
-    };
-  }
-  const type = "image/" + output.type;
-  const blob = await c.canvas.convertToBlob({
-    type,
-    quality: output.quality / 100,
-  });
-  if (blob.type !== type)
-    throw Error("This browser cannot encode " + output.type);
-  if (!preview) return { blob, width, height };
-  const shown = job.encoded
-    ? await createImageBitmap(blob)
-    : c.canvas.transferToImageBitmap();
-  const original = await createImageBitmap(s.neutral || s.original);
-  const plot = scope(job.eye ? original : shown, job.scope);
-  const mini = surface(...fit(s.w, s.h, 220));
-  mini.drawImage(shown, 0, 0, mini.canvas.width, mini.canvas.height);
   return {
     shown,
     backend,
+    hdr,
     original,
     plot,
+    thumb,
     width,
     height,
     sw: s.width,
     sh: s.height,
-    estimate: Math.round((blob.size * width * height) / (s.w * s.h)),
-    thumb: await mini.canvas.convertToBlob({ type: "image/jpeg" }),
+    codecUnavailable,
+    estimate: blob
+      ? Math.round((blob.size * width * height) / (s.w * s.h))
+      : null,
   };
 }
 async function save(jobs) {
@@ -386,7 +321,24 @@ self.onmessage = async ({ data: job }) => {
       const c = surface(s.w, s.h);
       c.drawImage(s.original, 0, 0);
       result = { thumb: await c.canvas.convertToBlob({ type: "image/jpeg" }) };
-    } else result = await render(job, true);
+    } else {
+      result = await render(job, true);
+      if (job.originalThumb && result.original) {
+        const mini = surface(
+          ...fit(result.original.width, result.original.height, 220),
+        );
+        mini.drawImage(
+          result.original,
+          0,
+          0,
+          mini.canvas.width,
+          mini.canvas.height,
+        );
+        result.originalThumb = await mini.canvas.convertToBlob({
+          type: "image/jpeg",
+        });
+      }
+    }
     postMessage(
       result,
       [result.shown, result.original, result.plot, result.hdr?.buffer].filter(

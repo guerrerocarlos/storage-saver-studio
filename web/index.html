@@ -14,42 +14,122 @@
   </head>
   <body>
     <header>
-      <strong
-        ><i data-icon="Aperture"></i> <span>Storage Saver Studio</span></strong
-      >
-      <button id="import" class="border">
-        <i data-icon="Plus"></i> Import
-      </button>
-      <div class="tools">
+      <div class="tools utility">
+        <button
+          id="import"
+          data-icon="Plus"
+          title="Import photos (⌘O)"
+        ></button>
         <button id="undo" title="Undo (⌘Z)" data-icon="Undo2"></button>
         <button id="redo" title="Redo (⇧⌘Z)" data-icon="Redo2"></button>
-        <b></b>
-        <button id="crop" title="Crop and rotate (C)" data-icon="Crop"></button>
+      </div>
+      <div class="tools" id="encoding">
+        <div class="segments" aria-label="Format">
+          <button data-family="jpeg">JPEG</button>
+          <button data-family="heic">HEIC</button>
+        </div>
+        <select
+          id="quality"
+          aria-label="Quality"
+          title="Compression quality"
+        ></select>
+        <div class="tools" id="jpegControls">
+          <select
+            id="chroma"
+            aria-label="JPEG chroma"
+            title="JPEG chroma sampling"
+          >
+            <option>4:4:4</option>
+            <option>4:2:2</option>
+            <option selected>4:2:0</option>
+          </select>
+          <label
+            title="Optimize JPEG Huffman tables without changing image quality"
+            ><input id="optimize" type="checkbox" checked />Opt.</label
+          >
+          <label title="Encode a progressive JPEG that loads in multiple scans"
+            ><input id="progressive" type="checkbox" />Prog.</label
+          >
+        </div>
+        <select id="variant" aria-label="HEIC format" hidden>
+          <option value="heic">10-bit SDR</option>
+          <option value="pq">10-bit PQ HDR</option>
+        </select>
         <button
-          id="compare"
-          title="Compare side by side (B)"
-          data-icon="Columns2"
+          id="settings"
+          data-tab="Output"
+          title="Output settings, WebP and PNG"
+          data-icon="Settings2"
         ></button>
+      </div>
+      <div class="tools" id="resolution">
+        <select id="resolutionChoice" aria-label="Resolution">
+          <option value="1920">2K</option>
+          <option value="3840">4K</option>
+          <option value="7680">8K</option>
+          <option value="0">Native</option>
+          <option value="-1">Custom</option>
+        </select>
+        <input
+          type="number"
+          id="outWidth"
+          aria-label="Output width"
+          min="1"
+          max="16384"
+        />
+        ×
+        <input
+          type="number"
+          id="outHeight"
+          aria-label="Output height"
+          min="1"
+          max="16384"
+        />
+      </div>
+      <div class="tools" id="photoTools">
+        <button id="crop" title="Crop and rotate (C)">
+          <i data-icon="Crop"></i><span>Crop</span>
+        </button>
         <button
           id="eye"
           title="Hold to see original (Space)"
           data-icon="Eye"
         ></button>
-      </div>
-      <div class="right">
-        <button id="session" title="Local session">
-          <i data-icon="Database"></i><span>Session</span>
-        </button>
         <button
-          id="help"
-          title="Help and shortcuts"
-          data-icon="CircleHelp"
+          id="compare"
+          title="Compare with reference or original (B)"
+          data-icon="Columns2"
         ></button>
-        <button id="export" class="primary">
-          <i data-icon="Download"></i><span>Export</span>
-        </button>
+      </div>
+      <div class="tools right">
+        <label id="displayLabel" title="Hold H to temporarily view SDR"
+          ><span>HDR display</span
+          ><input id="hdrDisplay" type="checkbox" class="switch" checked
+        /></label>
+        <nav class="segments" aria-label="Panel">
+          <button data-tab="Curves">Curves</button
+          ><button data-tab="HDR">HDR</button
+          ><button data-tab="Edit">Edit</button>
+        </nav>
+        <div id="savePill">
+          <button id="export" title="Save selected photos (⌘S)">
+            <span>Save</span>
+          </button>
+          <button
+            id="saveMenu"
+            popovertarget="saveOptions"
+            title="Save options"
+            data-icon="ChevronDown"
+          ></button>
+        </div>
       </div>
     </header>
+    <div id="saveOptions" popover>
+      <button id="saveAll">Save All</button>
+      <button id="saveSettings">Output settings…</button>
+      <button id="saveSession">Local session…</button>
+      <button id="saveHelp">Help and shortcuts</button>
+    </div>
     <main>
       <section id="desk">
         <div id="stage">
@@ -78,37 +158,24 @@
           <div id="toast" role="status" hidden></div>
         </div>
         <div id="bar">
-          <div id="file">
-            <strong id="name"></strong><small id="dimensions"></small>
-          </div>
-          <div id="zoom">
-            <button id="minus" title="Zoom out" data-icon="Minus"></button
-            ><button id="fit" title="Fit image (⌘1)">Fit</button
-            ><button id="plus" title="Zoom in" data-icon="Plus"></button>
-          </div>
+          <button
+            id="file"
+            title="Original (hold Space for a temporary comparison)"
+          >
+            <span>Original</span><strong id="name"></strong
+            ><small id="sourceSize"></small>
+          </button>
+          <button id="adjusted">Adjustments Preview</button>
           <div class="right">
-            <button
-              id="prev"
-              title="Previous photo"
-              data-icon="ChevronLeft"
-            ></button
-            ><span id="position"></span
-            ><button
-              id="next"
-              title="Next photo"
-              data-icon="ChevronRight"
-            ></button
-            ><b></b
-            ><button
-              id="full"
-              title="Image only (F)"
-              data-icon="Maximize2"
-            ></button>
+            <button id="encoded" title="Preview the compressed file">
+              <span id="format"></span><strong id="estimate"></strong></button
+            ><i id="status" role="status" aria-label="Idle"></i>
           </div>
         </div>
         <div id="cropbar" hidden>
           <button id="turn" data-icon="RotateCw" title="Rotate 90°"></button>
           <select id="ratio" aria-label="Aspect ratio">
+            <option value="-2">Current ratio</option>
             <option value="0">Free crop</option>
             <option value="-1">Original</option>
             <option value="1">1 : 1</option>
@@ -122,45 +189,73 @@
           <button id="cancel">Cancel</button
           ><button class="primary" id="apply">Apply</button>
         </div>
-        <div id="strip">
-          <button id="add" title="Import more photos" data-icon="Plus"></button>
-          <div id="photos"></div>
-        </div>
       </section>
+      <div
+        class="resize"
+        id="railResize"
+        role="separator"
+        tabindex="0"
+        aria-label="Panel width"
+        aria-orientation="vertical"
+      ></div>
       <aside>
         <div id="meter">
           <select aria-label="Scope" id="scope">
             <option>Histogram</option>
             <option>Luma waveform</option>
             <option>RGB parade</option>
-            <option>Vectorscope</option>
+            <option selected>Vectorscope</option>
             <option>None</option></select
           ><span id="srgb">sRGB</span>
         </div>
         <canvas id="graph" width="600" height="192"></canvas>
-        <nav>
-          <button data-tab="Edit">
-            <i data-icon="SlidersHorizontal"></i>Edit</button
-          ><button data-tab="Curves">
-            <i data-icon="ChartSpline"></i>Curves</button
-          ><button data-tab="Output">
-            <i data-icon="Settings2"></i>Output
-          </button>
-        </nav>
+        <div
+          class="resize"
+          id="scopeResize"
+          role="separator"
+          tabindex="0"
+          aria-label="Scope height"
+        ></div>
         <div id="panel"></div>
-        <div id="summary">
-          <button id="settings">
-            <span
-              ><i data-icon="FileImage"></i><strong id="format"></strong></span
-            ><i data-icon="ChevronRight"></i>
-          </button>
-          <div id="sizes">
-            <span id="sourceSize"></span><i data-icon="ArrowRight"></i
-            ><strong id="estimate"></strong><span id="savings"></span>
-          </div>
-        </div>
       </aside>
     </main>
+    <div
+      class="resize"
+      id="stripResize"
+      role="separator"
+      tabindex="0"
+      aria-label="Thumbnail height"
+    ></div>
+    <div id="strip">
+      <div id="photos"></div>
+      <button id="add" title="Import more photos" data-icon="Plus"></button>
+    </div>
+    <div id="utilities">
+      <button
+        id="prev"
+        title="Previous photo (⌘←)"
+        data-icon="ChevronLeft"
+      ></button>
+      <span id="position"></span>
+      <button
+        id="next"
+        title="Next photo (⌘→)"
+        data-icon="ChevronRight"
+      ></button>
+      <span id="dimensions"></span><span id="savings"></span>
+      <button id="minus" title="Zoom out" data-icon="Minus"></button>
+      <button id="fit" title="Fit image (⌘1)">Fit</button>
+      <button id="plus" title="Zoom in" data-icon="Plus"></button>
+      <button id="full" title="Image only (⌘X)" data-icon="Maximize2"></button>
+      <button id="session" title="Local session">
+        <i data-icon="Database"></i><span>Session</span>
+      </button>
+      <button
+        id="help"
+        title="Help and shortcuts"
+        data-icon="CircleHelp"
+      ></button>
+    </div>
     <input
       id="refPicker"
       type="file"
@@ -201,15 +296,16 @@
         between visits. Otherwise export before leaving.
       </p>
       <p>
-        Output defaults to SDR. Select Ultra HDR JPEG or PQ HEIC to export HDR.
+        Select JPEG or HEIC, then use the HDR panel switch to enable HDR. The
+        settings icon beside Format opens Output for WebP, PNG and save options.
         JPEG and HEIC can retain selected EXIF including GPS. Other exports omit
         source metadata. Use Output to include a reusable web settings file,
         then drop that JSON onto a selected photo to apply it.
       </p>
       <p>
-        Use Attach reference in Edit or Option-drop one image on the viewer.
-        Press B for side-by-side comparison or hold Control-Space for a quick
-        look. References are display-only.
+        Use Attach reference in Edit or Option-drop one image on the left half
+        of the viewer. Press B for side-by-side comparison or hold Control-Space
+        for a quick look. References are display-only.
       </p>
       <h3>Shortcuts</h3>
       <div id="keys"></div>

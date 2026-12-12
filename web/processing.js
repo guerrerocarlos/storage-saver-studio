@@ -118,6 +118,9 @@ export async function encodeSpecial(job, s, raw, styled, metadata, preview) {
         output.headroom,
         output.strength,
         half,
+        output.sceneScale,
+        output.threshold,
+        output.transition,
       );
     if (preview) return hdr ? m.HEAPU8.slice(half, half + w * h * 8) : null;
     const meta = alloc(metadata),
@@ -126,12 +129,56 @@ export async function encodeSpecial(job, s, raw, styled, metadata, preview) {
     if (jpeg && (w < 8 || h < 8 || w % 2 || h % 2))
       throw Error("Ultra HDR requires even dimensions of at least 8 pixels.");
     const length = jpeg
-      ? m._ultra(pixels, half, w, h, output.quality, output.headroom, meta, len)
+      ? m._ultra(
+          pixels,
+          half,
+          w,
+          h,
+          output.quality,
+          output.headroom,
+          meta,
+          len,
+          output.mapScale,
+          output.mapQuality,
+          output.mapGamma,
+          output.preset,
+          +output.multi,
+        )
       : m._heic(pixels, half, w, h, output.quality, meta, len);
     if (!length) throw Error(m.UTF8ToString(m._message()) || "Encoding failed");
     const start = m._result();
     return new Blob([m.HEAPU8.subarray(start, start + length)], {
       type: jpeg ? "image/jpeg" : "image/heic",
+    });
+  });
+}
+
+export async function applyMatrix(pixels, matrix) {
+  return run((m, alloc) => {
+    const ptr = alloc(pixels);
+    m._coefficients(
+      ptr,
+      pixels.length / 4,
+      alloc(new Float32Array(matrix.flat())),
+    );
+    pixels.set(m.HEAPU8.subarray(ptr, ptr + pixels.byteLength));
+  });
+}
+export async function encodeJPEG(pixels, w, h, output) {
+  return run((m, alloc) => {
+    const length = m._jpeg(
+      alloc(pixels),
+      w,
+      h,
+      output.quality,
+      output.sampling,
+      +output.optimize,
+      +output.progressive,
+    );
+    if (!length) throw Error(m.UTF8ToString(m._message()));
+    const ptr = m._result();
+    return new Blob([m.HEAPU8.subarray(ptr, ptr + length)], {
+      type: "image/jpeg",
     });
   });
 }
