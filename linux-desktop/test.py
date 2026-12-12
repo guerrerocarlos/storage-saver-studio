@@ -49,6 +49,8 @@ with TemporaryDirectory() as temp:
     print(evaluate("navigator.userAgent"), window.pending)
     until(lambda: evaluate("document.getElementById('name').textContent") == sample.name)
     until(lambda: evaluate("document.querySelector('#dimensions').textContent"))
+    assert evaluate("document.querySelector('#scope').value") == "Histogram"
+    assert evaluate("!document.querySelector('#graph').hidden")
     assert evaluate("document.querySelector('#downloadNative').hidden")
     assert evaluate("document.querySelector('#import').title.includes('Ctrl+O')")
     print("Launch and file import passed")

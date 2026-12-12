@@ -2796,7 +2796,7 @@ struct ContentView: View {
     })
     @StateObject private var navigation=SliderNavigation()
     @State private var scopeStore=ScopeStore()
-    @AppStorage("photoScopeMode") private var scopeMode:PhotoScopeMode = .vectorscope
+    @AppStorage("photoScopeMode") private var scopeMode:PhotoScopeMode = .histogram
     @AppStorage("photoScopeHeight") private var storedScopeHeight=0.0
     @State private var scopeResizeStart:Double?
     @State private var scopeDragHeight:Double?

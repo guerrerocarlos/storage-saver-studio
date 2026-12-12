@@ -213,6 +213,8 @@ try {
   });
   await page.goto(studioPage.href);
   await wait();
+  assert.equal(await page.inputValue("#scope"), "Histogram");
+  assert(await page.isVisible("#graph"));
   assert.equal(await page.locator("#photos button").count(), 7);
   const idle = () =>
     page.waitForFunction(
@@ -762,6 +764,8 @@ try {
   await hosted.waitForFunction(
     () => document.querySelector("#dimensions").textContent,
   );
+  assert.equal(await hosted.inputValue("#scope"), "Histogram");
+  await hosted.selectOption("#scope", "Vectorscope");
   await hosted.setInputFiles("#picker", dng());
   await hosted.click("#session");
   await hosted.check("#remember");
@@ -781,6 +785,7 @@ try {
   await hosted.waitForFunction(
     () => document.querySelector("#name").textContent === "chart.dng",
   );
+  assert.equal(await hosted.inputValue("#scope"), "Vectorscope");
   await hosted.click("#session");
   await hosted.uncheck("#remember");
   await hosted.waitForFunction(

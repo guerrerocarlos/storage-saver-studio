@@ -2043,8 +2043,10 @@ async function start() {
       Object.assign(output, state.output, {
         type: outputType(state.output.type),
       });
-      by("scope").value = state.scope;
-      by("graph").hidden = state.scope === "None";
+      const scope = by("scope");
+      if ([...scope.options].some((option) => option.value === state.scope))
+        scope.value = state.scope;
+      by("graph").hidden = scope.value === "None";
       tab = state.tab;
       hdrDisplay = state.hdrDisplay;
       activate(photos[state.active]);
