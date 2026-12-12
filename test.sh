@@ -17,6 +17,8 @@ run() {
   swiftc -parse-as-library "$@" "test_${name}.swift" -o "$tmp/$name"
   "$tmp/$name"
 }
+run debounce PreviewDebouncer.swift
+run latest_preview PreviewDebouncer.swift
 run curve CurveMath.swift
 run crop_geometry CropGeometry.swift
 run history EditHistory.swift
@@ -33,8 +35,6 @@ run reference_photo ReferencePhoto.swift FilmstripSession.swift EditHistory.swif
 run preview_cache PreviewCache.swift
 run vectorscope Vectorscope.swift
 run photo_scopes UITheme.swift Vectorscope.swift PhotoScopes.swift
-run debounce PreviewDebouncer.swift
-run latest_preview PreviewDebouncer.swift
 run format_settings PhotoSettings.swift CropGeometry.swift CurveMath.swift
 run adaptive_slider_range AdaptiveSliderRange.swift
 run settings_writer VirtualPhotoCopy.swift SettingsWriter.swift PhotoSettings.swift CropGeometry.swift CurveMath.swift FilmstripSession.swift EditHistory.swift
