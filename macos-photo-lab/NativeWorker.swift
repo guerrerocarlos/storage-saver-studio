@@ -114,7 +114,7 @@ enum NativePipeline {
     static func reopenMeter(_ source:URL,preset:[String:Any])throws->[String:Any] {
         let auto=dictionary(preset,"auto_exposure"),options=dictionary(preset,"raw_options")
         let target=number(auto,"target",0.0325),ceiling=number(auto,"highlightCeiling",1.2)
-        guard !isJPEGSource(source),target.isFinite,ceiling.isFinite,(0.005...0.25).contains(target),(0.8...1.5).contains(ceiling),
+        guard !PhotoSource.isRendered(source),target.isFinite,ceiling.isFinite,(0.005...0.25).contains(target),(0.8...1.5).contains(ceiling),
               auto["raw"] as? Bool==false,auto["creative"] as? Bool==true else{throw nativeFailure("Invalid adaptive recipe")}
         pl_set_cpu_budget(1);defer{pl_set_cpu_budget(0)}
         let full=try develop(source,options:options,edge:0).0
@@ -128,42 +128,48 @@ enum NativePipeline {
         let ceiling=log2(min(1.5,max(0.8,highlightCeiling))/max(peak,0.001))
         return (min(2,max(-2,min(desired,ceiling)))*100).rounded()/100
     }
-    static func isJPEGSource(_ url:URL)->Bool {["jpg","jpeg"].contains(url.pathExtension.lowercased())}
-    struct JPEGSource {
+    struct RenderedSource {
         let url:URL
         let imageSource:CGImageSource
         let properties:[String:Any]
         let width:Int
         let height:Int
-        let hasHDR:Bool
+        let hasGainMap:Bool
+        let expanded:CIImage?
+        var hasHDR:Bool {hasGainMap || expanded != nil}
     }
-    static func jpegSource(_ url:URL)throws->JPEGSource {
+    static func renderedSource(_ url:URL)throws->RenderedSource {
         guard let source=CGImageSourceCreateWithURL(url as CFURL,nil),
               let props=CGImageSourceCopyPropertiesAtIndex(source,0,nil) as? [String:Any],
               let sourceW=props[kCGImagePropertyPixelWidth as String] as? Int,
               let sourceH=props[kCGImagePropertyPixelHeight as String] as? Int,
-              sourceW>=2,sourceH>=2 else{throw nativeFailure("Cannot open JPEG")}
+              sourceW>=2,sourceH>=2 else{throw nativeFailure("Cannot open image")}
         let orientation=props[kCGImagePropertyOrientation as String] as? Int ?? 1
         let (w,h)=(5...8).contains(orientation) ? (sourceH,sourceW):(sourceW,sourceH)
-        return JPEGSource(url:url,imageSource:source,properties:props,width:w,height:h,hasHDR:AuxiliaryImage.hasHDR(url,source:source))
+        let hasMap=AuxiliaryImage.hasHDR(url,source:source)
+        return RenderedSource(url:url,imageSource:source,properties:props,width:w,height:h,
+                              hasGainMap:hasMap,expanded:AuxiliaryImage.calibratedHDR(url,knownMap:hasMap))
     }
-    static func developJPEG(_ jpeg:JPEGSource,edge:Int)throws->(NativePixels,Int,Int) {
-        let fullW=jpeg.width,fullH=jpeg.height
+    static func developRendered(_ rendered:RenderedSource,edge:Int)throws->(NativePixels,Int,Int) {
+        let fullW=rendered.width,fullH=rendered.height
         let limit=edge>0 ? min(edge,max(fullW,fullH)):max(fullW,fullH)
-        guard let image=CGImageSourceCreateThumbnailAtIndex(jpeg.imageSource,0,[
+        guard let image=CGImageSourceCreateThumbnailAtIndex(rendered.imageSource,0,[
             kCGImageSourceCreateThumbnailFromImageAlways:true,
             kCGImageSourceCreateThumbnailWithTransform:true,
             kCGImageSourceThumbnailMaxPixelSize:limit
-        ] as CFDictionary) else{throw nativeFailure("Cannot decode JPEG")}
+        ] as CFDictionary) else{throw nativeFailure("Cannot decode image")}
         let w=image.width,h=image.height
-        if jpeg.hasHDR {return (try AuxiliaryImage.decodedPixels(jpeg.url,width:w,height:h,hdr:false),fullW,fullH)}
+        if rendered.hasHDR {return (try AuxiliaryImage.decodedPixels(rendered.url,width:w,height:h,hdr:false),fullW,fullH)}
         guard let ctx=CGContext(data:nil,width:w,height:h,bitsPerComponent:8,bytesPerRow:w*4,space:srgb,
-                                bitmapInfo:CGImageAlphaInfo.premultipliedLast.rawValue),let pixels=ctx.data else{throw nativeFailure("Cannot allocate JPEG sample")}
+                                bitmapInfo:CGImageAlphaInfo.premultipliedLast.rawValue),let pixels=ctx.data else{throw nativeFailure("Cannot allocate image sample")}
+        // Photo exports have no alpha channel. Match the browser's white matte.
+        ctx.setFillColor(gray:1,alpha:1)
+        ctx.fill(CGRect(x:0,y:0,width:w,height:h))
         ctx.draw(image,in:CGRect(x:0,y:0,width:w,height:h))
         return (try NativePixels(pl_from_srgb8(pixels.assumingMemoryBound(to:UInt8.self),Int32(w),Int32(h))),fullW,fullH)
     }
     static func develop(_ url:URL,options:[String:Any],edge:Int)throws->(NativePixels,Int,Int) {
-        if isJPEGSource(url){return try developJPEG(jpegSource(url),edge:edge)}
+        if PhotoSource.isRendered(url){return try developRendered(renderedSource(url),edge:edge)}
         let text=try jsonString(options)
         var w:Int32=0,h:Int32=0
         let p=try NativePixels(url.path.withCString{path in text.withCString{pl_develop(path,$0,Int32(edge),&w,&h)}})
@@ -172,7 +178,7 @@ enum NativePipeline {
     /// Approximate reduced sensor development is restricted to display-only
     /// miniatures with neutral RAW options and compatible Bayer geometry.
     static func developMiniature(_ url:URL,options:[String:Any])throws->(NativePixels,Int,Int,Bool) {
-        if !isJPEGSource(url),try jsonData(options)==jsonData(dictionary(AdvancedSettings.defaults.dictionary,"raw_options")) {
+        if !PhotoSource.isRendered(url),try jsonData(options)==jsonData(dictionary(AdvancedSettings.defaults.dictionary,"raw_options")) {
             let text=try jsonString(options)
             var w:Int32=0,h:Int32=0
             let reduced=url.path.withCString{path in text.withCString{pl_develop_miniature(path,$0,384,&w,&h)}}
@@ -197,7 +203,7 @@ enum NativePipeline {
                 kCGImageSourceShouldCacheImmediately:true,
                 kCGImageSourceDecodeRequest:kCGImageSourceDecodeToSDR
               ] as CFDictionary) else{throw nativeFailure("Cannot decode encoded preview")}
-        let hdr=["jpeg_hdr","heic_adaptive","heic_pq"].contains(format)
+        let hdr=["jpeg_hdr","avif_pq"].contains(format)
         if !hdr {return .init(image:sdr,sdr:sdr)}
         guard let expanded=CGImageSourceCreateImageAtIndex(source,0,[
             kCGImageSourceShouldCacheImmediately:true,
@@ -210,7 +216,7 @@ enum NativePipeline {
     /// Extract only an existing embedded preview; never wait for RAW development.
     static func embeddedThumbnailBitmap(_ url:URL)->CGImage? {
         let source:CGImageSource?
-        if isJPEGSource(url) {source=CGImageSourceCreateWithURL(url as CFURL,nil)}
+        if PhotoSource.isRendered(url) {source=CGImageSourceCreateWithURL(url as CFURL,nil)}
         else if let embedded=try? data(url.path.withCString{pl_thumbnail($0)}) {
             source=CGImageSourceCreateWithData(embedded as CFData,nil)
         } else {source=nil}
@@ -352,7 +358,7 @@ enum NativePipeline {
         return Data(bytes)
     }
     /// Serialize capture metadata into a compact EXIF APP1 payload for the
-    /// native JPEG and HEIF encoders without generating another full-size raster.
+    /// native JPEG and AVIF encoders without generating another full-size raster.
     static func exif(_ properties:[String:Any],width:Int,height:Int)->Data {
         guard !properties.isEmpty,let provider=CGDataProvider(data:Data([0,0,0]) as CFData),
               let im=CGImage(width:1,height:1,bitsPerComponent:8,bitsPerPixel:24,bytesPerRow:3,space:srgb,bitmapInfo:CGBitmapInfo(rawValue:0),provider:provider,decode:nil,shouldInterpolate:false,intent:.defaultIntent) else{return Data()}
@@ -371,55 +377,15 @@ enum NativePipeline {
         }
         return Data()
     }
-    static func encode(raw:NativePixels,styled:NativePixels,preset:[String:Any],format:String,metadata:[String:Any]=[:],allowFallback:Bool,sourceHDR:NativePixels?=nil)throws->(Data,String) {
-        guard ["jpeg_sdr","jpeg_hdr","heic_sdr","heic_adaptive","heic_pq"].contains(format) else{throw nativeFailure("Invalid output format")}
+    static func encode(raw:NativePixels,styled:NativePixels,preset:[String:Any],format:String,metadata:[String:Any]=[:],sourceHDR:NativePixels?=nil)throws->(Data,String) {
+        guard ["jpeg_sdr","jpeg_hdr","avif_sdr","avif_pq"].contains(format) else{throw nativeFailure("Invalid output format")}
         let properties=outputMetadata(metadata,width:styled.width,height:styled.height)
         let text=try jsonString(preset),exif=exif(properties,width:styled.width,height:styled.height)
         let base=try data(text.withCString{p in format.withCString{f in icc.withUnsafeBytes{ic in exif.withUnsafeBytes{ex in
             if let hdr=sourceHDR {return pl_encode_preserved_hdr(raw.pointer,styled.pointer,hdr.pointer,p,f,ic.baseAddress,ic.count,ex.baseAddress,ex.count)}
             return pl_encode(raw.pointer,styled.pointer,p,f,ic.baseAddress,ic.count,ex.baseAddress,ex.count)
         }}}})
-        guard format=="heic_adaptive" || format=="heic_pq" else{return (base,format)}
-        do {
-            return (try hdrHEIC(base,format:format,quality:number(dictionary(preset,"export_options"),"heic_quality",40)/100,metadata:properties),format)
-        } catch {
-            guard allowFallback else{throw error}
-            let plain=try data(text.withCString{p in icc.withUnsafeBytes{ic in
-                pl_encode(raw.pointer,styled.pointer,p,"jpeg_sdr",ic.baseAddress,ic.count,nil,0)
-            }})
-            return (plain,"jpeg_sdr_fallback")
-        }
-    }
-    static func hdrHEIC(_ jpeg:Data,format:String,quality:Double,metadata:[String:Any])throws->Data {
-        guard var sdr=CIImage(data:jpeg,options:[.expandToHDR:false]),
-              var hdr=CIImage(data:jpeg,options:[.expandToHDR:true]),
-              let pq=CGColorSpace(name:CGColorSpace.itur_2100_PQ) else{throw nativeFailure("Cannot decode Ultra HDR renditions")}
-        if !metadata.isEmpty {sdr=sdr.settingProperties(metadata);hdr=hdr.settingProperties(metadata)}
-        let qos=Thread.current.qualityOfService
-        let ctx=(qos == .utility || qos == .background) ? backgroundContext:interactiveContext
-        func peak(_ image:CIImage)->Float {
-            let scale=min(1,640/image.extent.width),small=image.transformed(by:CGAffineTransform(scaleX:scale,y:scale)),rect=small.extent.integral
-            let w=Int(rect.width),h=Int(rect.height)
-            // Float16 is not supported by Swift on Intel macOS. This small HDR
-            // sample uses native Float pixels on both architectures.
-            var pixels=[Float](repeating:0,count:w*h*4)
-            pixels.withUnsafeMutableBytes{ctx.render(small,toBitmap:$0.baseAddress!,rowBytes:w*16,bounds:rect,format:.RGBAf,colorSpace:linear)}
-            var maxValue:Float=0
-            for i in stride(from:0,to:pixels.count,by:4){for c in 0..<3 {maxValue=max(maxValue,pixels[i+c])}}
-            return maxValue
-        }
-        guard peak(hdr)>1 else{throw nativeFailure("Image has no brighter-than-white HDR highlights")}
-        let compression=CIImageRepresentationOption(rawValue:kCGImageDestinationLossyCompressionQuality as String)
-        let output:Data
-        if format=="heic_adaptive" {
-            guard let data=ctx.heifRepresentation(of:sdr,format:.RGBA8,colorSpace:srgb,options:[compression:quality,.hdrImage:hdr]),
-                  CIImage(data:data,options:[.auxiliaryHDRGainMap:true]) != nil else{throw nativeFailure("Adaptive HEIC lacks gain map")}
-            output=data
-        } else {
-            output=try ctx.heif10Representation(of:hdr,colorSpace:pq,options:[compression:quality])
-        }
-        guard let expanded=CIImage(data:output,options:[.expandToHDR:true]),expanded.extent==hdr.extent,peak(expanded)>1 else{throw nativeFailure("HEIC did not retain HDR")}
-        return output
+        return (base,format)
     }
 
     static func preset(settings:[String:Any],advanced:[String:Any],baseline:[String:Any],renderedSource:Bool=false)->[String:Any] {
@@ -451,8 +417,8 @@ enum NativePipeline {
         for key in ["tone_bezier","chroma_refinement","hue_adjustments","detail_options","slider_approximation","live_light","crop","raw_options","auto_exposure"]{p.removeValue(forKey:key)}
         p["name"]="jpeg-preserve-appearance"
         p["hdr_strength"]=1.0
-        let hdr = !forceSDR && AuxiliaryImage.hasHDR(source),format=p["output_selection"] as? String ?? "jpeg_hdr"
-        if format.hasPrefix("heic"){p["output_selection"]=hdr ? "heic_adaptive":"heic_sdr"}else{p["output_selection"]=hdr ? "jpeg_hdr":"jpeg_sdr"}
+        let hdr = !forceSDR && AuxiliaryImage.hasHDR(source),format=AdvancedSettings.outputName(p["output_selection"] as? String ?? "jpeg_hdr")
+        if format.hasPrefix("avif"){p["output_selection"]=hdr ? "avif_pq":"avif_sdr"}else{p["output_selection"]=hdr ? "jpeg_hdr":"jpeg_sdr"}
         return p
     }
     static func loadBaseline()throws->[String:Any] {
@@ -565,7 +531,7 @@ final class Worker {
         }
         return SampleKey(source:url,size:(attrs[.size] as? NSNumber)?.int64Value ?? 0,
                          modified:attrs[.modificationDate] as? Date,inode:(attrs[.systemFileNumber] as? NSNumber)?.uint64Value,
-                         options:try jsonData(NativePipeline.isJPEGSource(url) ? [:]:options),
+                         options:try jsonData(PhotoSource.isRendered(url) ? [:]:options),
                          edge:edge,crop:crop.sanitized)
     }
     private func activate(_ sample:Sample) {
@@ -598,13 +564,13 @@ final class Worker {
         if activeSampleKey==key,raw != nil{return true}
         if let sample=takeCachedSample(key) {activate(sample);return true}
         let start=now,crop=key.crop,developmentEdge=crop.isIdentity ? edge:0
-        let jpeg=try NativePipeline.isJPEGSource(url) ? NativePipeline.jpegSource(url):nil
-        let (pixels,w,h)=try jpeg.map{try NativePipeline.developJPEG($0,edge:developmentEdge)}
+        let rendered=try PhotoSource.isRendered(url) ? NativePipeline.renderedSource(url):nil
+        let (pixels,w,h)=try rendered.map{try NativePipeline.developRendered($0,edge:developmentEdge)}
             ?? NativePipeline.develop(url,options:options,edge:developmentEdge)
         let sample=crop.isIdentity ? pixels:try NativePipeline.cropSample(pixels,crop:crop,edge:edge)
         var hdr:NativePixels?,uncalibrated=false
-        if jpeg?.hasHDR==true {
-            if let expanded=AuxiliaryImage.calibratedHDR(url,knownMap:true) {
+        if rendered?.hasHDR==true {
+            if let expanded=rendered?.expanded {
                 let original=try AuxiliaryImage.decodedPixels(expanded,width:pixels.width,height:pixels.height,hdr:true)
                 hdr=crop.isIdentity ? original:try NativePipeline.cropSample(original,crop:crop,edge:edge)
             }else{uncalibrated=true}
@@ -620,9 +586,8 @@ final class Worker {
         let started=now
         let (pixels,w,h)=try NativePipeline.develop(key.source,options:options,edge:key.crop.isIdentity ? key.edge:0)
         let sample=key.crop.isIdentity ? pixels:try NativePipeline.cropSample(pixels,crop:key.crop,edge:key.edge)
-        // JPEG comparison only needs its SDR base. Do not put an incomplete
-        // JPEG HDR sample into the foreground development cache.
-        if !NativePipeline.isJPEGSource(key.source) {
+        // Comparison only needs the SDR base. Keep incomplete HDR samples out of the cache.
+        if !PhotoSource.isRendered(key.source) {
             remember(Sample(key:key,pixels:sample,hdr:nil,uncalibratedHDR:false,width:w,height:h,developmentMS:milliseconds(started)))
         }
         return (sample,false)
@@ -678,8 +643,8 @@ final class Worker {
         let (tw,th)=NativePipeline.target(fullW,fullH,options:output)
         let (pw,ph)=NativePipeline.fit(tw,th,boxWidth:edge,boxHeight:edge)
         let (w,h)=NativePipeline.fit(styled.width,styled.height,boxWidth:pw,boxHeight:ph)
-        let format=preset["output_selection"] as? String ?? "jpeg_hdr"
-        let wantsHDR=format != "jpeg_sdr" && format != "heic_sdr"
+        let format=AdvancedSettings.outputName(preset["output_selection"] as? String ?? "jpeg_hdr")
+        let wantsHDR=format != "jpeg_sdr" && format != "avif_sdr"
         let invalidHDR=sourceHasUncalibratedHDR && wantsHDR
         let renderHDR=wantsHDR && !invalidHDR
         var rasters:PreviewRasters
@@ -694,7 +659,7 @@ final class Worker {
             do {
                 if invalidHDR {throw nativeFailure("Embedded HDR map lacks usable calibration; choose SDR or preserve the original container.")}
                 let encodeStart=now
-                let (image,selected)=try NativePipeline.encode(raw:a,styled:b,preset:preset,format:format,allowFallback:true,sourceHDR:hdr)
+                let (image,selected)=try NativePipeline.encode(raw:a,styled:b,preset:preset,format:format,sourceHDR:hdr)
                 return ["image":image,"encode_ms":milliseconds(encodeStart),"sizes":selected==format ? [format:Int64((Double(image.count)*Double(tw*th)/Double(w*h)).rounded())]:[:],"preview_format":selected,"proxy_bytes":image.count,"original_bytes":before]
             } catch {return ["encoding_error":error.localizedDescription]}
         }
@@ -740,7 +705,7 @@ final class Worker {
         pl_set_cpu_budget(Int32(cpuBudget));defer{pl_set_cpu_budget(0)}
         let op=q["op"] as? String ?? "",advanced=dictionary(q,"advanced")
         let url=(q["path"] as? String).map{URL(fileURLWithPath:$0).standardizedFileURL} ?? source
-        let preset=NativePipeline.preset(settings:dictionary(q,"settings"),advanced:advanced,baseline:baseline,renderedSource:url.map{NativePipeline.isJPEGSource($0)} ?? false)
+        let preset=NativePipeline.preset(settings:dictionary(q,"settings"),advanced:advanced,baseline:baseline,renderedSource:url.map{PhotoSource.isRendered($0)} ?? false)
         switch op {
         case "load":
             guard let url=url else{throw nativeFailure("Open a RAW photo first")}
@@ -749,7 +714,7 @@ final class Worker {
             if let options=q["original_options"] as? [String:Any]{try addOriginal(options:options,to:&r)}
             return r
         case "auto_exposure":
-            guard let url=url,!NativePipeline.isJPEGSource(url) else{throw nativeFailure("Select a RAW photo")}
+            guard let url=url,!PhotoSource.isRendered(url) else{throw nativeFailure("Select a RAW photo")}
             // RAW exposure is an absolute development setting, not an
             // additive correction to a previously exposed RAW.
             let options=NativePipeline.meterRawOptions(dictionary(advanced,"raw_options"),rawStage:q["raw_stage"] as? Bool ?? false)
@@ -769,7 +734,7 @@ final class Worker {
             // A display-only miniature needs neither output encoding, an
             // HDR reconstruction, nor a 1440px original/comparison proxy.
             let crop=CropSettings(dictionary:dictionary(preset,"crop"))
-            let options=NativePipeline.isJPEGSource(url) ? [:]:dictionary(preset,"raw_options")
+            let options=PhotoSource.isRendered(url) ? [:]:dictionary(preset,"raw_options")
             let developed:NativePixels,w:Int,h:Int,reduced:Bool
             if crop.isIdentity && q["exact_thumbnail"] as? Bool != true {
                 (developed,w,h,reduced)=try NativePipeline.developMiniature(url,options:options)
@@ -823,15 +788,22 @@ final class Worker {
     func export(_ url:URL,preset:[String:Any],folder:URL,editor:Any,overwrite:[String:String]?=nil,virtualCopy:VirtualPhotoCopy?=nil)throws->[String:Any] {
         pl_set_cpu_budget(Int32(cpuBudget));defer{pl_set_cpu_budget(0)}
         let started=now,source=url.resolvingSymlinksInPath()
-        let before=try size(source),format=preset["output_selection"] as? String ?? "jpeg_hdr"
+        let before=try size(source),format=AdvancedSettings.outputName(preset["output_selection"] as? String ?? "jpeg_hdr")
         var effective=preset
+        guard ["jpeg_sdr","jpeg_hdr","avif_sdr","avif_pq"].contains(format) else{throw nativeFailure("Choose JPEG or AVIF for export")}
+        effective["output_selection"]=format
+        var encoding=dictionary(preset,"export_options")
+        for key in ["quality","bit_depth","chroma","lossless"] where encoding["avif_"+key]==nil {
+            encoding["avif_"+key]=encoding["heic_"+key]
+        }
+        effective["export_options"]=encoding.filter{!$0.key.hasPrefix("heic_")}
         var metering:[String:Any]?=nil
         let options=dictionary(preset,"raw_options")
         let auto=dictionary(preset,"auto_exposure")
-        let jpeg=try NativePipeline.isJPEGSource(source) ? NativePipeline.jpegSource(source):nil
-        let (full,fw,fh)=try jpeg.map{try NativePipeline.developJPEG($0,edge:0)}
+        let rendered=try PhotoSource.isRendered(source) ? NativePipeline.renderedSource(source):nil
+        let (full,fw,fh)=try rendered.map{try NativePipeline.developRendered($0,edge:0)}
             ?? NativePipeline.develop(source,options:options,edge:0)
-        if !auto.isEmpty && !NativePipeline.isJPEGSource(source) {
+        if !auto.isEmpty && !PhotoSource.isRendered(source) {
             let target=number(auto,"target",0.0325),ceiling=number(auto,"highlightCeiling",1.2)
             guard target.isFinite,ceiling.isFinite,(0.005...0.25).contains(target),(0.8...1.5).contains(ceiling),
                   auto["raw"] as? Bool==false,auto["creative"] as? Bool==true else{throw nativeFailure("Invalid creative auto exposure recipe")}
@@ -850,30 +822,30 @@ final class Worker {
         let (cw,ch)=crop.nativeDimensions(width:fw,height:fh)
         let (w,h)=NativePipeline.target(cw,ch,options:dictionary(preset,"export_options"))
         let a=try full.cropped(crop,width:w,height:h),b=try style(raw:a,preset:effective,cache:false)
-        let hasSourceHDR=jpeg?.hasHDR ?? false
+        let hasSourceHDR=rendered?.hasHDR ?? false
         let hdr:NativePixels?
-        if hasSourceHDR && format != "jpeg_sdr" && format != "heic_sdr" {
-            let expanded=AuxiliaryImage.calibratedHDR(source,knownMap:true)
+        if hasSourceHDR && format != "jpeg_sdr" && format != "avif_sdr" {
+            let expanded=rendered?.expanded
             let original=try AuxiliaryImage.decodedPixels(expanded,width:full.width,height:full.height,hdr:true)
             hdr=try original.cropped(crop,width:w,height:h)
         }else{hdr=nil}
         let development=milliseconds(started)
-        let (image,selected)=try NativePipeline.encode(raw:a,styled:b,preset:effective,format:format,metadata:NativePipeline.captureProperties(source,opened:jpeg?.properties),allowFallback:false,sourceHDR:hdr)
+        let (image,selected)=try NativePipeline.encode(raw:a,styled:b,preset:effective,format:format,metadata:NativePipeline.captureProperties(source,opened:rendered?.properties),sourceHDR:hdr)
         guard selected==format,try size(source)==before,
               let decoded=CGImageSourceCreateWithData(image as CFData,nil),
               let props=CGImageSourceCopyPropertiesAtIndex(decoded,0,nil) as? [String:Any],
               (props[kCGImagePropertyPixelWidth as String] as? NSNumber)?.intValue==w,
               (props[kCGImagePropertyPixelHeight as String] as? NSNumber)?.intValue==h else{throw nativeFailure("Output validation failed")}
-        let ext=format.hasPrefix("heic") ? ".heic":".jpg"
+        let ext=format.hasPrefix("avif") ? ".avif":".jpg"
         let stem=virtualCopy?.stem(for:source) ?? source.deletingPathExtension().lastPathComponent
         let result=try ExportPairWriter.publish(source:source,folder:folder,stem:stem,ext:ext,image:image,overwrite:overwrite) {file in
-            var receipt:[String:Any]=["source":source.lastPathComponent,"width":w,"height":h,"raw_bytes":before,"development_seconds":Double(development)/1000,"selected_format":format,"selected_file":file,"selected_bytes":image.count,"export_ms":milliseconds(started),"original_hdr_gain_map":hasSourceHDR,"hdr_source":hdr != nil ? "imageio_preserved":"none_or_raw"]
+            var receipt:[String:Any]=["source":source.lastPathComponent,"width":w,"height":h,"raw_bytes":before,"development_seconds":Double(development)/1000,"selected_format":format,"selected_file":file,"selected_bytes":image.count,"export_ms":milliseconds(started),"original_hdr_gain_map":rendered?.hasGainMap ?? false,"hdr_source":hdr != nil ? "imageio_preserved":"none_or_raw"]
             if let metering=metering {receipt["auto_exposure"]=metering}
-            var document:[String:Any]=["photo_lab_sidecar_version":1,"source_file":source.lastPathComponent,"source_path":source.path,"output_file":file,"editor_settings":editor,"pipeline_preset":preset,"export_result":receipt]
+            var document:[String:Any]=["photo_lab_sidecar_version":1,"source_file":source.lastPathComponent,"source_path":source.path,"output_file":file,"editor_settings":editor,"pipeline_preset":effective,"export_result":receipt]
             if let virtualCopy=virtualCopy {document["virtual_copy"]=try JSONSerialization.jsonObject(with:JSONEncoder().encode(virtualCopy))}
             return try JSONSerialization.data(withJSONObject:document,options:[.prettyPrinted,.sortedKeys])
         }
-        var report:[String:Any]=["file":result.0.path,"sidecar":result.1.path,"folder":folder.path,"sizes":[format:Int64(image.count)],"export_ms":milliseconds(started),"development_ms":development,"original_bytes":before,"target_width":w,"target_height":h,"original_hdr_gain_map":hasSourceHDR,"hdr_source":hdr != nil ? "imageio_preserved":"none_or_raw"]
+        var report:[String:Any]=["file":result.0.path,"sidecar":result.1.path,"folder":folder.path,"sizes":[format:Int64(image.count)],"export_ms":milliseconds(started),"development_ms":development,"original_bytes":before,"target_width":w,"target_height":h,"original_hdr_gain_map":rendered?.hasGainMap ?? false,"hdr_source":hdr != nil ? "imageio_preserved":"none_or_raw"]
         if let metering=metering {report["auto_exposure"]=metering}
         return report
     }

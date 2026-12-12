@@ -57,9 +57,11 @@ const script = await bundle("studio.js", {
 });
 const licenses =
   [
-    "libheif/COPYING",
-    "kvazaar/LICENSE",
+    "webavif/LICENSE",
+    "webaom/LICENSE",
+    "webaom/PATENTS",
     "libultrahdr/LICENSE",
+    "libultrahdr/adobe-hdr-gain-map-license/NOTICE",
     "webjpeg/LICENSE.md",
     "webjpeg/README.ijg",
   ]

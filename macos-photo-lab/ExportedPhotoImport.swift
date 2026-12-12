@@ -10,9 +10,8 @@ struct ExportedPhotoImport {
     var sourceName:String {sidecar.sourceFile ?? ""}
 
     static func isExport(_ url:URL)->Bool {
-        ["jpg","jpeg","heic","heif"].contains(url.pathExtension.lowercased())
+        ["jpg","jpeg","avif","heic","heif"].contains(url.pathExtension.lowercased())
     }
-    static func isJPEGSource(_ url:URL)->Bool {["jpg","jpeg"].contains(url.pathExtension.lowercased())}
     static func isSettingsFile(_ url:URL)->Bool {
         let name=url.lastPathComponent.lowercased()
         return name.hasSuffix(".sss.json") || name.hasSuffix(".photolab.json") || name=="settings.json" || url.pathExtension.lowercased()=="photolab"
@@ -67,12 +66,11 @@ struct ExportedPhotoImport {
     static func stemSource(image:URL,folder:URL,rawOnly:Bool)throws->URL {
         let stem=image.deletingPathExtension().lastPathComponent
         let raws:Set<String>=["cr2","cr3","dng","nef","nrw","arw","raf","orf","rw2","pef","srw","gpr"]
-        let formats=rawOnly ? raws:raws.union(["jpg","jpeg"])
         let root=folder.resolvingSymlinksInPath()
         let files=try FileManager.default.contentsOfDirectory(at:root,includingPropertiesForKeys:[.isRegularFileKey,.isSymbolicLinkKey],options:[.skipsHiddenFiles])
         let matches=files.filter {u in
             guard u.deletingPathExtension().lastPathComponent.compare(stem,options:[.caseInsensitive]) == .orderedSame,
-                  formats.contains(u.pathExtension.lowercased()),
+                  raws.contains(u.pathExtension.lowercased()) || (!rawOnly && PhotoSource.isRendered(u)),
                   u.resolvingSymlinksInPath() != image.resolvingSymlinksInPath(),
                   let values=try? u.resourceValues(forKeys:[.isRegularFileKey,.isSymbolicLinkKey]),
                   values.isRegularFile==true,values.isSymbolicLink != true else{return false}
@@ -122,8 +120,7 @@ struct ExportedPhotoImport {
             useOutputReference=true;mapped=true;sourceBytes=nil
         } else {throw Self.failure("No matching settings file: "+Self.sidecarURL(for:image).lastPathComponent)}
         guard sidecar.photoLabSidecarVersion==1,
-              let name=sidecar.sourceFile,!name.isEmpty,name==URL(fileURLWithPath:name).lastPathComponent,
-              (!Self.isExport(URL(fileURLWithPath:name)) || Self.isJPEGSource(URL(fileURLWithPath:name))) else {
+              let name=sidecar.sourceFile,!name.isEmpty,name==URL(fileURLWithPath:name).lastPathComponent else {
             throw Self.failure("The settings do not identify an original source photo.")
         }
     }

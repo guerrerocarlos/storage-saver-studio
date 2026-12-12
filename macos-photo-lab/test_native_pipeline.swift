@@ -82,7 +82,7 @@ import Darwin
         precondition(rotatedSample.width==960 && rotatedSample.height==180)
         print("Native crop, rotation, straighten, RAW crop sampling and output dimensions verified")
         let baseline=try NativePipeline.loadBaseline()
-        let advanced:[String:Any]=["baseline_profile":"default","output_selection":"jpeg_hdr","export_options":["jpeg_quality":50,"heic_quality":50,"heic_bit_depth":10,"heic_chroma":"420"],"hdr_options":["scene_scale":4,"headroom":4,"threshold":0.3,"transition":0.2]]
+        let advanced:[String:Any]=["baseline_profile":"default","output_selection":"jpeg_hdr","export_options":["jpeg_quality":50,"avif_quality":50,"avif_bit_depth":10,"avif_chroma":"420"],"hdr_options":["scene_scale":4,"headroom":4,"threshold":0.3,"transition":0.2]]
         let preset=NativePipeline.preset(settings:["hdr":1],advanced:advanced,baseline:baseline)
         let styled=try raw.styled(preset,stage:0).styled(preset,stage:1)
         // Curve bypass must affect actual native pixels, not only the UI.
@@ -219,24 +219,18 @@ import Darwin
         precondition(captureExif["BodySerialNumber"] as? String=="body-123" && captureExif["LensSerialNumber"] as? String=="lens-456")
         precondition(captureExif["SubjectArea"]==nil && captureExif["PixelXDimension"]==nil)
         precondition(captureMetadata[kCGImagePropertyOrientation as String] as? Int==1)
-        for format in ["jpeg_sdr","jpeg_hdr","heic_sdr","heic_adaptive","heic_pq"] {
+        for format in ["jpeg_sdr","jpeg_hdr","avif_sdr","avif_pq"] {
             print("Encoding \(format)")
             let before=pl_metal_dispatch_count()
-            let bytes:Data,actual:String
-            do {
-                (bytes,actual)=try NativePipeline.encode(raw:raw,styled:styled,preset:preset,format:format,metadata:captureMetadata,allowFallback:false)
-            } catch {
-                // Hosted VMs do not necessarily expose the Apple HDR HEIC encoder.
-                if headless,format=="heic_adaptive" || format=="heic_pq" {
-                    print("Skipping \(format) on hosted CI: \(error.localizedDescription)")
-                    continue
-                }
-                throw error
+            let (bytes,actual)=try NativePipeline.encode(raw:raw,styled:styled,preset:preset,format:format,metadata:captureMetadata)
+            if format.hasPrefix("avif") {
+                precondition(String(decoding:bytes[4..<12],as:UTF8.self)=="ftypavif")
+                precondition(bytes.range(of:Data("av01".utf8)) != nil)
             }
             precondition(actual==format)
             let readback=try NativePipeline.decodeEncodedPreview(bytes,format:format)
             precondition(readback.image.width==320 && readback.image.height==240 && readback.sdr.width==320 && readback.sdr.height==240)
-            if format=="jpeg_hdr" || format=="heic_adaptive" || format=="heic_pq" {
+            if format=="jpeg_hdr" || format=="avif_pq" {
                 let ci=CIImage(cgImage:readback.image)
                 let ctx=CIContext(options:[.workingColorSpace:NativePipeline.linear])
                 var rgba=[Float](repeating:0,count:320*240*4)
@@ -268,7 +262,7 @@ import Darwin
                 // brighter-than-white pixel is required even on hosted VMs.
                 precondition(bytes.withUnsafeBytes{pl_test_uhdr_decode($0.baseAddress,$0.count,320,240)}==1,"Ultra HDR gain-map reconstruction failed")
             }
-            if !headless && (format=="jpeg_hdr" || format=="heic_adaptive" || format=="heic_pq") {
+            if !headless && (format=="jpeg_hdr" || format=="avif_pq") {
                 guard let expanded=CIImage(data:bytes,options:[.expandToHDR:true]) else{fatalError("Missing HDR")}
                 precondition(expanded.contentHeadroom>1,format)
             }
@@ -277,21 +271,31 @@ import Darwin
         var savedCrop=CropSettings();savedCrop.setRect(CGRect(x:0.25,y:0.25,width:0.5,height:0.5))
         let croppedRAW=try raw.cropped(savedCrop,width:160,height:120)
         let croppedStyled=try croppedRAW.styled(preset,stage:0).styled(preset,stage:1)
-        let (cropJPEG,_)=try NativePipeline.encode(raw:croppedRAW,styled:croppedStyled,preset:preset,format:"jpeg_hdr",metadata:captureMetadata,allowFallback:false)
+        let (cropJPEG,_)=try NativePipeline.encode(raw:croppedRAW,styled:croppedStyled,preset:preset,format:"jpeg_hdr",metadata:captureMetadata)
         let cropMetadata=CGImageSourceCopyPropertiesAtIndex(CGImageSourceCreateWithData(cropJPEG as CFData,nil)!,0,nil) as! [String:Any]
         let cropExif=cropMetadata[kCGImagePropertyExifDictionary as String] as! [String:Any]
         precondition(cropExif["PixelXDimension"] as? Int==160 && cropExif["PixelYDimension"] as? Int==120)
         precondition(cropJPEG.withUnsafeBytes{pl_test_uhdr_decode($0.baseAddress,$0.count,160,120)}==1,
                      "HDR gain map must remain aligned after crop")
-        var eight=preset;var ex=advanced["export_options"] as! [String:Any];ex["heic_bit_depth"]=8;eight["export_options"]=ex
-        let (encoded,_)=try NativePipeline.encode(raw:raw,styled:styled,preset:eight,format:"heic_sdr",allowFallback:false)
+        var eight=preset;var ex=advanced["export_options"] as! [String:Any];ex["avif_bit_depth"]=8;eight["export_options"]=ex
+        let (encoded,_)=try NativePipeline.encode(raw:raw,styled:styled,preset:eight,format:"avif_sdr")
         precondition(CGImageSourceCreateWithData(encoded as CFData,nil) != nil)
+        let avifSource=tmp.appendingPathComponent("ordinary.avif")
+        try encoded.write(to:avifSource)
+        let (decodedAVIF,aw,ah)=try NativePipeline.develop(avifSource,options:[:],edge:0)
+        precondition(aw==320 && ah==240 && decodedAVIF.width==aw)
+        let map=AuxiliaryImage.Map(width:256,height:8,nativeWidth:256,nativeHeight:8,
+                                  values:(0..<2048).map{Float($0%256)/255})
+        guard let mapData=map.avif(),let mapSource=CGImageSourceCreateWithData(mapData as CFData,nil),
+              let mapImage=CGImageSourceCreateImageAtIndex(mapSource,0,nil) else{fatalError("Lossless AVIF map")}
+        precondition(mapImage.width==256 && mapImage.height==8)
+        precondition(String(decoding:mapData[4..<12],as:UTF8.self)=="ftypavif")
         let (w,h)=NativePipeline.fit(6000,4000,boxWidth:3840,boxHeight:3840);precondition(w==3840 && h==2560)
         // Use an actual encoded JPEG, not a disguised RAW fixture. Check
         // color-managed decode, row orientation, preview, crop and publication.
         // Existing HDR sources must use their actual gain, not RAW scene synthesis.
         let hdrSource=tmp.appendingPathComponent("existing-hdr.jpg")
-        let (hdrFixture,_)=try NativePipeline.encode(raw:raw,styled:styled,preset:preset,format:"jpeg_hdr",allowFallback:false)
+        let (hdrFixture,_)=try NativePipeline.encode(raw:raw,styled:styled,preset:preset,format:"jpeg_hdr")
         try hdrFixture.write(to:hdrSource)
         if !headless {
             precondition(AuxiliaryImage.hasHDR(hdrSource))
@@ -305,10 +309,10 @@ import Darwin
             let originalSDR=try AuxiliaryImage.decodedPixels(hdrSource,width:320,height:240,hdr:false)
             let originalHDR=try AuxiliaryImage.decodedPixels(hdrSource,width:320,height:240,hdr:true)
             let neutralHDR=try originalSDR.styled(preset,stage:0).styled(preset,stage:1)
-            let (preserved,_)=try NativePipeline.encode(raw:originalSDR,styled:neutralHDR,preset:preset,format:"jpeg_hdr",allowFallback:false,sourceHDR:originalHDR)
+            let (preserved,_)=try NativePipeline.encode(raw:originalSDR,styled:neutralHDR,preset:preset,format:"jpeg_hdr",sourceHDR:originalHDR)
             precondition(preserved.withUnsafeBytes{pl_test_uhdr_decode($0.baseAddress,$0.count,320,240)}==1)
             precondition(AuxiliaryImage.available(hdrSource).contains(.hdr))
-            precondition(AuxiliaryImage.map(hdrSource,kind:.hdr)?.png() != nil)
+            precondition(AuxiliaryImage.map(hdrSource,kind:.hdr)?.avif() != nil)
             print("Original HDR native decoding, gain map inspection and re-encoding verified")
         }
         let jpegSource=tmp.appendingPathComponent("ordinary.JPG")
@@ -456,8 +460,8 @@ import Darwin
         precondition(first.1.deletingLastPathComponent().resolvingSymlinksInPath().path==tmp.appendingPathComponent(".sss",isDirectory:true).resolvingSymlinksInPath().path)
         precondition(!fm.fileExists(atPath:tmp.appendingPathComponent("test.photolab.json").path))
         precondition(first.1.lastPathComponent=="test.jpg.sss.json")
-        let heic=try ExportPairWriter.publish(source:source,folder:tmp,stem:"test",ext:".heic",image:Data([14]),overwrite:nil){_ in Data([15])}
-        precondition(heic.0.lastPathComponent=="test.heic" && heic.1.lastPathComponent=="test.heic.sss.json")
+        let avif=try ExportPairWriter.publish(source:source,folder:tmp,stem:"test",ext:".avif",image:Data([14]),overwrite:nil){_ in Data([15])}
+        precondition(avif.0.lastPathComponent=="test.avif" && avif.1.lastPathComponent=="test.avif.sss.json")
         let second=try ExportPairWriter.publish(source:source,folder:tmp,stem:"test",ext:".jpg",image:Data([4]),overwrite:nil){_ in Data([5])}
         precondition(first.0 != second.0 && first.1 != second.1)
         _=try ExportPairWriter.publish(source:source,folder:tmp,stem:"test",ext:".jpg",image:Data([6]),overwrite:["file":first.0.lastPathComponent,"sidecar":first.1.lastPathComponent]){_ in Data([7])}
@@ -465,16 +469,16 @@ import Darwin
         precondition(firstBytes==Data([6]) && secondBytes==Data([4]) && sourceBytes==Data([1]))
         let firstSettings=try Data(contentsOf:first.1)
         precondition(firstSettings==Data([7]))
-        let heicSettings=try Data(contentsOf:heic.1)
-        precondition(heicSettings==Data([15]))
-        _=try ExportPairWriter.publish(source:source,folder:tmp,stem:"test",ext:".heic",image:Data([16]),overwrite:["file":heic.0.lastPathComponent,"sidecar":heic.1.lastPathComponent]){_ in Data([17])}
-        let updatedHEIC=try Data(contentsOf:heic.1),unchangedJPEG=try Data(contentsOf:first.1)
-        precondition(updatedHEIC==Data([17]) && unchangedJPEG==Data([7]))
+        let avifSettings=try Data(contentsOf:avif.1)
+        precondition(avifSettings==Data([15]))
+        _=try ExportPairWriter.publish(source:source,folder:tmp,stem:"test",ext:".avif",image:Data([16]),overwrite:["file":avif.0.lastPathComponent,"sidecar":avif.1.lastPathComponent]){_ in Data([17])}
+        let updatedAVIF=try Data(contentsOf:avif.1),unchangedJPEG=try Data(contentsOf:first.1)
+        precondition(updatedAVIF==Data([17]) && unchangedJPEG==Data([7]))
 
         let legacy=tmp.appendingPathComponent("legacy.photolab.json")
         try Data([8]).write(to:legacy)
-        let legacySibling=try ExportPairWriter.publish(source:source,folder:tmp,stem:"legacy",ext:".heic",image:Data([9]),overwrite:nil){_ in Data([10])}
-        precondition(legacySibling.0.lastPathComponent=="legacy.heic" && legacySibling.1.lastPathComponent=="legacy.heic.sss.json")
+        let legacySibling=try ExportPairWriter.publish(source:source,folder:tmp,stem:"legacy",ext:".avif",image:Data([9]),overwrite:nil){_ in Data([10])}
+        precondition(legacySibling.0.lastPathComponent=="legacy.avif" && legacySibling.1.lastPathComponent=="legacy.avif.sss.json")
         let hiddenLegacy=first.1.deletingLastPathComponent().appendingPathComponent("legacy.photolab.json")
         try Data([18]).write(to:hiddenLegacy)
         let legacyJPEG=try ExportPairWriter.publish(source:source,folder:tmp,stem:"legacy",ext:".jpg",image:Data([19]),overwrite:nil){_ in Data([20])}

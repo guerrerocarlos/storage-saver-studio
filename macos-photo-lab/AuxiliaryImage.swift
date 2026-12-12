@@ -4,7 +4,7 @@ import CoreImage
 import ImageIO
 import UniformTypeIdentifiers
 
-/// Native Apple/ISO auxiliary maps from JPEG containers. Originals are never
+/// Native Apple/ISO auxiliary maps from ImageIO containers. Originals are never
 /// modified; the HDR rendition is decoded by Core Image, not inferred from SDR.
 enum AuxiliaryMapKind:String,CaseIterable,Identifiable {
     case hdr,depth,disparity,portrait,skin,hair,teeth,glasses,sky
@@ -59,8 +59,10 @@ enum AuxiliaryImage {
         return CIImage(contentsOf:url,options:[.auxiliaryHDRGainMap:true]) != nil
     }
     /// A map can be present without the calibration needed to reconstruct HDR.
-    static func calibratedHDR(_ url:URL,knownMap:Bool=false)->CIImage? {
-        guard knownMap || hasHDR(url) else{return nil}
+    static func calibratedHDR(_ url:URL,knownMap:Bool?=nil)->CIImage? {
+        // PQ/HLG sources may carry a calibrated HDR raster without a gain map.
+        let direct=["avif","heic","heif","jxl","exr","hdr","png","tif","tiff"].contains(url.pathExtension.lowercased())
+        guard direct || (knownMap ?? hasHDR(url)) else{return nil}
         if let expanded=CIImage(contentsOf:url,options:[.expandToHDR:true,.applyOrientationProperty:true]),expanded.contentHeadroom>1.001{return expanded}
         if let base=CIImage(contentsOf:url,options:[.expandToHDR:false,.applyOrientationProperty:true]),
            let gain=CIImage(contentsOf:url,options:[.auxiliaryHDRGainMap:true,.applyOrientationProperty:true]) {
@@ -101,21 +103,22 @@ enum AuxiliaryImage {
         let width:Int,height:Int
         let nativeWidth:Int,nativeHeight:Int
         let values:[Float]
-        func image(brightness:Double=0,contrast:Double=1,invert:Bool=false)->CGImage? {
-            let bytes=values.map {v -> UInt8 in
+        private func adjusted(brightness:Double,contrast:Double,invert:Bool)->[UInt8] {
+            values.map {v -> UInt8 in
                 let n=min(1,max(0,(Double(v)-0.5)*contrast+0.5+brightness))
                 return UInt8(((invert ? 1-n:n)*255).rounded())
             }
+        }
+        func image(brightness:Double=0,contrast:Double=1,invert:Bool=false)->CGImage? {
+            let bytes=adjusted(brightness:brightness,contrast:contrast,invert:invert)
             guard let provider=CGDataProvider(data:Data(bytes) as CFData) else{return nil}
             return CGImage(width:width,height:height,bitsPerComponent:8,bitsPerPixel:8,bytesPerRow:width,
                 space:CGColorSpaceCreateDeviceGray(),bitmapInfo:CGBitmapInfo(rawValue:0),provider:provider,decode:nil,shouldInterpolate:true,intent:.defaultIntent)
         }
-        func png(brightness:Double=0,contrast:Double=1,invert:Bool=false)->Data? {
-            guard let image=image(brightness:brightness,contrast:contrast,invert:invert) else{return nil}
-            let out=NSMutableData()
-            guard let dest=CGImageDestinationCreateWithData(out,UTType.png.identifier as CFString,1,nil) else{return nil}
-            CGImageDestinationAddImage(dest,image,nil)
-            return CGImageDestinationFinalize(dest) ? out as Data:nil
+        func avif(brightness:Double=0,contrast:Double=1,invert:Bool=false)->Data? {
+            let bytes=adjusted(brightness:brightness,contrast:contrast,invert:invert)
+            guard bytes.count==width*height else{return nil}
+            return try? NativePipeline.data(pl_encode_map_avif(bytes,Int32(width),Int32(height)))
         }
     }
     static func map(_ url:URL,kind:AuxiliaryMapKind,edge:Int=1024)->Map? {

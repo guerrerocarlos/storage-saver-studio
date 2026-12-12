@@ -2,7 +2,7 @@
 #include <csetjmp>
 #include <emscripten.h>
 #include <jpeglib.h>
-#include <libheif/heif.h>
+#include "../shared/Avif.h"
 #include <memory>
 #include <string>
 #include <ultrahdr/gainmapmath.h>
@@ -110,13 +110,6 @@ static bool ok(uhdr_error_info_t status) {
   error = status.has_detail ? status.detail : "Ultra HDR codec failed";
   return false;
 }
-static bool ok(heif_error status) {
-  if (status.code == heif_error_Ok)
-    return true;
-  error = status.message;
-  return false;
-}
-
 // Probe and decode the real full-resolution linear rendition before applying
 // source orientation, quarter turns and normalized crop. Refuse incompatible
 // dimensions instead of using generated highlights for an embedded map.
@@ -226,75 +219,28 @@ API int ultra(Byte *sdr, uint16_t *hdr, int w, int h, int quality, float cap,
   encoded.assign(start, start + out->data_sz);
   return encoded.size();
 }
-static heif_error writeData(heif_context *, const void *data, size_t n,
-                            void *) {
-  auto src = static_cast<const Byte *>(data);
-  encoded.insert(encoded.end(), src, src + n);
-  return {heif_error_Ok, heif_suberror_Unspecified, "OK"};
-}
-// ST 2084 absolute transfer, with SDR diffuse white at 203 nits.
-static float pq(float linear) {
-  float p = powf(clip(linear * 203 / 10000), 2610.f / 16384);
-  return powf((3424.f / 4096 + 2413.f / 128 * p) / (1 + 2392.f / 128 * p),
-              2523.f / 32);
-}
-API int heic(Byte *pixels, uint16_t *hdr, int w, int h, int quality, Byte *exif,
+API int avif(Byte *pixels, uint16_t *hdr, int w, int h, int quality, Byte *exif,
              int length) {
   encoded.clear();
-  unique_ptr<heif_context, decltype(&heif_context_free)> context(
-      heif_context_alloc(), heif_context_free);
-  auto ctx = context.get();
-  heif_encoder *e = nullptr;
-  if (!ok(heif_context_get_encoder_for_format(ctx, heif_compression_HEVC, &e)))
+  studio::AvifOptions options;
+  options.quality = quality;
+  options.hdr = hdr != nullptr;
+  options.speed = AVIF_SPEED_FASTEST;
+  auto status = studio::encodeAvif(w, h, options, exif, length, encoded,
+      [&](Byte *data, int stride) {
+        for (int y = 0; y < h; ++y) {
+          auto row = reinterpret_cast<uint16_t *>(data + size_t(y) * stride);
+          for (int x = 0; x < w; ++x)
+            for (int c = 0; c < 3; ++c) {
+              size_t i = (size_t(y) * w + x) * 4 + c;
+              float v = hdr ? studio::pq(ultrahdr::halfToFloat(hdr[i])) : pixels[i] / 255.f;
+              row[3 * x + c] = lrintf(1023 * v);
+            }
+        }
+      });
+  if (status != AVIF_RESULT_OK) {
+    error = avifResultToString(status);
     return 0;
-  unique_ptr<heif_encoder, decltype(&heif_encoder_release)> encoder(
-      e, heif_encoder_release);
-  if (!ok(heif_encoder_set_lossy_quality(e, quality)))
-    return 0;
-  heif_image *im = nullptr;
-  if (!ok(heif_image_create(w, h, heif_colorspace_RGB,
-                            heif_chroma_interleaved_RRGGBB_LE, &im)))
-    return 0;
-  unique_ptr<heif_image, decltype(&heif_image_release)> image(
-      im, heif_image_release);
-  if (!ok(heif_image_add_plane(im, heif_channel_interleaved, w, h, 10)))
-    return 0;
-  int stride = 0;
-  auto data = heif_image_get_plane(im, heif_channel_interleaved, &stride);
-  for (int y = 0; y < h; y++) {
-    auto row = reinterpret_cast<uint16_t *>(data + y * stride);
-    for (int x = 0; x < w; x++)
-      for (int c = 0; c < 3; c++) {
-        int i = 4 * (x + w * y) + c;
-        row[3 * x + c] = lrintf(1023 * (hdr ? pq(ultrahdr::halfToFloat(hdr[i]))
-                                            : pixels[i] / 255.f));
-      }
   }
-  auto profile = heif_nclx_color_profile_alloc();
-  profile->color_primaries = heif_color_primaries_ITU_R_BT_709_5;
-  profile->transfer_characteristics =
-      static_cast<heif_transfer_characteristics>(hdr ? 16 : 13);
-  profile->matrix_coefficients = heif_matrix_coefficients_ITU_R_BT_709_5;
-  profile->full_range_flag = 1;
-  auto status = heif_image_set_nclx_color_profile(im, profile);
-  unique_ptr<heif_color_profile_nclx, decltype(&heif_nclx_color_profile_free)>
-      owned(profile, heif_nclx_color_profile_free);
-  if (!ok(status))
-    return 0;
-  heif_image_handle *hnd = nullptr;
-  unique_ptr<heif_encoding_options, decltype(&heif_encoding_options_free)>
-      options(heif_encoding_options_alloc(), heif_encoding_options_free);
-  options->output_nclx_profile = profile;
-  options->macOS_compatibility_workaround_no_nclx_profile = 0;
-  if (!ok(heif_context_encode_image(ctx, im, e, options.get(), &hnd)))
-    return 0;
-  unique_ptr<heif_image_handle, decltype(&heif_image_handle_release)> handle(
-      hnd, heif_image_handle_release);
-  if (length > 6 &&
-      !ok(heif_context_add_exif_metadata(ctx, hnd, exif + 6, length - 6)))
-    return 0;
-  heif_writer writer{1, writeData};
-  if (!ok(heif_context_write(ctx, &writer, nullptr)))
-    return 0;
   return encoded.size();
 }

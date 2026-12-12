@@ -144,11 +144,11 @@ export async function encodeSpecial(job, s, raw, styled, metadata, preview) {
           output.preset,
           +output.multi,
         )
-      : m._heic(pixels, half, w, h, output.quality, meta, len);
+      : m._avif(pixels, half, w, h, output.quality, meta, len);
     if (!length) throw Error(m.UTF8ToString(m._message()) || "Encoding failed");
     const start = m._result();
     return new Blob([m.HEAPU8.subarray(start, start + length)], {
-      type: jpeg ? "image/jpeg" : "image/heic",
+      type: jpeg ? "image/jpeg" : "image/avif",
     });
   });
 }

@@ -56,19 +56,19 @@ import AppKit
         var complex=changed
         complex.advanced.defaultToneIn=[0,0.3,1];complex.advanced.defaultToneOut=[0,0.4,1]
         complex.advanced.hueSaturation[3]=0.2
-        complex.advanced.formatFavorites?["HEIC"]?.heicQuality=90
-        complex.advanced.formatFavorites?["HEIC"]?.hdrStrength=0.7
+        complex.advanced.formatFavorites?["AVIF"]?.avifQuality=90
+        complex.advanced.formatFavorites?["AVIF"]?.hdrStrength=0.7
         complex.curvesTouched=true
         let complexEncoded=try CompactPhotoSettings.encode(complex)
         let complexDecoded=try CompactPhotoSettings.decode(complexEncoded)
         precondition(complexDecoded==complex)
-        var heic=complex
-        _=heic.advanced.switchFamily("HEIC",hdrStrength:heic.controls.hdr)
-        heic.advanced.heicBitDepth=8
-        heic.advanced.outputFormat="heic_sdr"
-        heic.advanced.syncFavorites(hdrStrength:heic.controls.hdr)
-        let heicDecoded=try CompactPhotoSettings.decode(CompactPhotoSettings.encode(heic))
-        precondition(heicDecoded==heic,"Active HEIC and changed inactive JPEG must round trip")
+        var avif=complex
+        _=avif.advanced.switchFamily("AVIF",hdrStrength:avif.controls.hdr)
+        avif.advanced.avifBitDepth=8
+        avif.advanced.outputFormat="avif_sdr"
+        avif.advanced.syncFavorites(hdrStrength:avif.controls.hdr)
+        let avifDecoded=try CompactPhotoSettings.decode(CompactPhotoSettings.encode(avif))
+        precondition(avifDecoded==avif,"Active AVIF and changed inactive JPEG must round trip")
         let neutral=UnsavedSettings(controls:Controls(),advanced:.defaults,editTouched:false,curvesTouched:false)
         let neutralEncoded=try CompactPhotoSettings.encode(neutral)
         let neutralDecoded=try CompactPhotoSettings.decode(neutralEncoded)
@@ -93,7 +93,7 @@ import AppKit
         let merged=try CompactPhotoSettings.decode(sparse,onto:destination)
         precondition(merged.controls.exposure==0 && merged.controls.vibrance==0.4 && merged.controls.shadows==0.83)
         precondition(merged.advanced.rawEV==0.25 && merged.advanced.jpegQuality==90 && merged.advanced.outputSelection=="jpeg_sdr")
-        precondition(merged.advanced.defaultToneOut==destination.advanced.defaultToneOut && merged.advanced.formatFavorites?["HEIC"]==destination.advanced.formatFavorites?["HEIC"])
+        precondition(merged.advanced.defaultToneOut==destination.advanced.defaultToneOut && merged.advanced.formatFavorites?["AVIF"]==destination.advanced.formatFavorites?["AVIF"])
         let replaced=try CompactPhotoSettings.decode(sparse)
         precondition(replaced.controls.shadows==0 && replaced.advanced.jpegQuality==40 && replaced.advanced.outputSelection=="jpeg_hdr")
         var calibration=AutoExposureCalibration();calibration.target=0.0625
@@ -108,13 +108,13 @@ import AppKit
         let invalidCal=Data(#"{"photo_settings_version":2,"auto_exposure":{"target":1}}"#.utf8)
         precondition((try? CompactPhotoSettings.calibration(invalidCal))==nil)
         // Reset only adjustments, preserving ALL output/HDR choices per photo.
-        for format in ["jpeg_sdr","jpeg_hdr","heic_sdr","heic_adaptive","heic_pq"] {
+        for format in ["jpeg_sdr","jpeg_hdr","avif_sdr","avif_pq"] {
             var edits=destination.advanced
             edits.outputFormat=format;edits.headroom=7.5;edits.mapQuality=64
             edits.minContentBoost=1.1;edits.maxContentBoost=3
             var controls=destination.controls;controls.hdr=0.4
             edits.syncFavorites(hdrStrength:controls.hdr)
-            let inactiveFamily=edits.outputFamily=="JPEG" ? "HEIC":"JPEG"
+            let inactiveFamily=edits.outputFamily=="JPEG" ? "AVIF":"JPEG"
             edits.formatFavorites?[inactiveFamily]?.mapGamma=1.5
             let current=PhotoEditState(controls:controls,advanced:edits,profile:nil,editTouched:true,curvesTouched:true)
             let reset=current.resettingAdjustments(profile:nil)
@@ -126,24 +126,24 @@ import AppKit
         // HDR reset is the inverse: preserve creative/RAW/curve/crop state,
         // active output variant and primary compression settings, and the
         // inactive family's independent favorite.
-        for format in ["jpeg_sdr","jpeg_hdr","heic_sdr","heic_adaptive","heic_pq"] {
+        for format in ["jpeg_sdr","jpeg_hdr","avif_sdr","avif_pq"] {
             var a=destination.advanced
             a.outputFormat=format;a.headroom=6;a.sceneScale=5;a.threshold=1.1;a.transition=0.8
             a.mapScale=8;a.mapQuality=60;a.mapGamma=2;a.multiChannel=true;a.encoderPreset=0
             a.displayNits=1200;a.minContentBoost=1.1;a.maxContentBoost=8
-            a.jpegQuality=72;a.heicQuality=65;a.longEdge=1920
+            a.jpegQuality=72;a.avifQuality=65;a.longEdge=1920
             var crop=CropSettings();crop.angle=12;a.crop=crop
             var c=destination.controls;c.hdr=0.5
             a.syncFavorites(hdrStrength:c.hdr)
-            let inactive=a.outputFamily=="JPEG" ? "HEIC":"JPEG"
+            let inactive=a.outputFamily=="JPEG" ? "AVIF":"JPEG"
             a.formatFavorites?[inactive]?.mapGamma=1.7
             let state=PhotoEditState(controls:c,advanced:a,profile:UUID(),editTouched:true,curvesTouched:true)
             let reset=state.resettingHDR(), d=AdvancedSettings.defaults
             precondition(reset.controls.editMatches(c) && reset.controls.hdr==1)
             precondition(reset.advanced.editMatches(a) && reset.advanced.curvesMatch(a))
             precondition(reset.profile==state.profile && reset.editTouched && reset.curvesTouched)
-            precondition(reset.advanced.outputSelection==format && reset.advanced.longEdge==1920 && reset.advanced.heicQuality==65)
-            precondition(reset.advanced.jpegQuality==(a.outputFamily=="HEIC" ? 40:72))
+            precondition(reset.advanced.outputSelection==format && reset.advanced.longEdge==1920 && reset.advanced.avifQuality==65)
+            precondition(reset.advanced.jpegQuality==72)
             precondition(reset.advanced.headroom==d.headroom && reset.advanced.sceneScale==d.sceneScale && reset.advanced.threshold==d.threshold && reset.advanced.transition==d.transition)
             precondition(reset.advanced.mapScale==d.mapScale && reset.advanced.mapQuality==d.mapQuality && reset.advanced.mapGamma==d.mapGamma && reset.advanced.multiChannel==d.multiChannel && reset.advanced.encoderPreset==d.encoderPreset && reset.advanced.displayNits==d.displayNits)
             precondition(reset.advanced.minContentBoost==nil && reset.advanced.maxContentBoost==nil)

@@ -49,12 +49,14 @@ private struct AuxiliaryMapInspector:View {
                 Text("HDR strength changes the exported image. The controls below change only the standalone map.").font(.caption)
             }
             if selected == .hdr && !calibrated {Text("The original has a gain map, but no usable HDR headroom. Keep the original container to preserve it.").font(.caption).foregroundStyle(UITheme.color("text.secondary"))}
-            HStack{Text("Map brightness");Slider(value:$brightness,in:-1...1).pointingCursor().help("Raise or lower the displayed map pixel values. Affects only the standalone map PNG, not the photo or original embedded map.")}
-            HStack{Text("Map contrast");Slider(value:$contrast,in:0...3).pointingCursor().help("Change the separation between dark and light map values. 1 is unchanged; affects only the standalone map PNG.")}
+            HStack{Text("Map brightness");Slider(value:$brightness,in:-1...1).pointingCursor().help("Raise or lower the displayed map pixel values. Affects only the standalone map AVIF, not the photo or original embedded map.")}
+            HStack{Text("Map contrast");Slider(value:$contrast,in:0...3).pointingCursor().help("Change the separation between dark and light map values. 1 is unchanged; affects only the standalone map AVIF.")}
             HStack{Toggle("Invert",isOn:$invert).pointingCursor();Spacer();Button("Reset"){brightness=0;contrast=1;invert=false}.pointingCursor()}
-            Text("Map edits can be saved separately as PNG; depth and portrait mattes are not reattached to compressed exports. The original is untouched.").font(.caption).foregroundStyle(UITheme.color("text.secondary"))
-            Button("Save original container…"){saveOriginal()}.pointingCursor()
-            Button("Save adjusted map PNG"){save()}.pointingCursor().disabled(map==nil)
+            Text("Save the adjusted map as a separate lossless AVIF. The original and its embedded maps stay unchanged.").font(.caption).foregroundStyle(UITheme.color("text.secondary"))
+            if ["jpg","jpeg","avif"].contains(source.pathExtension.lowercased()) {
+                Button("Save original container…"){saveOriginal()}.pointingCursor()
+            }
+            Button("Save adjusted map AVIF"){save()}.pointingCursor().disabled(map==nil)
             if !message.isEmpty{Text(message).font(.caption)}
         }.padding(16).frame(width:380)
         .onAppear{if !kinds.contains(selected){selected=kinds.first ?? .hdr}}
@@ -66,18 +68,21 @@ private struct AuxiliaryMapInspector:View {
         }
     }
     private func saveOriginal(){
-        let panel=NSSavePanel();panel.allowedContentTypes=[.jpeg];panel.nameFieldStringValue=source.deletingPathExtension().lastPathComponent+"-original.jpg"
+        let ext=source.pathExtension.lowercased()
+        guard let type=UTType(filenameExtension:ext) else{return}
+        let panel=NSSavePanel();panel.allowedContentTypes=[type];panel.nameFieldStringValue=source.deletingPathExtension().lastPathComponent+"-original."+ext
         guard panel.runModal() == .OK,let url=panel.url,url.standardizedFileURL != source.standardizedFileURL else{return}
         do{try Data(contentsOf:source).write(to:url,options:.atomic);message="Original container saved unchanged."}
         catch{message=error.localizedDescription}
     }
     private func save(){
-        let panel=NSSavePanel();panel.allowedContentTypes=[.png];panel.nameFieldStringValue=source.deletingPathExtension().lastPathComponent+"-"+selected.rawValue+".png"
-        guard panel.runModal() == .OK,let url=panel.url else{return}
+        guard let type=UTType(filenameExtension:"avif") else{message="AVIF file type unavailable.";return}
+        let panel=NSSavePanel();panel.allowedContentTypes=[type];panel.nameFieldStringValue=source.deletingPathExtension().lastPathComponent+"-"+selected.rawValue+".avif"
+        guard panel.runModal() == .OK,let url=panel.url,url.resolvingSymlinksInPath() != source.resolvingSymlinksInPath() else{return}
         let kind=selected,b=brightness,c=contrast,i=invert
         Task {
-            let data=await Task.detached(priority:.utility){AuxiliaryImage.map(source,kind:kind,edge:0)?.png(brightness:b,contrast:c,invert:i)}.value
-            do{guard let data else{message="Could not encode map.";return};try data.write(to:url,options:.atomic);message="Saved map PNG."}
+            let data=await Task.detached(priority:.utility){AuxiliaryImage.map(source,kind:kind,edge:0)?.avif(brightness:b,contrast:c,invert:i)}.value
+            do{guard let data else{message="Could not encode map.";return};try data.write(to:url,options:.atomic);message="Saved map AVIF."}
             catch{message=error.localizedDescription}
         }
     }

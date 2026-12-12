@@ -1,5 +1,5 @@
 export const isRaw = (file) =>
-  /\.(cr[23]|nef|arw|dng|raf|raw|rw2|pef|orf|srw|nrw|3fr|iiq)$/i.test(
+  /\.(cr[23w]|nef|arw|dng|raf|raw|rw2|pef|orf|srw|nrw|3fr|iiq|gpr|rwl|rwz|dcr|kdc|mrw|mos|mef|erf|fff|x3f|sr2|srf|dcs|k25|ari|bay|cap|eip|mdc|ptx|pxn|r3d|sti)$/i.test(
     file.name,
   );
 export const development = {
@@ -17,11 +17,14 @@ export const development = {
 export const formats = {
   jpeg: "JPEG",
   ultra: "Ultra HDR JPEG",
-  heic: "HEIC · 10-bit",
-  pq: "HDR HEIC · PQ",
-  webp: "WebP",
-  png: "PNG",
+  avif: "AVIF · 10-bit",
+  pq: "HDR AVIF · PQ",
 };
+// Migrate saved web sessions and recipes without re-enabling legacy encoders.
+export function outputType(type) {
+  if (type === "heic") return "avif";
+  return Object.hasOwn(formats, type) ? type : "jpeg";
+}
 export const hdrDefaults = {
   strength: 1,
   headroom: 4,
@@ -36,7 +39,7 @@ export const hdrDefaults = {
 };
 export const jpegDefaults = { sampling: 2, optimize: true, progressive: false };
 export const family = (type) =>
-  type === "ultra" ? "jpeg" : type === "pq" ? "heic" : type;
+  type === "ultra" ? "jpeg" : type === "pq" ? "avif" : type;
 export const matrix = () => Array.from({ length: 13 }, () => [0, 0, 0]);
 export const hdrControls = [
   ["strength", "Highlight boost", 0, 2, 0.01],
@@ -49,7 +52,7 @@ export const hdrControls = [
   ["mapGamma", "Gain map gamma", 0.01, 10, 0.01],
 ];
 export const isHDR = (type) => type === "ultra" || type === "pq";
-export const special = (type) => isHDR(type) || type === "heic";
+export const special = (type) => isHDR(type) || type === "avif";
 export function validateRaw(edit) {
   for (const [key, max] of Object.entries({
     whiteBalance: 2,

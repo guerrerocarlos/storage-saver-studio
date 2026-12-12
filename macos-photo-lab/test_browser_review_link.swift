@@ -11,6 +11,9 @@ import Foundation
         }
         let pair=BrowserReviewLink(link(raw.path,jpeg.path))
         precondition(pair?.raw==raw && pair?.processed==jpeg)
+        let avif=root.appendingPathComponent("edited.avif")
+        try Data([1]).write(to:avif)
+        precondition(BrowserReviewLink(link(raw.path,avif.path))?.processed==avif)
         precondition(BrowserReviewLink(link("https://example.com/a.cr3",jpeg.path))==nil)
         precondition(BrowserReviewLink(link(jpeg.path,raw.path))==nil)
         precondition(BrowserReviewLink(link(raw.path,root.appendingPathComponent("missing.jpg").path))==nil)

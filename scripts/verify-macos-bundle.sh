@@ -7,6 +7,12 @@ gui="$macos/StorageSaverStudio"
 cli="$macos/storage-saver-studio-cli"
 [[ -x "$gui" && -x "$cli" ]] || { echo "Missing app executables" >&2; exit 1; }
 codesign --verify --deep --strict "$app"
+# Detect stale builds of libultrahdr that still pull in an HEVC stack.
+for library in "$frameworks"/*.dylib; do
+    case "$(basename "$library")" in
+        libheif*|libx265*|libde265*|libkvazaar*) echo "Unexpected codec dependency: $library" >&2; exit 1 ;;
+    esac
+done
 for binary in "$gui" "$cli" "$frameworks"/*.dylib; do
     [[ -f "$binary" ]] || { echo "Missing bundled library: $binary" >&2; exit 1; }
     dependencies="$(otool -L "$binary")"

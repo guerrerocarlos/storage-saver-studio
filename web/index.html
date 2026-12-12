@@ -26,7 +26,7 @@
       <div class="tools" id="encoding">
         <div class="segments" aria-label="Format">
           <button data-family="jpeg">JPEG</button>
-          <button data-family="heic">HEIC</button>
+          <button data-family="avif">AVIF</button>
         </div>
         <select
           id="quality"
@@ -51,14 +51,14 @@
             ><input id="progressive" type="checkbox" />Prog.</label
           >
         </div>
-        <select id="variant" aria-label="HEIC format" hidden>
-          <option value="heic">10-bit SDR</option>
+        <select id="variant" aria-label="AVIF format" hidden>
+          <option value="avif">10-bit SDR</option>
           <option value="pq">10-bit PQ HDR</option>
         </select>
         <button
           id="settings"
           data-tab="Output"
-          title="Output settings, WebP and PNG"
+          title="Output settings"
           data-icon="Settings2"
         ></button>
       </div>
@@ -151,7 +151,7 @@
           <div id="empty" hidden>
             <i data-icon="Images"></i>
             <h2>Drop photos here</h2>
-            <p>RAW, JPEG, PNG or WebP</p>
+            <p>RAW and browser-supported images</p>
             <button id="browse" class="primary">Choose photos</button
             ><button id="demo">Try sample photos</button>
           </div>
@@ -261,14 +261,14 @@
       id="refPicker"
       type="file"
       hidden
-      accept="image/*,.dng,.cr2,.cr3,.nef,.arw"
+      accept="image/*,.dng,.cr2,.cr3,.nef,.arw,.heic,.heif,.avif,.tif,.tiff"
     />
     <input
       id="picker"
       type="file"
       multiple
       hidden
-      accept="image/*,.dng,.cr2,.cr3,.arw,.nef,.raf,.orf,.rw2,.pef,.srw,.raw,.nrw,.3fr,.iiq,.json"
+      accept="image/*,.dng,.cr2,.cr3,.arw,.nef,.raf,.orf,.rw2,.pef,.srw,.raw,.nrw,.3fr,.iiq,.crw,.gpr,.rwl,.rwz,.dcr,.kdc,.mrw,.mos,.mef,.erf,.fff,.x3f,.sr2,.heic,.heif,.avif,.tiff,.tif,.json"
     />
     <dialog id="storage">
       <button id="closeStorage" title="Close" data-icon="X"></button>
@@ -297,11 +297,11 @@
         between visits. Otherwise export before leaving.
       </p>
       <p>
-        Select JPEG or HEIC, then use the HDR panel switch to enable HDR. The
-        settings icon beside Format opens Output for WebP, PNG and save options.
-        JPEG and HEIC can retain selected EXIF including GPS. Other exports omit
-        source metadata. Use Output to include a reusable web settings file,
-        then drop that JSON onto a selected photo to apply it.
+        Select JPEG or AVIF, then use the HDR panel switch to enable HDR. The
+        settings icon beside Format opens Output for sizing and save options.
+        JPEG and AVIF can retain selected EXIF including GPS. Use Output to
+        include a reusable web settings file, then drop that JSON onto a
+        selected photo to apply it.
       </p>
       <p>
         Use Attach reference in Edit or Option-drop one image on the left half
@@ -322,7 +322,7 @@
           libraw-wasm-nothread. LibRaw 0.22.1 (CDDL 1.0) source at
           https://github.com/LibRaw/LibRaw/tree/0.22.1. Build scripts at
           https://github.com/garbarok/libraw-wasm-nothread. Icons by Lucide.
-          HEIC uses libheif and Kvazaar. Ultra HDR uses Google libultrahdr. This
+          AVIF uses libavif and libaom. Ultra HDR uses Google libultrahdr. This
           software is based in part on the work of the Independent JPEG Group.
           Codec sources and relinking instructions are in web/build-codecs.sh
           and web/README.md in guerrerocarlos/storage-saver-studio.

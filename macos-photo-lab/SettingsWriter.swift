@@ -38,11 +38,6 @@ struct PhotoEditState:Codable,Equatable {
         next.advanced.displayNits=defaults.displayNits
         next.advanced.minContentBoost=defaults.minContentBoost
         next.advanced.maxContentBoost=defaults.maxContentBoost
-        // In the HEIC HDR panel JPEG quality controls the intermediate
-        // Ultra HDR container, not the primary HEIC or JPEG-family quality.
-        if next.advanced.outputFamily=="HEIC" {
-            next.advanced.jpegQuality=defaults.jpegQuality
-        }
         next.advanced.syncFavorites(hdrStrength:next.controls.hdr)
         return next
     }
@@ -52,7 +47,7 @@ struct PhotoEditState:Codable,Equatable {
         var config=AdvancedSettings.defaults
         OutputFavorite(advanced,hdrStrength:controls.hdr).restore(&config)
         config.formatFavorites=advanced.formatFavorites
-        config.outputFormat=advanced.outputFamily=="HEIC" ? "heic_sdr":"jpeg_sdr"
+        config.outputFormat=advanced.outputFamily=="AVIF" ? "avif_sdr":"jpeg_sdr"
         config.syncFavorites(hdrStrength:1)
         return Self(controls:Controls(),advanced:config,profile:UnsavedSettings.selectionID,editTouched:false,curvesTouched:false)
     }
@@ -361,8 +356,8 @@ enum FolderPhotoDefaults {
         }
         a.hueSaturation=hue["saturation"] as? [Double] ?? a.hueSaturation;a.hueLuminance=hue["luminance"] as? [Double] ?? a.hueLuminance;a.hueShift=hue["shift"] as? [Double] ?? a.hueShift
         a.sharpen=n(detail,"sharpen",a.sharpen);a.smooth=n(detail,"smooth",a.smooth)
-        a.outputFormat=p["output_selection"] as? String ?? "jpeg_sdr";a.jpegQuality=n(ex,"jpeg_quality",a.jpegQuality);a.heicQuality=n(ex,"heic_quality",a.heicQuality);a.longEdge=Int(n(ex,"long_edge",3840));a.jpegSubsampling=Int(n(ex,"jpeg_subsampling",2));a.heicChroma=ex["heic_chroma"] as? String ?? a.heicChroma
-        a.heicBitDepth=(ex["heic_bit_depth"] as? NSNumber)?.intValue;a.heicPreset=ex["heic_preset"] as? String;a.heicTune=ex["heic_tune"] as? String;a.heicLossless=ex["heic_lossless"] as? Bool;a.jpegOptimize=ex["jpeg_optimize"] as? Bool;a.jpegProgressive=ex["jpeg_progressive"] as? Bool
+        a.outputFormat=p["output_selection"] as? String ?? "jpeg_sdr";a.jpegQuality=n(ex,"jpeg_quality",a.jpegQuality);a.avifQuality=n(ex,"avif_quality",n(ex,"heic_quality",40));a.longEdge=Int(n(ex,"long_edge",3840));a.jpegSubsampling=Int(n(ex,"jpeg_subsampling",2));a.avifChroma=ex["avif_chroma"] as? String ?? ex["heic_chroma"] as? String ?? "420"
+        a.avifBitDepth=(ex["avif_bit_depth"] as? NSNumber)?.intValue;a.avifSpeed=(ex["avif_speed"] as? NSNumber)?.intValue;a.avifLossless=ex["avif_lossless"] as? Bool;a.jpegOptimize=ex["jpeg_optimize"] as? Bool;a.jpegProgressive=ex["jpeg_progressive"] as? Bool
         a.customWidth=(ex["target_width"] as? NSNumber)?.intValue;a.customHeight=(ex["target_height"] as? NSNumber)?.intValue
         a.headroom=n(hdr,"headroom",a.headroom);a.sceneScale=n(hdr,"scene_scale",a.sceneScale);a.threshold=n(hdr,"threshold",a.threshold);a.transition=n(hdr,"transition",a.transition);a.mapScale=n(hdr,"map_scale",a.mapScale);a.mapQuality=n(hdr,"map_quality",a.mapQuality);a.mapGamma=n(hdr,"map_gamma",a.mapGamma);a.multiChannel=n(hdr,"multi_channel",0) != 0;a.encoderPreset=Int(n(hdr,"encoder_preset",Double(a.encoderPreset)));a.displayNits=n(hdr,"display_nits",a.displayNits)
         a.syncFavorites(hdrStrength:c.hdr)

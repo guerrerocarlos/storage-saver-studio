@@ -70,3 +70,24 @@ bundle = lambda do |binary, library|
 end
 
 executables.each { |path| bundle.call(path, false) }
+
+# Ship the notices from the exact Homebrew kegs used above, including
+# transitive codec libraries. libultrahdr is built from the pinned checkout.
+notices = File.join(app, "Contents", "Resources", "ThirdPartyNotices")
+FileUtils.mkdir_p(notices)
+sources.each do |name, actual|
+  package = name.split(".").first
+  root = if package == "libuhdr"
+    File.expand_path("../libultrahdr", uhdr)
+  else
+    File.expand_path("../..", actual)
+  end
+  patterns = %w[LICENSE* COPYING* COPYRIGHT* PATENTS share/doc/libjpeg-turbo/README.ijg adobe-hdr-gain-map-license/NOTICE]
+  patterns.each do |pattern|
+    Dir.glob(File.join(root, pattern)).each do |path|
+      next unless File.file?(path)
+      FileUtils.cp(path, File.join(notices, "#{package}-#{File.basename(path)}.txt"))
+    end
+  end
+end
+FileUtils.cp(File.expand_path("../../shared/notices/aom-PATENTS.txt", __dir__), notices)

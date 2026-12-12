@@ -93,7 +93,7 @@ import AppKit
         cell.reveal={url in revealed.append(url)}
         precondition(cell.accessibilityPerformPress() && selection==[id])
         var saved=items[200]
-        let exportedURL=URL(fileURLWithPath:"/tmp/synthetic-200.heic")
+        let exportedURL=URL(fileURLWithPath:"/tmp/synthetic-200.avif")
         saved.exportedURL=exportedURL
         precondition(saved != items[200],"Export target changes must reach mounted cells")
         cell.update(saved,height:128)

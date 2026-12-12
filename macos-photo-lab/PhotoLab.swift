@@ -302,7 +302,7 @@ final class Model: ObservableObject {
         staticCarouselLoad=Task.detached(priority:.utility) {[weak window] in
             // Freeze resident miniatures. Only previously evicted/missing
             // thumbnails are recreated, on an independent worker, before
-            // displaying the static scroll view. No JPEG/HEIC export and
+            // displaying the static scroll view. No JPEG/AVIF export and
             // no changes to the editor's thumbnail or preview caches.
             var worker:Worker?
             var result:[FilmstripPresentationItem]=[]
@@ -638,7 +638,7 @@ final class Model: ObservableObject {
         return reopenExports(urls,completion:completion)
     }
     private func reopenExports(_ urls:[URL],completion:(()->Void)?=nil)->Bool {
-        let known=filmstrip.entries.map(\.source)+urls.filter{!ExportedPhotoImport.isExport($0) || ExportedPhotoImport.isJPEGSource($0)}
+        let known=filmstrip.entries.map(\.source)+urls
         let associated=filmstrip.entries.compactMap {entry -> (URL,URL)? in
             guard let exported=filmstripThumbnails[entry.id]?.exportedURL else{return nil}
             return (exported.standardizedFileURL,entry.source)
@@ -649,7 +649,7 @@ final class Model: ObservableObject {
             var failures:[String]=[]
             for url in urls {
                 if !ExportedPhotoImport.isExport(url) ||
-                    (ExportedPhotoImport.isJPEGSource(url) && !ExportedPhotoImport.hasAssociation(for:url)) {
+                    (PhotoSource.isRendered(url) && !ExportedPhotoImport.hasAssociation(for:url)) {
                     resolved.append((url,nil));continue
                 }
                 do {
@@ -667,7 +667,7 @@ final class Model: ObservableObject {
                 do {folderDefaults[folder]=try FolderPhotoDefaults.load(for:item.source)}
                 catch {failures.append("Cannot load folder defaults in "+folder.lastPathComponent+": "+error.localizedDescription)}
             }
-            let hdrSources=Set(resolved.filter{$0.imported==nil && NativePipeline.isJPEGSource($0.source) && AuxiliaryImage.calibratedHDR($0.source) != nil}.map{$0.source.standardizedFileURL})
+            let hdrSources=Set(resolved.filter{$0.imported==nil && PhotoSource.isRendered($0.source) && AuxiliaryImage.calibratedHDR($0.source) != nil}.map{$0.source.standardizedFileURL})
             DispatchQueue.main.async {
                 for imported in missing {
                     let panel=NSOpenPanel()
@@ -697,25 +697,25 @@ final class Model: ObservableObject {
         let result=filmstrip.appendVariants(items.map{($0.source,$0.imported?.sidecar.virtualCopy)},initialState:editState)
         guard let first=result.ids.first else{return}
         filmstrip.selectOnly(first)
-        // Ordinary JPEGs are already-developed sources. Do not apply the
+        // Rendered images already have an appearance. Do not apply the
         // last RAW's look/crop to them, or overwrite existing photo edits.
-        let ordinaryJPEGs=Set(items.filter{$0.imported==nil && ExportedPhotoImport.isJPEGSource($0.source)}.map{$0.source.standardizedFileURL})
+        let ordinaryImages=Set(items.filter{$0.imported==nil && PhotoSource.isRendered($0.source)}.map{$0.source.standardizedFileURL})
         let neutral=editState.compressionDefaults
         let originals=Set(items.filter{$0.imported==nil}.map{$0.source.standardizedFileURL})
         for entry in result.added where entry.virtualCopy==nil && originals.contains(entry.source) {
             if let snapshot=folderDefaults[entry.source.deletingLastPathComponent()] {
                 var state=FolderPhotoDefaults.state(snapshot)
-                if ordinaryJPEGs.contains(entry.source) {
-                    // Explicit folder adjustments apply to JPEGs as well,
-                    // but ordinary JPEGs do not start with synthetic HDR.
+                if ordinaryImages.contains(entry.source) {
+                    // Explicit folder adjustments apply to rendered images,
+                    // keeping SDR images in SDR.
                     let isHDR=hdrSources.contains(entry.source)
-                    state.advanced.outputFormat=state.advanced.outputFamily=="HEIC" ? (isHDR ? "heic_adaptive":"heic_sdr"):(isHDR ? "jpeg_hdr":"jpeg_sdr")
+                    state.advanced.outputFormat=state.advanced.outputFamily=="AVIF" ? (isHDR ? "avif_pq":"avif_sdr"):(isHDR ? "jpeg_hdr":"jpeg_sdr")
                     state.advanced.syncFavorites(hdrStrength:state.controls.hdr)
                 }
                 filmstrip.applyImportedState(state,to:entry.id,at:ProcessInfo.processInfo.systemUptime)
-            } else if ordinaryJPEGs.contains(entry.source) {
+            } else if ordinaryImages.contains(entry.source) {
                 var state=neutral
-                if hdrSources.contains(entry.source) {state.advanced.outputFormat=state.advanced.outputFamily=="HEIC" ? "heic_adaptive":"jpeg_hdr";state.advanced.syncFavorites(hdrStrength:state.controls.hdr)}
+                if hdrSources.contains(entry.source) {state.advanced.outputFormat=state.advanced.outputFamily=="AVIF" ? "avif_pq":"jpeg_hdr";state.advanced.syncFavorites(hdrStrength:state.controls.hdr)}
                 filmstrip.applyImportedState(state,to:entry.id,at:ProcessInfo.processInfo.systemUptime)
             }
         }
@@ -1671,7 +1671,7 @@ final class Model: ObservableObject {
         focusObservers.removeAll()
         cancelComparison()
     }
-    var sourceIsJPEG:Bool {filmstrip.selectedID.flatMap{id in filmstrip.entry(id:id)}.map{NativePipeline.isJPEGSource($0.source)} ?? false}
+    var sourceIsRendered:Bool {filmstrip.selectedID.flatMap{id in filmstrip.entry(id:id)}.map{PhotoSource.isRendered($0.source)} ?? false}
     @Published var name = "No photo selected"
     private var previewWarning:(owner:UUID?,message:String)?
     private var status = "Drop a photo to start" {
@@ -1805,7 +1805,7 @@ final class Model: ObservableObject {
         rawDevelopmentMS=render.developmentMS;rawDevelopmentCached=render.developmentCached
         previewMS=render.previewMS;previewEncodeMS=render.encodeMS
         sizesPending=false
-        status=render.format=="jpeg_sdr_fallback" ? "HDR unavailable · SDR fallback":"Encoded preview"
+        status="Encoded preview"
         if let id=filmstrip.selectedID {decodeCachedFile(render,for:id)}
     }
     private struct ExportTiming {
@@ -1897,7 +1897,7 @@ final class Model: ObservableObject {
                                     cached.encodeMS=output["encode_ms"] as? Int
                                     self.previewCache.store(cached,for:itemID)
                                 }
-                                self.status=output["preview_format"] as? String=="jpeg_sdr_fallback" ? "HDR unavailable · SDR fallback":(decoded==nil ? "Encoded preview unavailable":"Encoded preview")
+                                self.status=decoded==nil ? "Encoded preview unavailable":"Encoded preview"
                                 self.acceptSizes(output,exact:false)
                                 self.installEncodedPresentation(decoded)
                             }
@@ -1913,7 +1913,7 @@ final class Model: ObservableObject {
     private var exportSession=ExportSession()
     private let profileQueue=DispatchQueue(label:"PhotoLab.profiles",qos:.utility)
     private var previewWorker:Worker?
-    var auxiliarySourceURL:URL? {sourceIsJPEG ? sourceURL:nil}
+    var auxiliarySourceURL:URL? {sourceIsRendered ? sourceURL:nil}
     private var sourceURL:URL?
     private var previewGate=LatestPreviewGate()
     private var loaded = false
@@ -1960,7 +1960,7 @@ final class Model: ObservableObject {
         previewCache.pin(filmstrip.selectedID)
         cancelCropEditor()
         clearSliderDraft();invalidateEstimate();previewGate.invalidateSource(); loaded = false; ready = false
-        busy = true; status = NativePipeline.isJPEGSource(url) ? "Decoding JPEG…":"Developing RAW…"; name = filmstrip.entry(id:filmstrip.selectedID)?.displayName ?? url.lastPathComponent
+        busy = true; status = PhotoSource.isRendered(url) ? "Decoding image…":"Developing RAW…"; name = filmstrip.entry(id:filmstrip.selectedID)?.displayName ?? url.lastPathComponent
         let cachedThumbnail=filmstrip.selectedID.flatMap{filmstripThumbnails[$0]}
         liveSDRPhoto=nil
         encodedPresentation=nil
@@ -2022,7 +2022,7 @@ final class Model: ObservableObject {
                     self.rawDevelopmentMS=(response["development_ms"] as? NSNumber)?.intValue
                     self.rawWidth=(response["width"] as? NSNumber)?.intValue ?? 0
                     self.rawHeight=(response["height"] as? NSNumber)?.intValue ?? 0
-                    self.status = "\(NativePipeline.isJPEGSource(url) ? "JPEG":"RAW") \(response["width"] ?? "?") × \(response["height"] ?? "?")"
+                    self.status = "\(PhotoSource.isRendered(url) ? url.pathExtension.uppercased():"RAW") \(response["width"] ?? "?") × \(response["height"] ?? "?")"
                     if !self.selectPendingFilmstrip() {self.schedule()}
                 }
             } catch {DispatchQueue.main.async {
@@ -2713,7 +2713,7 @@ struct Knob: View {
     var hueSector:Int?=nil
     @State private var draft=""
     @FocusState private var editing:Bool
-    var wholeUnits:Bool {multiplier != 1 || ["JPEG quality","HEIC quality","Target display peak","Gain map downsample","Gain map quality","Median filter passes","Wavelet noise threshold"].contains(title)}
+    var wholeUnits:Bool {multiplier != 1 || ["JPEG quality","AVIF quality","Target display peak","Gain map downsample","Gain map quality","Median filter passes","Wavelet noise threshold"].contains(title)}
     var step:Double {(wholeUnits ? 1:0.01)/multiplier}
     private var effectiveRange:ClosedRange<Double> {navigation.effectiveRange(title,baseline:range,current:value)}
     private func format(_ value:Double)->String {
@@ -2815,7 +2815,7 @@ struct ContentView: View {
     @State private var editorPanelDragWidth:Double?
     @FocusState private var exportFocused:Bool
     @State private var initialExportFocusApplied=false
-    @State private var showAdvancedHEIC=false
+    @State private var showAdvancedAVIF=false
     private var filmstripHeight:CGFloat {CGFloat(FilmstripSizing.clamped(storedFilmstripHeight))}
     typealias SidebarMode=EditorSidebarMode
     @State private var sidebarMode:SidebarMode = .edit
@@ -3012,13 +3012,13 @@ struct ContentView: View {
     private var formatSelector:some View {
         HStack(spacing:2) {
             pillSegment("JPEG",selected:m.advanced.outputFamily=="JPEG"){m.setOutputFamily("JPEG")}
-            pillSegment("HEIC",selected:m.advanced.outputFamily=="HEIC"){m.setOutputFamily("HEIC")}
+            pillSegment("AVIF",selected:m.advanced.outputFamily=="AVIF"){m.setOutputFamily("AVIF")}
         }.padding(2)
          .background(UITheme.color("overlay.ink").opacity(0.075),in:Capsule())
          .frame(width:112)
          .accessibilityElement(children:.contain)
          .accessibilityLabel("Format")
-         .help("Choose JPEG or HEIC. Each format retains its own output settings.")
+         .help("Choose JPEG or AVIF. Each format retains its own output settings.")
     }
     var panelSelector:some View {
         HStack(spacing:2) {
@@ -3193,7 +3193,8 @@ struct ContentView: View {
 
     var outputControlNames:[String] {
         guard sidebarMode == .hdr && m.advanced.outputIsHDR else{return []}
-        return ["Highlight boost","Maximum headroom","RAW scene scale","Highlight threshold","Transition width","Target display peak","Gain map downsample","Gain map quality","Gain map gamma"]
+        let mapping=["Highlight boost","Maximum headroom","RAW scene scale","Highlight threshold","Transition width"]
+        return m.advanced.outputFamily=="JPEG" ? mapping+["Target display peak","Gain map downsample","Gain map quality","Gain map gamma"]:mapping
     }
     func updateOutputNavigation() {
         navigation.outputNames=outputControlNames
@@ -3209,10 +3210,10 @@ struct ContentView: View {
     }
     var chromaPicker:some View {
         Group {
-            if m.advanced.outputSelection=="heic_sdr" {
-                Picker("HEIC chroma",selection:$m.advanced.heicChroma) {
+            if m.advanced.outputSelection=="avif_sdr" {
+                Picker("AVIF chroma",selection:Binding(get:{m.advanced.avifChroma ?? "420"},set:{m.advanced.avifChroma=$0})) {
                     Text("4:2:0").tag("420");Text("4:2:2").tag("422");Text("4:4:4").tag("444")
-                }.pointingCursor().help("HEIC chroma sampling")
+                }.pointingCursor().help("AVIF chroma sampling")
             } else {
                 Picker("JPEG chroma",selection:$m.advanced.jpegSubsampling) {
                     Text("4:4:4").tag(0);Text("4:2:2").tag(1);Text("4:2:0").tag(2)
@@ -3240,30 +3241,30 @@ struct ContentView: View {
     var outputSelectors:some View {
                 HStack(spacing:6) {
                         formatSelector
-                        if m.advanced.outputSelection != "heic_sdr" || !(m.advanced.heicLossless ?? false) {
-                            qualityPicker(m.advanced.outputFamily=="HEIC" ? "HEIC quality":"JPEG quality",value:m.advanced.outputFamily=="HEIC" ? $m.advanced.heicQuality:$m.advanced.jpegQuality)
+                        if m.advanced.outputSelection != "avif_sdr" || !(m.advanced.avifLossless ?? false) {
+                            qualityPicker(m.advanced.outputFamily=="AVIF" ? "AVIF quality":"JPEG quality",value:m.advanced.outputFamily=="AVIF" ? Binding(get:{m.advanced.avifQuality ?? 40},set:{m.advanced.avifQuality=$0}):$m.advanced.jpegQuality)
                         }
                         if m.advanced.outputFamily=="JPEG" {
                             chromaPicker
                             jpegEncodingChecks
                         } else {
-                            if m.advanced.outputSelection=="heic_sdr" {chromaPicker}
-                            Picker("HEIC format / bit depth",selection:Binding(get:{m.advanced.heicFormatChoice},set:{choice in
-                                var next=m.advanced;next.heicFormatChoice=choice;m.advanced=next
+                            if m.advanced.outputSelection=="avif_sdr" && !(m.advanced.avifLossless ?? false) {chromaPicker}
+                            Picker("AVIF format / bit depth",selection:Binding(get:{m.advanced.avifFormatChoice},set:{choice in
+                                var next=m.advanced;next.avifFormatChoice=choice;m.advanced=next
                             })) {
-                                ForEach(HEICFormatChoice.allCases,id:\.self) {choice in
+                                ForEach(AVIFFormatChoice.allCases,id:\.self) {choice in
                                     Text(choice.rawValue).tag(choice)
                                 }
                             }.labelsHidden().frame(width:145).controlSize(.small).pointingCursor()
-                             .help("Choose 8-bit or 10-bit SDR, Adaptive HDR, or 10-bit PQ HDR. HDR bit depth is determined by its encoder.")
-                            if m.advanced.outputSelection=="heic_sdr" {
-                                Toggle(isOn:$showAdvancedHEIC) {
-                                    Image(systemName:showAdvancedHEIC ? "gearshape.fill":"gearshape")
+                             .help("Choose 8-bit SDR, 10-bit SDR or 10-bit PQ HDR AVIF.")
+                            if m.advanced.outputSelection=="avif_sdr" {
+                                Toggle(isOn:$showAdvancedAVIF) {
+                                    Image(systemName:showAdvancedAVIF ? "gearshape.fill":"gearshape")
                                         .font(.system(size:13,weight:.medium))
                                 }
                                     .toggleStyle(.button).controlSize(.small).focusEffectDisabled().pointingCursor()
-                                    .help(showAdvancedHEIC ? "Hide advanced HEIC encoder settings":"Show advanced HEIC encoder settings")
-                                    .accessibilityLabel("Advanced HEIC settings")
+                                    .help(showAdvancedAVIF ? "Hide advanced AVIF encoder settings":"Show advanced AVIF encoder settings")
+                                    .accessibilityLabel("Advanced AVIF settings")
                             }
                         }
                 }.fixedSize(horizontal:true,vertical:false).focusEffectDisabled()
@@ -3367,29 +3368,13 @@ struct ContentView: View {
         }.fixedSize()
     }
     var codecSettingsRow:some View {
-        let tuOptions:[(title:String,value:Int)]=[("Default",0),("1",1),("2",2),("3",3),("4",4)]
-        let complexityOptions:[(title:String,value:Int)]=[("Default",-1)]+stride(from:0,through:100,by:10).map{(String($0),$0)}
-        return HStack(spacing:10) {
-            if m.advanced.outputSelection=="heic_sdr" {
-                EncoderPopup(fullName:"Preset",detail:"Encoding speed versus compression efficiency. Slower presets spend more time optimizing the image.",
-                             options:["ultrafast","superfast","veryfast","faster","fast","medium","slow","slower","veryslow","placebo"].map{($0,$0)},
-                             selection:Binding(get:{m.advanced.heicPreset ?? "fast"},set:{m.advanced.heicPreset=$0}))
-                    .frame(width:110)
-                EncoderPopup(fullName:"Tune",detail:"Optimize for PSNR, SSIM, grain preservation, or fast decoding.",
-                             options:["psnr","ssim","grain","fastdecode"].map{($0,$0)},
-                             selection:Binding(get:{m.advanced.heicTune ?? "ssim"},set:{m.advanced.heicTune=$0}))
-                    .frame(width:100)
-                EncoderPopup<Int>(fullName:"TU intra depth",detail:"Maximum intra transform-unit subdivision depth. Default follows the encoder preset; larger values permit more subdivisions.",
-                             options:tuOptions,
-                             selection:Binding<Int>(get:{m.advanced.heicTU ?? 0},set:{m.advanced.heicTU=$0==0 ? nil:$0}))
-                    .frame(width:85)
-                EncoderPopup<Int>(fullName:"Complexity",detail:"Encoder complexity override (0–100). Default leaves the encoder's preset unchanged.",
-                             options:complexityOptions,
-                             selection:Binding<Int>(get:{m.advanced.heicComplexity ?? -1},set:{m.advanced.heicComplexity=$0<0 ? nil:$0}))
-                    .frame(width:85)
-                EncoderCheckbox(title:"Lossless codec",fullName:"Lossless HEVC",detail:"Lossless codec mode; RGB conversion and chroma subsampling may still lose information.",
-                                isOn:Binding(get:{m.advanced.heicLossless ?? false},set:{m.advanced.heicLossless=$0}))
-            }
+        HStack(spacing:10) {
+            EncoderPopup<Int>(fullName:"AV1 speed",detail:"Higher speeds encode faster. Lower speeds spend more time compressing the image.",
+                              options:[("Fastest",10),("Fast",8),("Balanced",6),("Slow",4)],
+                              selection:Binding(get:{m.advanced.avifSpeed ?? 8},set:{m.advanced.avifSpeed=$0}))
+                .frame(width:110)
+            EncoderCheckbox(title:"Lossless codec",fullName:"Lossless AV1",detail:"Use full-resolution RGB at the selected bit depth with lossless AV1 compression.",
+                            isOn:Binding(get:{m.advanced.avifLossless ?? false},set:{m.advanced.avifLossless=$0}))
             Spacer(minLength:8)
         }.controlSize(.small).frame(maxWidth:.infinity,alignment:.leading).focusEffectDisabled()
     }
@@ -3422,11 +3407,11 @@ struct ContentView: View {
                     }
                 }
             }
-            if m.advanced.outputSelection=="heic_sdr" && showAdvancedHEIC {codecSettingsRow}
+            if m.advanced.outputSelection=="avif_sdr" && showAdvancedAVIF {codecSettingsRow}
         }.padding(.leading,92).padding(.trailing,15).padding(.vertical,5).background(UITheme.color("window.chrome"))
          .onAppear{updater.start()}
          .onChange(of:m.advanced.outputSelection){_,selection in
-             if selection != "heic_sdr" {showAdvancedHEIC=false}
+             if selection != "avif_sdr" {showAdvancedAVIF=false}
              updateOutputNavigation()
          }
     }
@@ -3444,7 +3429,7 @@ struct ContentView: View {
             HStack(spacing:8) {
                 Text("HDR SETTINGS").font(.caption2.weight(.semibold)).foregroundStyle(UITheme.color("text.secondary"))
                 Toggle("Enable HDR",isOn:Binding(get:{m.advanced.outputIsHDR},set:{enabled in
-                    m.setOutputVariant(m.advanced.outputFamily=="JPEG" ? (enabled ? "jpeg_hdr":"jpeg_sdr"):(enabled ? "heic_adaptive":"heic_sdr"))
+                    m.setOutputVariant(m.advanced.outputFamily=="JPEG" ? (enabled ? "jpeg_hdr":"jpeg_sdr"):(enabled ? "avif_pq":"avif_sdr"))
                 })).labelsHidden().toggleStyle(.switch).controlSize(.small).focusEffectDisabled().pointingCursor()
                     .help("Enable or disable HDR output for the current format.")
                 Spacer()
@@ -3460,50 +3445,41 @@ struct ContentView: View {
                     Knob(title:"Highlight threshold",value:$m.advanced.threshold,liveEdit:.advanced(\.threshold),range:0.05...2,multiplier:1,suffix:"",defaultValue:0.65)
                     Knob(title:"Transition width",value:$m.advanced.transition,liveEdit:.advanced(\.transition),range:0.05...2,multiplier:1,suffix:"",defaultValue:0.35)
                 }
-                section("GAIN MAP ENCODING","slider.horizontal.3") {
-                    Picker("Ultra HDR preset",selection:$m.advanced.encoderPreset) {
-                        Text("Realtime").tag(0);Text("Best quality").tag(1)
-                    }.focusEffectDisabled().pointingCursor()
-                        .help("Choose faster Ultra HDR encoding or the higher-quality encoder preset.")
-                    Toggle("RGB gain map",isOn:$m.advanced.multiChannel).focusEffectDisabled().pointingCursor()
-                        .help("Store separate gain values for RGB instead of a single luminance gain. Can better preserve HDR color at a larger file size.")
-                    Knob(title:"Target display peak",value:$m.advanced.displayNits,liveEdit:.advanced(\.displayNits),range:203...10000,multiplier:1,suffix:" nits",defaultValue:812)
-                    Knob(title:"Gain map downsample",value:$m.advanced.mapScale,liveEdit:.advanced(\.mapScale),range:1...128,multiplier:1,suffix:"×",defaultValue:4)
-                    Knob(title:"Gain map quality",value:$m.advanced.mapQuality,liveEdit:.advanced(\.mapQuality),range:0...100,multiplier:1,suffix:"",defaultValue:85)
-                    Knob(title:"Gain map gamma",value:$m.advanced.mapGamma,liveEdit:.advanced(\.mapGamma),range:0.01...10,multiplier:1,suffix:"",defaultValue:1)
-                }
-                section("CONTENT BOOST","sun.max") {
-                    HStack {
-                        Toggle("Min content boost",isOn:Binding(get:{m.advanced.minContentBoost != nil},set:{m.advanced.minContentBoost=$0 ? 1:nil})).focusEffectDisabled().pointingCursor()
-                            .help("Override the minimum content boost used when encoding gain-map values. Off allows the encoder to choose from the image.")
-                        if m.advanced.minContentBoost != nil {
-                            TextField("Min content boost",value:Binding(get:{m.advanced.minContentBoost ?? 1},set:{m.advanced.minContentBoost=max(0.001,$0)}),format:.number.precision(.fractionLength(0...3))).frame(width:65)
-                        }
-                    }
-                    HStack {
-                        Toggle("Max content boost",isOn:Binding(get:{m.advanced.maxContentBoost != nil},set:{m.advanced.maxContentBoost=$0 ? 4:nil})).focusEffectDisabled().pointingCursor()
-                            .help("Override the maximum content boost used when encoding gain-map values. Off allows the encoder to choose from the image.")
-                        if m.advanced.maxContentBoost != nil {
-                            TextField("Max content boost",value:Binding(get:{m.advanced.maxContentBoost ?? 4},set:{m.advanced.maxContentBoost=max(0.001,$0)}),format:.number.precision(.fractionLength(0...3))).frame(width:65)
-                        }
-                    }
-                    Text("Off = automatic gain-map recommendation").font(.caption2).foregroundStyle(UITheme.color("text.secondary"))
-                }
-                if m.advanced.outputFamily=="HEIC" {
-                    section("HEIC HDR","photo") {
-                        Picker("HDR variant",selection:Binding(get:{m.advanced.outputSelection},set:{m.setOutputVariant($0)})) {
-                            Text("Adaptive").tag("heic_adaptive");Text("PQ 10-bit").tag("heic_pq")
+                if m.advanced.outputFamily=="JPEG" {
+                    section("GAIN MAP ENCODING","slider.horizontal.3") {
+                        Picker("Ultra HDR preset",selection:$m.advanced.encoderPreset) {
+                            Text("Realtime").tag(0);Text("Best quality").tag(1)
                         }.focusEffectDisabled().pointingCursor()
-                        HStack {
-                            Text("Source JPEG quality").font(.caption)
-                            Spacer()
-                            qualityPicker("HDR source JPEG quality",value:$m.advanced.jpegQuality)
-                        }
-                        Text("HDR HEIC uses Apple's encoder and the source Ultra HDR JPEG.").font(.caption2).foregroundStyle(UITheme.color("text.secondary"))
+                            .help("Choose faster Ultra HDR encoding or the higher-quality encoder preset.")
+                        Toggle("RGB gain map",isOn:$m.advanced.multiChannel).focusEffectDisabled().pointingCursor()
+                            .help("Store separate gain values for RGB instead of a single luminance gain. Can better preserve HDR color at a larger file size.")
+                        Knob(title:"Target display peak",value:$m.advanced.displayNits,liveEdit:.advanced(\.displayNits),range:203...10000,multiplier:1,suffix:" nits",defaultValue:812)
+                        Knob(title:"Gain map downsample",value:$m.advanced.mapScale,liveEdit:.advanced(\.mapScale),range:1...128,multiplier:1,suffix:"×",defaultValue:4)
+                        Knob(title:"Gain map quality",value:$m.advanced.mapQuality,liveEdit:.advanced(\.mapQuality),range:0...100,multiplier:1,suffix:"",defaultValue:85)
+                        Knob(title:"Gain map gamma",value:$m.advanced.mapGamma,liveEdit:.advanced(\.mapGamma),range:0.01...10,multiplier:1,suffix:"",defaultValue:1)
                     }
+                    section("CONTENT BOOST","sun.max") {
+                        HStack {
+                            Toggle("Min content boost",isOn:Binding(get:{m.advanced.minContentBoost != nil},set:{m.advanced.minContentBoost=$0 ? 1:nil})).focusEffectDisabled().pointingCursor()
+                                .help("Override the minimum content boost used when encoding gain-map values. Off allows the encoder to choose from the image.")
+                            if m.advanced.minContentBoost != nil {
+                                TextField("Min content boost",value:Binding(get:{m.advanced.minContentBoost ?? 1},set:{m.advanced.minContentBoost=max(0.001,$0)}),format:.number.precision(.fractionLength(0...3))).frame(width:65)
+                            }
+                        }
+                        HStack {
+                            Toggle("Max content boost",isOn:Binding(get:{m.advanced.maxContentBoost != nil},set:{m.advanced.maxContentBoost=$0 ? 4:nil})).focusEffectDisabled().pointingCursor()
+                                .help("Override the maximum content boost used when encoding gain-map values. Off allows the encoder to choose from the image.")
+                            if m.advanced.maxContentBoost != nil {
+                                TextField("Max content boost",value:Binding(get:{m.advanced.maxContentBoost ?? 4},set:{m.advanced.maxContentBoost=max(0.001,$0)}),format:.number.precision(.fractionLength(0...3))).frame(width:65)
+                            }
+                        }
+                        Text("Off = automatic gain-map recommendation").font(.caption2).foregroundStyle(UITheme.color("text.secondary"))
+                    }
+                } else {
+                    Text("AVIF stores highlights directly in 10-bit PQ.").font(.caption).foregroundStyle(UITheme.color("text.secondary"))
                 }
             } else {
-                Text("Turn on the switch above to reveal HDR mapping and gain-map encoding controls.").font(.caption).foregroundStyle(UITheme.color("text.secondary"))
+                Text("Turn on the switch above to reveal HDR controls.").font(.caption).foregroundStyle(UITheme.color("text.secondary"))
             }
         }
     }
@@ -3540,7 +3516,7 @@ struct ContentView: View {
 
     var advancedControls: some View {
         Group {
-            if !m.sourceIsJPEG {section("RAW DEVELOPMENT", "camera.aperture",adjustment:.raw) {
+            if !m.sourceIsRendered {section("RAW DEVELOPMENT", "camera.aperture",adjustment:.raw) {
                 Text("RAW changes re-develop the original (several seconds).").font(.caption).foregroundStyle(UITheme.color("text.secondary"))
                 RAWDevelopmentPopupRow(advanced:$m.advanced)
                 Toggle("Auto brightness",isOn:$m.advanced.autoBright).focusEffectDisabled().pointingCursor()
@@ -3664,7 +3640,7 @@ struct ContentView: View {
                 } else {
                     VStack(spacing:12) {
                         Image(systemName:"photo.on.rectangle.angled").font(.system(size:40))
-                        if m.busy {Text(m.sourceIsJPEG ? "Decoding JPEG…":"Developing RAW…")}
+                        if m.busy {Text(m.sourceIsRendered ? "Decoding image…":"Developing RAW…")}
                         else if !m.sizesPending {Text("Drop file here")}
                     }.foregroundStyle(UITheme.color("text.secondary"))
                 }
@@ -3744,9 +3720,8 @@ private struct PreviewFooterBar:View {
     var outputFormatLabel:String {
         switch m.sizeFormat {
         case "jpeg_hdr":return "Ultra HDR JPEG"
-        case "heic_sdr":return "HEIC"
-        case "heic_adaptive":return "Adaptive HDR HEIC"
-        case "heic_pq":return "PQ HDR HEIC"
+        case "avif_sdr":return "AVIF"
+        case "avif_pq":return "PQ HDR AVIF"
         default:return "JPEG"
         }
     }
@@ -3783,7 +3758,7 @@ private struct PreviewFooterBar:View {
         return HStack(spacing:6) {
             previewPill(.encoded,enabled:m.filmstrip.selectedID != nil) {
                 Text(label).fixedSize(horizontal:true,vertical:false)
-            }.help("Click to prefer the real JPEG/HEIC file preview at preview resolution. "+sizeHelp+(m.previewSelection.encodedReady ? "":" · Shows adjustments until the matching file is ready."))
+            }.help("Click to prefer the real JPEG/AVIF file preview at preview resolution. "+sizeHelp+(m.previewSelection.encodedReady ? "":" · Shows adjustments until the matching file is ready."))
              .accessibilityLabel("File preview, "+label)
              .contextMenu {
                  if let url=m.lastOutput {Button("Open Last Export Folder"){NSWorkspace.shared.open(url)}}
@@ -3798,7 +3773,7 @@ private struct PreviewFooterBar:View {
                 originalFileSummary.frame(maxWidth:.infinity,alignment:.leading)
                 previewPill(.adjustments,enabled:m.filmstrip.selectedID != nil) {
                     Text("Adjustments Preview").fixedSize(horizontal:true,vertical:false)
-                }.help("Uncompressed live adjustment preview, before JPEG or HEIC encoding.")
+                }.help("Uncompressed live adjustment preview, before JPEG or AVIF encoding.")
                 outputFileSummary.frame(maxWidth:.infinity,alignment:.trailing)
         }.font(.caption2).foregroundStyle(UITheme.color("text.secondary")).lineLimit(1).minimumScaleFactor(0.75)
     }

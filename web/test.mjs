@@ -228,7 +228,7 @@ try {
     "Progressive 4:4:4 JPEG",
   );
   await page.selectOption("#resolutionChoice", "3840");
-  await page.click('[data-family="heic"]');
+  await page.click('[data-family="avif"]');
   assert.equal(await page.inputValue("#quality"), "40");
   await panelButton("HDR").click();
   await page.check('[aria-label="Enable HDR"]');
@@ -476,7 +476,13 @@ try {
 
   await page.click("[data-tab=Output]");
   let ultra;
-  for (const format of ["heic", "pq", "ultra"]) {
+  assert.deepEqual(
+    await page
+      .locator("#opt-Format option")
+      .evaluateAll((nodes) => nodes.map((n) => n.value)),
+    ["jpeg", "ultra", "avif", "pq"],
+  );
+  for (const format of ["avif", "pq", "ultra"]) {
     await page.selectOption("#opt-Format", format);
     const { data, name } = await download();
     if (format === "ultra") {
@@ -484,7 +490,9 @@ try {
       assert(data.includes(Buffer.from("hdrgm:")));
       ultra = data;
     } else {
-      assert.equal(data.toString("ascii", 4, 12), "ftypheic");
+      assert.equal(data.toString("ascii", 4, 12), "ftypavif");
+      assert(name.endsWith(".avif") && data.includes(Buffer.from("av01")));
+      assert.deepEqual(await dimensions(data), [256, 384]);
       const offset = data.indexOf("nclx");
       assert(offset > 0);
       assert.equal(data.readUInt16BE(offset + 6), format === "pq" ? 16 : 13);
@@ -497,7 +505,7 @@ try {
   }
   await page.selectOption("#opt-Format", "jpeg");
   console.log(
-    "10-bit HEIC, PQ transfer and Ultra HDR gain-map containers passed",
+    "10-bit AVIF, PQ transfer and Ultra HDR gain-map containers passed",
   );
   const sample = readFileSync(
     fileURLToPath(
@@ -528,11 +536,14 @@ try {
   assert.equal(copied["0th"][271], "Studio");
   await page.click("[data-tab=Output]");
   await page.selectOption("#opt-Longedge", "1080");
-  await page.selectOption("#opt-Format", "webp");
-  const webp = await download();
-  assert.deepEqual(await dimensions(webp.data), [1080, 1080]);
-  assert.equal(webp.data.toString("ascii", 8, 12), "WEBP");
-  await page.selectOption("#opt-Format", "png");
+  await page.selectOption("#opt-Format", "avif");
+  const avif = await download();
+  assert.deepEqual(await dimensions(avif.data), [1080, 1080]);
+  assert(
+    avif.data.includes(Buffer.from("Exif")) &&
+      avif.data.includes(Buffer.from("Studio")),
+  );
+  await page.selectOption("#opt-Format", "jpeg");
   await page.click('[aria-label="Include web settings in ZIP"]');
   await page.keyboard.press("Control+d");
   await page.keyboard.press("Control+a");
@@ -542,7 +553,7 @@ try {
     await dimensions(
       Buffer.from(
         zip[
-          names.find((n) => n.startsWith("orientation") && n.endsWith("png"))
+          names.find((n) => n.startsWith("orientation") && n.endsWith("jpg"))
         ],
       ),
     ),
@@ -613,6 +624,7 @@ try {
   await idle();
   assert.equal(await pixel(), 64);
   const legacy = structuredClone(saved);
+  legacy.output.quality = 100;
   delete legacy.edit.smoothCurve;
   Object.assign(legacy.edit, {
     influence: 1,
@@ -660,8 +672,18 @@ try {
     116,
   );
   console.log(
-    "Legacy straight segments, smooth edits and matching PNG pixels verified",
+    "Legacy straight segments, smooth edits and matching JPEG pixels verified",
   );
+  await page.setInputFiles("#picker", {
+    name: "reopened.avif",
+    mimeType: "image/avif",
+    buffer: avif.data,
+  });
+  await page.waitForFunction(
+    () => document.querySelector("#dimensions").textContent === "1080 × 1080",
+  );
+  await idle();
+  assert.equal(await text("name"), "reopened.avif");
   // Intercept a localhost navigation to exercise OPFS without a server.
   const hosted = await browser.newPage();
   hosted.setDefaultTimeout(12000);
@@ -740,7 +762,7 @@ try {
   console.log("OPFS restore, purge and continued export passed");
   assert.deepEqual(failures, []);
   console.log(
-    "Oriented JPEG, EXIF sanitation, crop, resizing, WebP, ZIP, virtual copies, settings, removal and offline checks passed",
+    "Oriented JPEG, EXIF sanitation, crop, resizing, AVIF, ZIP, virtual copies, settings, removal and offline checks passed",
   );
 } finally {
   await browser.close();

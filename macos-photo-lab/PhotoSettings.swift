@@ -1,4 +1,20 @@
 import Foundation
+import UniformTypeIdentifiers
+
+enum PhotoSource {
+    // Route developed images through ImageIO. Camera formats retain the
+    // LibRaw path, even when the system has a thumbnail decoder for them.
+    static func isRendered(_ url:URL)->Bool {
+        let ext=url.pathExtension.lowercased()
+        switch ext {
+        case "jpg","jpeg","avif","heif","heic","png","webp","tif","tiff","bmp","gif","jxl","jp2","exr","hdr":return true
+        case "raw","dng","cr2","cr3","crw","nef","arw","raf","orf","rw2","pef","srw","nrw","3fr","iiq","gpr":return false
+        default:
+            guard let type=UTType(filenameExtension:ext) else{return false}
+            return type.conforms(to:.image) && !type.conforms(to:.rawImage)
+        }
+    }
+}
 
 enum SettingsFolderNaming {
     static let suffix="photolab"
@@ -107,36 +123,36 @@ struct SliderDraft:Equatable {
 struct OutputFavorite:Codable,Equatable {
     var format:String
     var longEdge:Int,customWidth:Int?,customHeight:Int?
-    var jpegQuality:Double,heicQuality:Double,jpegSubsampling:Int,heicChroma:String
-    var heicBitDepth:Int?=nil
-    var heicPreset:String?=nil,heicTune:String?=nil
-    var heicTU:Int?=nil,heicComplexity:Int?=nil
-    var heicLossless:Bool?=nil,jpegOptimize:Bool?=nil,jpegProgressive:Bool?=nil
+    var jpegQuality:Double,avifQuality:Double?,jpegSubsampling:Int,avifChroma:String?
+    var avifBitDepth:Int?=nil
+    var avifSpeed:Int?=nil
+    // Read old snapshots once. Clear these fields when synchronizing favorites.
+    var heicQuality:Double?=nil,heicChroma:String?=nil,heicBitDepth:Int?=nil
+    var avifLossless:Bool?=nil,jpegOptimize:Bool?=nil,jpegProgressive:Bool?=nil
     var minContentBoost:Double?=nil,maxContentBoost:Double?=nil
     var mapScale:Double,mapQuality:Double,mapGamma:Double,multiChannel:Bool,encoderPreset:Int,displayNits:Double
     var headroom:Double?=nil,sceneScale:Double?=nil,threshold:Double?=nil,transition:Double?=nil,hdrStrength:Double?=nil
-    var family:String {format.hasPrefix("heic") ? "HEIC":"JPEG"}
+    var family:String {AdvancedSettings.outputName(format).hasPrefix("avif") ? "AVIF":"JPEG"}
     init(_ a:AdvancedSettings,format:String?=nil,hdrStrength:Double?=nil) {
         self.format=format ?? a.outputSelection
         longEdge=a.longEdge;customWidth=a.customWidth;customHeight=a.customHeight
-        jpegQuality=a.jpegQuality;heicQuality=a.heicQuality;jpegSubsampling=a.jpegSubsampling;heicChroma=a.heicChroma;heicBitDepth=a.heicBitDepth
-        heicPreset=a.heicPreset;heicTune=a.heicTune;heicTU=a.heicTU;heicComplexity=a.heicComplexity;heicLossless=a.heicLossless;jpegOptimize=a.jpegOptimize;jpegProgressive=a.jpegProgressive;minContentBoost=a.minContentBoost;maxContentBoost=a.maxContentBoost
+        jpegQuality=a.jpegQuality;avifQuality=a.avifQuality;jpegSubsampling=a.jpegSubsampling;avifChroma=a.avifChroma;avifBitDepth=a.avifBitDepth
+        avifSpeed=a.avifSpeed;avifLossless=a.avifLossless;jpegOptimize=a.jpegOptimize;jpegProgressive=a.jpegProgressive;minContentBoost=a.minContentBoost;maxContentBoost=a.maxContentBoost
         mapScale=a.mapScale;mapQuality=a.mapQuality;mapGamma=a.mapGamma;multiChannel=a.multiChannel;encoderPreset=a.encoderPreset;displayNits=a.displayNits
         headroom=a.headroom;sceneScale=a.sceneScale;threshold=a.threshold;transition=a.transition;self.hdrStrength=hdrStrength
     }
     func restore(_ a:inout AdvancedSettings) {
         a.outputFormat=format;a.longEdge=longEdge;a.customWidth=customWidth;a.customHeight=customHeight
-        a.jpegQuality=jpegQuality;a.heicQuality=heicQuality;a.jpegSubsampling=jpegSubsampling;a.heicChroma=heicChroma;a.heicBitDepth=heicBitDepth
-        a.heicPreset=heicPreset;a.heicTune=heicTune;a.heicTU=heicTU;a.heicComplexity=heicComplexity;a.heicLossless=heicLossless;a.jpegOptimize=jpegOptimize;a.jpegProgressive=jpegProgressive;a.minContentBoost=minContentBoost;a.maxContentBoost=maxContentBoost
+        a.jpegQuality=jpegQuality;a.avifQuality=avifQuality;a.jpegSubsampling=jpegSubsampling;a.avifChroma=avifChroma;a.avifBitDepth=avifBitDepth
+        a.avifSpeed=avifSpeed;a.avifLossless=avifLossless;a.jpegOptimize=jpegOptimize;a.jpegProgressive=jpegProgressive;a.minContentBoost=minContentBoost;a.maxContentBoost=maxContentBoost
         a.mapScale=mapScale;a.mapQuality=mapQuality;a.mapGamma=mapGamma;a.multiChannel=multiChannel;a.encoderPreset=encoderPreset;a.displayNits=displayNits
         a.headroom=headroom ?? a.headroom;a.sceneScale=sceneScale ?? a.sceneScale;a.threshold=threshold ?? a.threshold;a.transition=transition ?? a.transition
     }
 }
 
-enum HEICFormatChoice:String,CaseIterable {
+enum AVIFFormatChoice:String,CaseIterable {
     case sdr8="8-bit SDR"
     case sdr10="10-bit SDR"
-    case adaptive="Adaptive HDR"
     case pq="10-bit PQ HDR"
 }
 
@@ -204,11 +220,12 @@ struct AdvancedSettings: Codable, Equatable {
     var sharpen=0.0, smooth=0.0
     var headroom=4.0, sceneScale=4.0, threshold=0.65, transition=0.35
     var mapScale=4.0, mapQuality=85.0, mapGamma=1.0, multiChannel=false, encoderPreset=1, displayNits=812.0
-    var jpegQuality=40.0, heicQuality=40.0, longEdge=3840, jpegSubsampling=2, heicChroma="420"
-    var heicBitDepth:Int?=nil
-    var heicPreset:String?=nil,heicTune:String?=nil
-    var heicTU:Int?=nil,heicComplexity:Int?=nil
-    var heicLossless:Bool?=nil,jpegOptimize:Bool?=nil,jpegProgressive:Bool?=nil
+    var jpegQuality=40.0, avifQuality:Double?=40.0, longEdge=3840, jpegSubsampling=2, avifChroma:String?="420"
+    var avifBitDepth:Int?=nil
+    var avifSpeed:Int?=nil
+    // Read old snapshots once. Clear these fields when synchronizing favorites.
+    var heicQuality:Double?=nil,heicChroma:String?=nil,heicBitDepth:Int?=nil
+    var avifLossless:Bool?=nil,jpegOptimize:Bool?=nil,jpegProgressive:Bool?=nil
     var minContentBoost:Double?=nil,maxContentBoost:Double?=nil
     var customWidth:Int?=nil,customHeight:Int?=nil
     var crop:CropSettings?=nil
@@ -217,30 +234,40 @@ struct AdvancedSettings: Codable, Equatable {
     var outputSlot:Int?=nil
     var outputFavorites:[OutputFavorite]?=nil // legacy A/B data, migrated by family
     var formatFavorites:[String:OutputFavorite]?=nil
-    var outputSelection:String {outputFormat ?? "jpeg_hdr"}
-    var outputFamily:String {outputSelection.hasPrefix("heic") ? "HEIC":"JPEG"}
-    var outputIsHDR:Bool {outputSelection != "jpeg_sdr" && outputSelection != "heic_sdr"}
-    // HDR depth is dictated by the actual Apple encoder variant, not an
-    // independent bit-depth setting. SDR depth is independently selectable.
-    var heicFormatChoice:HEICFormatChoice {
+    // Old editors stored both the family key and the concrete variant.
+    static func outputName(_ format:String)->String {
+        switch format {
+        case "heic_sdr":return "avif_sdr"
+        case "heic_adaptive","heic_pq":return "avif_pq"
+        default:return format
+        }
+    }
+    var outputSelection:String {Self.outputName(outputFormat ?? "jpeg_hdr")}
+    var outputFamily:String {outputSelection.hasPrefix("avif") ? "AVIF":"JPEG"}
+    var outputIsHDR:Bool {outputSelection != "jpeg_sdr" && outputSelection != "avif_sdr"}
+    var avifFormatChoice:AVIFFormatChoice {
         get {
             switch outputSelection {
-            case "heic_sdr":return heicBitDepth==8 ? .sdr8:.sdr10
-            case "heic_pq":return .pq
-            default:return .adaptive
+            case "avif_sdr":return avifBitDepth==8 ? .sdr8:.sdr10
+            default:return .pq
             }
         }
         set {
             switch newValue {
-            case .sdr8:outputFormat="heic_sdr";heicBitDepth=8
-            case .sdr10:outputFormat="heic_sdr";heicBitDepth=10
-            case .adaptive:outputFormat="heic_adaptive"
-            case .pq:outputFormat="heic_pq"
+            case .sdr8:outputFormat="avif_sdr";avifBitDepth=8
+            case .sdr10:outputFormat="avif_sdr";avifBitDepth=10
+            case .pq:outputFormat="avif_pq"
             }
         }
     }
     mutating func syncFavorites(hdrStrength:Double?=nil) {
+        if let current=outputFormat {outputFormat=Self.outputName(current)}
         var formats=formatFavorites ?? [:]
+        if let old=formats.removeValue(forKey:"HEIC") {formats["AVIF"]=old}
+        avifQuality=heicQuality ?? avifQuality ?? 40
+        avifChroma=heicChroma ?? avifChroma ?? "420"
+        avifBitDepth=heicBitDepth ?? avifBitDepth
+        heicQuality=nil;heicChroma=nil;heicBitDepth=nil
         if formats.isEmpty {
             for entry in outputFavorites ?? [] {formats[entry.family]=entry}
         }
@@ -251,6 +278,11 @@ struct AdvancedSettings: Codable, Equatable {
         // Seed missing values once so future format switches remain independent.
         for key in Array(formats.keys) {
             guard var entry=formats[key] else{continue}
+            entry.format=Self.outputName(entry.format)
+            entry.avifQuality=entry.heicQuality ?? entry.avifQuality ?? 40
+            entry.avifChroma=entry.heicChroma ?? entry.avifChroma ?? "420"
+            entry.avifBitDepth=entry.heicBitDepth ?? entry.avifBitDepth
+            entry.heicQuality=nil;entry.heicChroma=nil;entry.heicBitDepth=nil
             entry.headroom=entry.headroom ?? headroom
             entry.sceneScale=entry.sceneScale ?? sceneScale
             entry.threshold=entry.threshold ?? threshold
@@ -259,7 +291,7 @@ struct AdvancedSettings: Codable, Equatable {
             formats[key]=entry
         }
         if formats["JPEG"]==nil {formats["JPEG"]=OutputFavorite(self,format:"jpeg_hdr",hdrStrength:strength ?? 1)}
-        if formats["HEIC"]==nil {formats["HEIC"]=OutputFavorite(self,format:"heic_adaptive",hdrStrength:strength ?? 1)}
+        if formats["AVIF"]==nil {formats["AVIF"]=OutputFavorite(self,format:"avif_pq",hdrStrength:strength ?? 1)}
         formatFavorites=formats
         outputFavorites=nil;outputSlot=nil
     }
@@ -316,6 +348,12 @@ struct AdvancedSettings: Codable, Equatable {
         let raw=sectionApplied(.raw) ? self:Self.defaults
         let hue=sectionApplied(.hue) ? self:Self.defaults
         let detail=sectionApplied(.detail) ? self:Self.defaults
+        let encoding:[String:Any]=[
+            "jpeg_quality":Int(jpegQuality.rounded()),"jpeg_subsampling":jpegSubsampling,
+            "jpeg_optimize":jpegOptimize ?? true,"jpeg_progressive":jpegProgressive ?? false,
+            "avif_quality":Int((avifQuality ?? 40).rounded()),"avif_chroma":avifChroma ?? "420",
+            "avif_bit_depth":avifBitDepth ?? 10,"avif_speed":avifSpeed ?? 8,
+            "avif_lossless":avifLossless ?? false,"long_edge":longEdge]
         var d:[String:Any]=[
             "output_selection":outputSelection,"baseline_profile":activeProfile,"tone_strength":areCurvesEnabled ? toneStrength:Double(0),"color_strength":areCurvesEnabled ? colorStrength:Double(0),"residual_limit":residualLimit,
             "adjustment_light_enabled":sectionApplied(.light),"adjustment_color_enabled":sectionApplied(.color),
@@ -323,11 +361,7 @@ struct AdvancedSettings: Codable, Equatable {
             "hdr_options":["headroom":headroom,"scene_scale":sceneScale,"threshold":threshold,"transition":transition,"map_scale":Int(mapScale.rounded()),"map_quality":Int(mapQuality.rounded()),"map_gamma":mapGamma,"multi_channel":multiChannel ? 1:0,"encoder_preset":encoderPreset,"display_nits":displayNits],
             "hue_adjustments":["saturation":hue.hueSaturation,"luminance":hue.hueLuminance,"shift":hue.hueShift],
             "detail_options":["sharpen":detail.sharpen,"smooth":detail.smooth],
-            "export_options":["jpeg_quality":Int(jpegQuality.rounded()),"heic_quality":Int(heicQuality.rounded()),"long_edge":longEdge,"jpeg_subsampling":jpegSubsampling,"heic_chroma":heicChroma,"heic_bit_depth":heicBitDepth ?? 10,"heic_preset":heicPreset ?? "fast","heic_tune":heicTune ?? "ssim","heic_lossless":heicLossless ?? false,"jpeg_optimize":jpegOptimize ?? true,"jpeg_progressive":jpegProgressive ?? false]]
-        var encoding=d["export_options"] as! [String:Any]
-        if let v=heicTU {encoding["heic_tu_depth"]=v}
-        if let v=heicComplexity {encoding["heic_complexity"]=v}
-        d["export_options"]=encoding
+            "export_options":encoding]
         var hdr=d["hdr_options"] as! [String:Any]
         if let v=minContentBoost {hdr["min_content_boost"]=v}
         if let v=maxContentBoost {hdr["max_content_boost"]=v}
@@ -395,12 +429,13 @@ extension AdvancedSettings {
             syncFavorites(hdrStrength:hdrStrength)
             OutputFavorite(after).restore(&self)
         } else {
-            copyChanged([\.headroom,\.sceneScale,\.threshold,\.transition,\.mapScale,\.mapQuality,\.mapGamma,\.displayNits,\.jpegQuality,\.heicQuality],from:before,to:after,into:&self)
+            copyChanged([\.headroom,\.sceneScale,\.threshold,\.transition,\.mapScale,\.mapQuality,\.mapGamma,\.displayNits,\.jpegQuality],from:before,to:after,into:&self)
             copyChanged([\.longEdge,\.jpegSubsampling,\.encoderPreset],from:before,to:after,into:&self)
-            copyChanged([\.heicChroma],from:before,to:after,into:&self)
-            copyChanged([\.customWidth,\.customHeight,\.heicBitDepth,\.heicTU,\.heicComplexity],from:before,to:after,into:&self)
-            copyChanged([\.heicPreset,\.heicTune,\.outputFormat],from:before,to:after,into:&self)
-            copyChanged([\.heicLossless,\.jpegOptimize,\.jpegProgressive],from:before,to:after,into:&self)
+            copyChanged([\.avifQuality],from:before,to:after,into:&self)
+            copyChanged([\.avifChroma],from:before,to:after,into:&self)
+            copyChanged([\.customWidth,\.customHeight,\.avifBitDepth,\.avifSpeed],from:before,to:after,into:&self)
+            copyChanged([\.outputFormat],from:before,to:after,into:&self)
+            copyChanged([\.avifLossless,\.jpegOptimize,\.jpegProgressive],from:before,to:after,into:&self)
             copyChanged([\.minContentBoost,\.maxContentBoost],from:before,to:after,into:&self)
             copyChanged([\.multiChannel],from:before,to:after,into:&self)
         }

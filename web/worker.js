@@ -22,8 +22,13 @@ function surface(w, h) {
   return ctx;
 }
 async function decode(file, small, options) {
-  if (!isRaw(file))
-    return createImageBitmap(file, { imageOrientation: "from-image" });
+  if (!isRaw(file)) {
+    try {
+      return await createImageBitmap(file, { imageOrientation: "from-image" });
+    } catch {
+      throw Error("This browser could not decode the source image.");
+    }
+  }
   engine ??= await init({
     instantiateWasm(imports, ready) {
       ready(new WebAssembly.Instance(new WebAssembly.Module(wasm), imports));
@@ -217,14 +222,10 @@ async function render(job, preview) {
       blob = await encodeSpecial(job, s, raw, p, metadata, false);
     } else if (isHDR(output.type))
       hdr = await encodeSpecial(job, s, raw, p, null, true);
+  } else if (output.type !== "jpeg") {
+    throw Error("Choose JPEG or AVIF.");
   } else if (!draft) {
-    const type = "image/" + output.type;
-    blob =
-      output.type === "jpeg"
-        ? await encodeJPEG(p, s.w, s.h, output)
-        : await c.canvas.convertToBlob({ type, quality: output.quality / 100 });
-    if (blob.type !== type)
-      throw Error("This browser cannot encode " + output.type);
+    blob = await encodeJPEG(p, s.w, s.h, output);
   }
   if (!preview) return { blob, width, height };
   let shown,
@@ -280,11 +281,7 @@ async function save(jobs) {
     const base =
       file.name.replace(/\.[^.]+$/, "").replace(/[^\p{L}\p{N} _-]/gu, "_") ||
       "Photo";
-    const ext = ["jpeg", "ultra"].includes(output.type)
-      ? "jpg"
-      : output.type === "pq"
-        ? "heic"
-        : output.type;
+    const ext = ["jpeg", "ultra"].includes(output.type) ? "jpg" : "avif";
     let n = 1,
       name = base + "-edited." + ext;
     while (entries[name]) name = base + "-edited-" + ++n + "." + ext;

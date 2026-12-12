@@ -1,5 +1,5 @@
 class StorageSaverStudio < Formula
-  desc "Native macOS RAW editor and JPEG/HEIC HDR photo lab"
+  desc "Native macOS RAW editor and JPEG/AVIF HDR photo lab"
   homepage "https://github.com/guerrerocarlos/storage-saver-studio"
   head "ssh://git@github.com/guerrerocarlos/storage-saver-studio.git", branch: "main"
 
@@ -7,7 +7,7 @@ class StorageSaverStudio < Formula
   depends_on "pkgconf" => :build
   depends_on macos: :sequoia
   depends_on "jpeg-turbo"
-  depends_on "libheif"
+  depends_on "libavif"
   depends_on "libraw"
 
   resource "libultrahdr" do
@@ -18,20 +18,20 @@ class StorageSaverStudio < Formula
   def install
     resource("libultrahdr").stage(buildpath/".deps/libultrahdr")
     jpeg = Formula["jpeg-turbo"].opt_prefix
-    heif = Formula["libheif"].opt_prefix
+    avif = Formula["libavif"].opt_prefix
     raw = Formula["libraw"].opt_prefix
     ENV["PHOTO_LAB_LIBRAW_PREFIX"] = raw
     ENV["PHOTO_LAB_JPEG_PREFIX"] = jpeg
-    ENV["PHOTO_LAB_HEIF_PREFIX"] = heif
+    ENV["PHOTO_LAB_AVIF_PREFIX"] = avif
     ENV["PHOTO_LAB_HOMEBREW_PREFIX"] = HOMEBREW_PREFIX
     system "cmake", "-S", ".deps/libultrahdr", "-B", ".deps/build",
                     "-DCMAKE_BUILD_TYPE=Release",
-                    "-DCMAKE_PREFIX_PATH=#{jpeg};#{heif}",
+                    "-DCMAKE_PREFIX_PATH=#{jpeg};#{avif}",
                     "-DUHDR_BUILD_DEPS=OFF",
                     "-DUHDR_BUILD_EXAMPLES=OFF",
                     "-DUHDR_BUILD_TESTS=OFF",
                     "-DUHDR_ENABLE_GLES=OFF",
-                    "-DUHDR_ENABLE_HEIF=ON",
+                    "-DUHDR_ENABLE_HEIF=OFF",
                     "-DUHDR_WRITE_ISO=ON",
                     "-DUHDR_WRITE_XMP=ON"
     system "cmake", "--build", ".deps/build", "--parallel", ENV.make_jobs.to_s

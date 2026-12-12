@@ -7,6 +7,7 @@ import {
   matrix,
   development,
   formats,
+  outputType,
   hdrDefaults,
   isHDR,
   special,
@@ -748,7 +749,10 @@ function applyRecipe(data) {
   clean.sectors = e.sectors;
   if (Math.abs(e.exposure) > 5 || e.smooth < 0 || e.sharpen < 0)
     throw Error("Invalid adjustment");
-  const out = data.output;
+  const out = data.output && {
+    ...data.output,
+    type: outputType(data.output.type),
+  };
   if (
     out &&
     Object.hasOwn(formats, out.type) &&
@@ -803,10 +807,13 @@ async function load(files, sample = false) {
     }
     return;
   }
-  files = files.filter((f) =>
-    /\.(jpe?g|png|webp|avif|heic|heif|cr[23]|nef|arw|dng|raf|raw|rw2|pef|orf|srw|nrw|3fr|iiq)$/i.test(
-      f.name,
-    ),
+  files = files.filter(
+    (f) =>
+      isRaw(f) ||
+      f.type.startsWith("image/") ||
+      /\.(jpe?g|png|webp|avif|heic|heif|gif|bmp|tiff?|jxl|jp2|ico|apng|svg|jfif|jpe|jxr|hdr|exr)$/i.test(
+        f.name,
+      ),
   );
   if (!files.length)
     return note("Choose a photo or one Studio web settings file");
@@ -1274,34 +1281,31 @@ function panel() {
         request();
       });
     }
-    if (output.type !== "png")
-      slider(
-        area,
-        "quality",
-        output.quality,
-        1,
-        100,
-        1,
-        (v) => {
-          output.quality = v;
-          request();
-        },
-        false,
-      );
-    if (["jpeg", "heic"].includes(family(output.type)))
-      element(area, "button", "border", "HDR settings…").onclick = () =>
-        showTab("HDR");
+    slider(
+      area,
+      "quality",
+      output.quality,
+      1,
+      100,
+      1,
+      (v) => {
+        output.quality = v;
+        request();
+      },
+      false,
+    );
+    element(area, "button", "border", "HDR settings…").onclick = () =>
+      showTab("HDR");
     setting("Preview compression", encoded, (v) => {
       pinned = false;
       encoded = v;
       request();
     });
-    if (output.type === "jpeg" || special(output.type))
-      setting(
-        "Keep JPEG EXIF and GPS",
-        output.metadata,
-        (v) => (output.metadata = v),
-      );
+    setting(
+      "Keep JPEG EXIF and GPS",
+      output.metadata,
+      (v) => (output.metadata = v),
+    );
     setting(
       "Include web settings in ZIP",
       output.sidecar,
@@ -1315,13 +1319,12 @@ function panel() {
         ? "Select the file preview to encode at preview resolution. Transparent areas become white."
         : "SDR in sRGB. Transparent areas become white. Sizes are estimates.",
     );
-    if (output.type === "jpeg" || special(output.type))
-      element(
-        area,
-        "p",
-        "",
-        "Only JPEG inputs can pass through selected capture details. Disable metadata to remove location data.",
-      );
+    element(
+      area,
+      "p",
+      "",
+      "Only JPEG inputs can pass through selected capture details. Disable metadata to remove location data.",
+    );
     element(
       area,
       "button",
@@ -1434,13 +1437,12 @@ function toolbar() {
     button.classList.toggle("active", selected);
     button.setAttribute("aria-pressed", selected);
   }
-  by("variant").hidden = family(type) !== "heic";
+  by("variant").hidden = family(type) !== "avif";
   by("variant").value = type;
   by("jpegControls").hidden = type !== "jpeg";
   by("chroma").selectedIndex = output.sampling;
   by("optimize").checked = output.optimize;
   by("progressive").checked = output.progressive;
-  by("quality").hidden = type === "png";
   const picker = by("quality");
   if (picker.value !== String(output.quality)) {
     picker.replaceChildren();
@@ -1533,7 +1535,6 @@ function hdrPanel() {
   });
   const slot = element(area.firstChild, "span", "");
   area.firstChild.insertBefore(slot, area.firstChild.querySelector("button"));
-  const supported = ["jpeg", "heic"].includes(family(output.type));
   toggle(slot, "Enable HDR", isHDR(output.type), (on) => {
     output.type = on
       ? family(output.type) === "jpeg"
@@ -1542,18 +1543,15 @@ function hdrPanel() {
       : family(output.type);
     outputChanged();
   });
-  slot.firstChild.disabled = !supported;
   if (!isHDR(output.type)) {
     element(
       area,
       "p",
       "",
-      supported
-        ? "Enable HDR to adjust " +
-            (output.type === "jpeg"
-              ? "Ultra HDR JPEG gain maps."
-              : "10-bit PQ HEIC output.")
-        : "Select JPEG or HEIC in the toolbar to enable HDR.",
+      "Enable HDR to adjust " +
+        (output.type === "jpeg"
+          ? "Ultra HDR JPEG gain maps."
+          : "10-bit PQ AVIF output."),
     );
     return;
   }
@@ -1639,7 +1637,7 @@ function summary() {
   const diff = Math.round((estimate / active.file.size - 1) * 100);
   by("savings").textContent = (diff > 0 ? "+" : "") + diff + "%";
   by("settings").title =
-    frame.width + " × " + frame.height + " · Output settings, WebP and PNG";
+    frame.width + " × " + frame.height + " · Output settings";
 }
 let saving = false,
   editing = false;
@@ -1998,10 +1996,18 @@ async function start() {
         p.edit = { ...defaults(), smoothCurve: false, ...p.edit };
         delete p.edit.influence;
       }
-      outputProfiles = state.outputProfiles || {};
+      outputProfiles = {};
+      for (const profile of Object.values(state.outputProfiles || {})) {
+        if (!Object.hasOwn(formats, profile.type) && profile.type !== "heic")
+          continue;
+        const type = outputType(profile.type);
+        outputProfiles[family(type)] = { ...profile, type };
+      }
       for (const p of photos) sequence = Math.max(sequence, p.source);
       selected = new Set(photos.filter((_, i) => state.selected[i]));
-      Object.assign(output, state.output);
+      Object.assign(output, state.output, {
+        type: outputType(state.output.type),
+      });
       by("scope").value = state.scope;
       by("graph").hidden = state.scope === "None";
       tab = state.tab;

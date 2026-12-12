@@ -1,12 +1,12 @@
 # Storage Saver Studio
 
-Native macOS RAW and JPEG editor, photo compressor and JPEG / HEIC HDR experimentation lab. Ordinary JPEGs can be dropped directly and recompressed without an original RAW. No Luminar required. Restores its last window size and position in the normal desktop Space (first launch maximized) with native window buttons integrated into the top toolbar; pinned live scopes include Histogram, Luma Waveform, RGB Parade and Rec.709 Vectorscope. Use P to pick photos and X to reject them in the carousel. Crop and straighten non-destructively with the Tools controls beside Resolution; hold the Eye button or Space for the original RAW.
+Native macOS photo editor and compressor. Import camera RAW and rendered photos, including JPEG, AVIF, HEIC/HEIF, PNG, TIFF and WebP where ImageIO supports them. Export JPEG, Ultra HDR JPEG, AVIF or 10-bit PQ HDR AVIF. No Luminar required. Restores its last window size and position in the normal desktop Space (first launch maximized) with native window buttons integrated into the top toolbar; pinned live scopes include Histogram, Luma Waveform, RGB Parade and Rec.709 Vectorscope. Use P to pick photos and X to reject them in the carousel. Crop and straighten non-destructively with the Tools controls beside Resolution; hold the Eye button or Space for the original RAW.
 
 **Sharing and metering:** Cmd+C / Cmd+V transfer photo settings as complete native clipboard data and compact JSON containing only changes from neutral defaults; Shift+Cmd+V merges only those changes; `sss-cli --meter RAW [target_fraction] [highlight_ceiling]` reports RAW exposure statistics without exporting. See [RAW brightness and CLI metering](macos-photo-lab/README.md#raw-brightness-and-cli-metering). A pipeline preset containing `"auto_exposure":{"raw":false,"creative":true,"target":0.2,"highlightCeiling":1.5}` meters the already-developed RAW once and applies per-photo creative EV; RAW development options (including Auto brightness) are independent and the receipt records the measured EV. For a mixed RAW/JPEG batch with an SDR output preset, `--preserve-jpeg-sdr` retains JPEG base appearance without generating or preserving HDR gain maps; RAW inputs use the supplied preset.
 
 ## Browser edition
 
-[Storage Saver Studio Web](web/README.md) runs offline in one HTML file. Develop RAW photos, compare edits and export JPEG, Ultra HDR JPEG, 10-bit SDR or PQ HDR HEIC, WebP and PNG. Choose **Session → Remember session** to keep local copies and edits between visits. The web and native apps share C++ color and highlight processing. Each has its own settings format.
+[Storage Saver Studio Web](web/README.md) runs offline in one HTML file. Develop RAW photos, compare edits and export JPEG, Ultra HDR JPEG, 10-bit SDR AVIF or PQ HDR AVIF. Choose **Session → Remember session** to keep local copies and edits between visits. The web and native apps share C++ color and highlight processing. Each has its own settings format.
 
 Both editors use the **Curves / HDR / Edit** toolbar, pinned scopes and a resizable filmstrip. In **Curves → Luminance**, click to add a point, drag immediately to adjust it, or double-click an added point to remove it. The curve bends smoothly through each point, and moving a point leaves the others in place. The Mac app starts with a clean curve and shows only the handles you add. Scroll horizontally over a slider or use Shift with a mouse wheel to adjust its value. Click the active panel again to hide the sidebar. In the browser, the **Save** chevron also opens output settings, local sessions and help.
 
@@ -94,8 +94,10 @@ cd storage-saver-studio
 open "$HOME/Applications/Storage Saver Studio.app"
 ```
 
+Run `./setup.sh` when upgrading from a build with HEIC export. It installs libavif and rebuilds the JPEG HDR library with HEIF disabled. HEIC import uses the platform decoder. Older HEIC output selections migrate to AVIF SDR or PQ HDR.
+
 Rebuild after changing source: `./macos-photo-lab/build.sh`. Quit and reopen the app.
-Setup installs LibRaw, libjpeg-turbo and libheif, builds pinned libultrahdr v2.0.2 with dual ISO/XMP gain-map metadata, then compiles and signs the Swift/C++ app. The app bundles its native libraries and learned profile; no interpreter, virtual environment, helper subprocess, or repository checkout is needed at runtime. Build on the intended macOS version (Homebrew bottles can target newer macOS releases).
+Setup installs LibRaw, libjpeg-turbo and libavif (AV1), builds pinned libultrahdr v2.0.2 with dual ISO/XMP gain-map metadata, then compiles and signs the Swift/C++ app. The app bundles its native libraries and learned profile; no interpreter, virtual environment, helper subprocess, or repository checkout is needed at runtime. Build on the intended macOS version (Homebrew bottles can target newer macOS releases).
 No original photos or private reference images are included.
 
 Storage Saver Studio was formerly Photo Lab (and SS Photo Lab). The bundle identifier remains
@@ -109,7 +111,7 @@ the build does not remove the old app bundle.
 - [Learned profiles](profiles/)
 - [Development handoff](AGENTS.md)
 
-Save (⌘S) writes a photo into the chosen folder and its format-specific settings sidecar (e.g. `IMG_1234.jpg.sss.json`) into the hidden `.sss/` subfolder; subsequent saves reuse the folder and replace that session’s exported pair. A floating top-of-image notice confirms the actual saved destination without resizing the preview. Use ⌘⇧S (Save As) to choose a destination again and save selected photos. The Save dropdown offers Set Save Path (choose a folder without writing files) and Save All (save every carousel photo without changing the selection). Drop the sidecar onto the viewer to reuse the settings, or drop an exported JPEG/HEIC with its matching sidecar to reopen the original source photo and restore its edits. New sidecars include the original local source path.
+Save (⌘S) writes a photo into the chosen folder and its format-specific settings sidecar (e.g. `IMG_1234.jpg.sss.json`) into the hidden `.sss/` subfolder; subsequent saves reuse the folder and replace that session’s exported pair. A floating top-of-image notice confirms the actual saved destination without resizing the preview. Use ⌘⇧S (Save As) to choose a destination again and save selected photos. The Save dropdown offers Set Save Path (choose a folder without writing files) and Save All (save every carousel photo without changing the selection). Drop the sidecar onto the viewer to reuse the settings, or drop an exported JPEG/AVIF with its matching sidecar to reopen the original source photo and restore its edits. New sidecars include the original local source path.
 
 ### Folder defaults
 
@@ -153,15 +155,15 @@ Apply portable sidecars or legacy pipeline presets with `storage-saver-studio-cl
 (Homebrew) or `"$HOME/Applications/Storage Saver Studio.app/Contents/MacOS/storage-saver-studio-cli" --help`
 (source build).
 
-### Apple/ISO auxiliary JPEGs
+### HDR sources and auxiliary images
 
-JPEG imports with calibrated embedded HDR start in HDR output mode; ordinary JPEGs start neutral SDR. The auxiliary-map button beside Eye shows embedded gain, depth/disparity and portrait/semantic mattes when present. It provides brightness, contrast, invert, separate PNG export and an exact original-container copy. For calibrated HDR, the HDR strength control adjusts the rendered export. Non-HDR map edits are standalone; the original portrait container is not modified or reconstructed in compressed exports.
+Calibrated gain-map images and recognized PQ HDR images start in HDR mode. Ordinary rendered photos start with neutral SDR edits. The auxiliary-map button beside Eye shows embedded gain, depth/disparity and portrait/semantic mattes when present. It provides brightness, contrast, invert, separate lossless AVIF export and an exact original JPEG or AVIF copy. For calibrated HDR, the HDR strength control adjusts the rendered export. Non-HDR map edits are standalone; the original portrait container is not modified or reconstructed in compressed exports.
 
 ```sh
 sss-cli --preset settings.json --source photo.jpg --out new-folder --preserve-jpeg
 ```
 
-This opt-in batch policy keeps JPEGs neutral, uses existing calibrated HDR through ImageIO/Core Image (then re-encodes it with native JPEG/HEIC output), and never synthesizes HDR for ordinary SDR JPEGs. If an embedded map exists but cannot be calibrated, the original JPEG container is copied unchanged with receipt `hdr_source: uncalibrated_original_preserved`, even if it exceeds the requested resolution. RAW presets remain unchanged. No originals are deleted or modified.
+This opt-in batch policy keeps JPEGs neutral, uses existing calibrated HDR through ImageIO/Core Image (then re-encodes it with native JPEG/AVIF output), and never synthesizes HDR for ordinary SDR JPEGs. If an embedded map exists but cannot be calibrated, the original JPEG container is copied unchanged with receipt `hdr_source: uncalibrated_original_preserved`, even if it exceeds the requested resolution. RAW presets remain unchanged. No originals are deleted or modified.
 
 ## Experimental native Linux CLI
 
@@ -202,5 +204,5 @@ without a version bump do not trigger releases, except for workflow, packaging o
 when the current version has no tag. Manual workflow dispatch can also retry
 an unpublished version from the corrected main branch without overwriting an
 already published release. Hosted headless CI tests CPU fallback and independently decodes Ultra HDR JPEG with libultrahdr to verify the gain map and reconstructed HDR pixels. It may skip
-hardware-dependent HDR HEIC and window-server tests; run `./test.sh` locally
+window-server tests; run `./test.sh` locally
 for the full GPU and interactive test suite.

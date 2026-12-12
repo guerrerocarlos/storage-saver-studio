@@ -16,7 +16,7 @@ import Foundation
         if args.first=="--meter" {
             guard (2...4).contains(args.count) else{throw invalid("Usage: --meter RAW [target_fraction] [highlight_ceiling]")}
             let url=URL(fileURLWithPath:args[1])
-            guard !NativePipeline.isJPEGSource(url) else{throw invalid("Meter requires a RAW")}
+            guard !PhotoSource.isRendered(url) else{throw invalid("Meter requires a RAW")}
             let target=args.count>=3 ? Double(args[2]) : 0.0325
             guard let target=target,target.isFinite,(0.005...0.25).contains(target) else{throw invalid("Target must be 0.005–0.25")}
             let ceiling=args.count==4 ? Double(args[3]) : 1.2
@@ -60,7 +60,7 @@ import Foundation
             let snapshot=try FolderPhotoDefaults.decode(data)
             let editor=try JSONSerialization.jsonObject(with:JSONEncoder().encode(snapshot))
             let preset=NativePipeline.preset(settings:snapshot.controls.dictionary,advanced:snapshot.advanced.dictionary,
-                baseline:try NativePipeline.loadBaseline(),renderedSource:NativePipeline.isJPEGSource(source))
+                baseline:try NativePipeline.loadBaseline(),renderedSource:PhotoSource.isRendered(source))
             return (preset,editor)
         }
         var recipes:[URL:(preset:[String:Any],editor:Any)]=[:]
@@ -82,9 +82,10 @@ import Foundation
                 let worker=try Worker(quality:.utility,cpuBudget:budget)
                 let recipe=recipes[source]!
                 let preset=recipe.preset
-                let effective=preserveJPEG && NativePipeline.isJPEGSource(source) ? NativePipeline.preserveJPEG(preset,source:source,forceSDR:forceSDR):preset
-                if preserveJPEG && !forceSDR && NativePipeline.isJPEGSource(source) && AuxiliaryImage.hasHDR(source) && AuxiliaryImage.calibratedHDR(source)==nil {return try worker.preserveOriginal(source,preset:effective,folder:folder)}
-                return try worker.export(source,preset:effective,folder:folder,editor:preserveJPEG && NativePipeline.isJPEGSource(source) ? NSNull():recipe.editor)
+                let preserving=preserveJPEG && ["jpg","jpeg"].contains(source.pathExtension.lowercased())
+                let effective=preserving ? NativePipeline.preserveJPEG(preset,source:source,forceSDR:forceSDR):preset
+                if preserving && !forceSDR && AuxiliaryImage.hasHDR(source) && AuxiliaryImage.calibratedHDR(source)==nil {return try worker.preserveOriginal(source,preset:effective,folder:folder)}
+                return try worker.export(source,preset:effective,folder:folder,editor:preserving ? NSNull():recipe.editor)
             }
         }
         for result in results {

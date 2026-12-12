@@ -12,7 +12,7 @@ struct BrowserReviewLink {
               let raw=items.first(where:{$0.name=="raw"})?.value,
               let processed=items.first(where:{$0.name=="processed"})?.value,
               let r=Self.local(raw,extensions:["cr2","cr3","dng","nef","arw","raf","raw"]),
-              let p=Self.local(processed,extensions:["jpg","jpeg"]),r != p else{return nil}
+              let p=Self.local(processed,extensions:["jpg","jpeg","avif","heic","heif","png","tif","tiff","webp"]),r != p else{return nil}
         self.raw=r;self.processed=p
     }
     private static func local(_ path:String,extensions:Set<String>)->URL? {

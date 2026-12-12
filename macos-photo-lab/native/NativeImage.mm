@@ -3,7 +3,7 @@
 #include "../../shared/Pixel.h"
 #include <libraw/libraw.h>
 #include <jpeglib.h>
-#include <libheif/heif.h>
+#include "../../shared/Avif.h"
 #include "ultrahdr_api.h"
 #include <algorithm>
 #include <cmath>
@@ -268,23 +268,6 @@ static std::vector<uint8_t> jpeg(const PLImage *p,NSDictionary *ex,const void *i
     while(c.next_scanline<c.image_height){auto src=p->pixels.data()+size_t(c.next_scanline)*p->w;for(int x=0;x<p->w;x++){row[x*3]=lrintf(clip(src[x].r)*255);row[x*3+1]=lrintf(clip(src[x].g)*255);row[x*3+2]=lrintf(clip(src[x].b)*255);}JSAMPROW ptr=row.data();jpeg_write_scanlines(&c,&ptr,1);}
     jpeg_finish_compress(&c);std::vector<uint8_t> out(buffer,buffer+n);jpeg_destroy_compress(&c);free(buffer);return out;
 }
-static void checkHeif(heif_error e){if(e.code!=heif_error_Ok)throw std::runtime_error(e.message);}
-static heif_error heifWrite(heif_context*,const void *data,size_t n,void *user){auto &v=*(std::vector<uint8_t>*)user;auto p=(const uint8_t*)data;v.insert(v.end(),p,p+n);return {heif_error_Ok,heif_suberror_Unspecified,"OK"};}
-static std::vector<uint8_t> heif(const PLImage *p,NSDictionary *ex,const void *icc,size_t iccN,const void *meta,size_t metaN){
-    std::unique_ptr<heif_context,decltype(&heif_context_free)> c(heif_context_alloc(),heif_context_free);heif_encoder *e=nullptr;checkHeif(heif_context_get_encoder_for_format(c.get(),heif_compression_HEVC,&e));std::unique_ptr<heif_encoder,decltype(&heif_encoder_release)> enc(e,heif_encoder_release);
-    checkHeif(heif_encoder_set_lossy_quality(e,num(ex,@"heic_quality",40)));checkHeif(heif_encoder_set_lossless(e,num(ex,@"heic_lossless")));for(NSString *k in @[@"preset",@"tune",@"chroma"]){NSString *v=str(ex,[@"heic_" stringByAppendingString:k],[k isEqual:@"preset"]?@"fast":([k isEqual:@"tune"]?@"ssim":@"420"));checkHeif(heif_encoder_set_parameter_string(e,k.UTF8String,v.UTF8String));}
-    auto workers=std::to_string(cpuThreads());
-    checkHeif(heif_encoder_set_parameter(e,"x265:pools",workers.c_str()));
-    // Each still image is a single frame; use worker-pool/wavefront parallelism.
-    checkHeif(heif_encoder_set_parameter(e,"x265:frame-threads","1"));
-    if(ex[@"heic_tu_depth"])checkHeif(heif_encoder_set_parameter_integer(e,"tu-intra-depth",num(ex,@"heic_tu_depth")));
-    if(ex[@"heic_complexity"])checkHeif(heif_encoder_set_parameter_integer(e,"complexity",num(ex,@"heic_complexity")));
-    int depth=num(ex,@"heic_bit_depth",10);if(depth!=8&&depth!=10)throw std::runtime_error("Invalid HEIC depth");heif_image *im=nullptr;checkHeif(heif_image_create(p->w,p->h,heif_colorspace_RGB,depth==8?heif_chroma_interleaved_RGB:heif_chroma_interleaved_RRGGBB_LE,&im));std::unique_ptr<heif_image,decltype(&heif_image_release)> img(im,heif_image_release);checkHeif(heif_image_add_plane(im,heif_channel_interleaved,p->w,p->h,depth));int stride=0;uint8_t *plane=heif_image_get_plane(im,heif_channel_interleaved,&stride);rows(p->h,^(int y){for(int x=0;x<p->w;x++){auto v=p->pixels[size_t(y)*p->w+x];if(depth==8){auto a=plane+y*stride+x*3;a[0]=lrintf(v.r*255);a[1]=lrintf(v.g*255);a[2]=lrintf(v.b*255);}else{auto a=(uint16_t*)(plane+y*stride)+x*3;a[0]=lrintf(v.r*1023);a[1]=lrintf(v.g*1023);a[2]=lrintf(v.b*1023);}}});
-    if(icc&&iccN)checkHeif(heif_image_set_raw_color_profile(im,"prof",icc,iccN));auto nclx=heif_nclx_color_profile_alloc();nclx->color_primaries=heif_color_primaries_ITU_R_BT_709_5;nclx->transfer_characteristics=heif_transfer_characteristic_IEC_61966_2_1;nclx->matrix_coefficients=heif_matrix_coefficients_ITU_R_BT_709_5;nclx->full_range_flag=1;auto ne=heif_image_set_nclx_color_profile(im,nclx);heif_nclx_color_profile_free(nclx);checkHeif(ne);
-    heif_image_handle *handle=nullptr;checkHeif(heif_context_encode_image(c.get(),im,e,nullptr,&handle));std::unique_ptr<heif_image_handle,decltype(&heif_image_handle_release)> hh(handle,heif_image_handle_release);
-    if(meta&&metaN>6)checkHeif(heif_context_add_exif_metadata(c.get(),handle,(const char*)meta+6,(int)metaN-6));
-    std::vector<uint8_t> result;heif_writer w{1,heifWrite};checkHeif(heif_context_write(c.get(),&w,&result));return result;
-}
 static void checkHDR(uhdr_error_info_t e){if(e.error_code!=UHDR_CODEC_OK)throw std::runtime_error(e.has_detail?e.detail:"Ultra HDR encode error");}
 static void renderHDRPixels(const PLImage *raw,const PLImage *p,NSDictionary *preset,const PLImage *sourceHDR,PixelStorage<uint8_t>& sdr,PixelStorage<__fp16>& hdr){
     auto h=dict(preset,@"hdr_options");float cap=num(h,@"headroom",4),scale=num(h,@"scene_scale",4),threshold=num(h,@"threshold",.65),transition=num(h,@"transition",.35),strength=num(preset,@"hdr_strength",1);
@@ -327,18 +310,86 @@ static std::vector<uint8_t> hdr(const PLImage *raw,const PLImage *p,NSDictionary
     if(h[@"min_content_boost"]||h[@"max_content_boost"])checkHDR(uhdr_enc_set_min_max_content_boost(e,num(h,@"min_content_boost",FLT_MIN),num(h,@"max_content_boost",FLT_MAX)));
     checkHDR(uhdr_encode(e));auto result=uhdr_get_encoded_stream(e);if(!result||!is_uhdr_image(result->data,(int)result->data_sz))throw std::runtime_error("Encoded JPEG has no Ultra HDR gain map");auto d=(uint8_t*)result->data;return {d,d+result->data_sz};
 }
-extern "C" PLBytes pl_encode(const PLImage *raw,const PLImage *styled,const char *preset,const char *format,const void *icc,size_t iccN,const void *meta,size_t metaN){
-    @autoreleasepool{try{auto p=json(preset);auto ex=dict(p,@"export_options");std::string f(format);std::vector<uint8_t> data;if(f=="heic_sdr")data=heif(styled,ex,icc,iccN,meta,metaN);else{data=jpeg(styled,ex,icc,iccN,meta,metaN);if(f!="jpeg_sdr")data=hdr(raw,styled,p,data);}return bytes(data.data(),data.size());}catch(const std::exception&e){lastError=e.what();return {};}}
+static std::vector<uint8_t> encodeAVIF(const PLImage *raw,const PLImage *image,NSDictionary *preset,
+                                       bool pq,const PLImage *sourceHDR,const void *meta,size_t metaN) {
+    auto ex=dict(preset,@"export_options");
+    studio::AvifOptions opt;
+    opt.hdr=pq;
+    opt.depth=pq ? 10 : num(ex,@"avif_bit_depth",10);
+    opt.lossless=!pq && num(ex,@"avif_lossless");
+    opt.quality=num(ex,@"avif_quality",40);
+    opt.speed=num(ex,@"avif_speed",8);
+    opt.threads=cpuThreads();
+    auto sampling=str(ex,@"avif_chroma",@"420");
+    if ([sampling isEqual:@"444"]) opt.chroma=AVIF_PIXEL_FORMAT_YUV444;
+    else if ([sampling isEqual:@"422"]) opt.chroma=AVIF_PIXEL_FORMAT_YUV422;
+    else if (![sampling isEqual:@"420"]) throw std::runtime_error("Invalid AVIF chroma sampling");
+    std::vector<uint8_t> result;
+    auto status=studio::encodeAvif(image->w,image->h,opt,meta,metaN,result,[&](uint8_t *data,size_t stride){
+        const __fp16 *linear=nullptr;
+        std::unique_ptr<PixelStorage<__fp16>> expanded;
+        if (pq) {
+            // Encode the actual edited linear HDR rendition directly into AV1.
+            PixelStorage<uint8_t> sdr(image->pixels.size()*4);
+            expanded=std::make_unique<PixelStorage<__fp16>>(image->pixels.size()*4);
+            renderHDRPixels(raw,image,preset,sourceHDR,sdr,*expanded);
+            linear=expanded->data();
+        }
+        int depth=opt.depth;
+        rows(image->h,^(int y){
+            auto row=data+y*stride;
+            for (int x=0;x<image->w;x++) {
+                size_t i=size_t(y)*image->w+x;
+                RGB pixel=image->pixels[i];
+                float channels[]={pixel.r,pixel.g,pixel.b};
+                for(int c=0;c<3;c++) {
+                    float v=linear ? studio::pq(linear[4*i+c]) : clip(channels[c]);
+                    if(depth==8) row[3*x+c]=lrintf(v*255);
+                    else reinterpret_cast<uint16_t*>(row)[3*x+c]=lrintf(v*1023);
+                }
+            }
+        });
+    });
+    if(status!=AVIF_RESULT_OK) throw std::runtime_error(avifResultToString(status));
+    return result;
 }
-extern "C" PLBytes pl_encode_preserved_hdr(const PLImage *raw,const PLImage *styled,const PLImage *originalHDR,const char *preset,const char *format,const void *icc,size_t iccN,const void *meta,size_t metaN){
+
+// Preserve each adjusted 8-bit map value without a lossy photo round trip.
+extern "C" PLBytes pl_encode_map_avif(const unsigned char *gray,int width,int height){
+    try {
+        studio::AvifOptions opt;
+        opt.depth=8;opt.lossless=true;opt.threads=cpuThreads();
+        std::vector<uint8_t> result;
+        auto status=studio::encodeAvif(width,height,opt,nullptr,0,result,[&](uint8_t *data,size_t stride){
+            for(int y=0;y<height;y++) {
+                auto row=data+stride*y;
+                for(int x=0;x<width;x++) row[3*x]=row[3*x+1]=row[3*x+2]=gray[size_t(y)*width+x];
+            }
+        });
+        if(status!=AVIF_RESULT_OK) throw std::runtime_error(avifResultToString(status));
+        return bytes(result.data(),result.size());
+    } catch(const std::exception &e){lastError=e.what();return {};}
+}
+static PLBytes encodeImage(const PLImage *raw,const PLImage *styled,const PLImage *sourceHDR,const char *preset,
+                           const char *format,const void *icc,size_t iccN,const void *meta,size_t metaN) {
     @autoreleasepool{try{
-        if(!originalHDR)throw std::runtime_error("Missing genuine HDR source");
-        auto p=json(preset);auto ex=dict(p,@"export_options");std::string f(format);
-        if(f=="jpeg_sdr"||f=="heic_sdr")return pl_encode(raw,styled,preset,format,icc,iccN,meta,metaN);
-        auto base=jpeg(styled,ex,icc,iccN,meta,metaN);
-        auto data=hdr(raw,styled,p,base,originalHDR);
+        auto p=json(preset);
+        std::string f(format);
+        std::vector<uint8_t> data;
+        if(f=="avif_sdr" || f=="avif_pq") data=encodeAVIF(raw,styled,p,f=="avif_pq",sourceHDR,meta,metaN);
+        else if(f=="jpeg_sdr" || f=="jpeg_hdr") {
+            data=jpeg(styled,dict(p,@"export_options"),icc,iccN,meta,metaN);
+            if(f=="jpeg_hdr") data=hdr(raw,styled,p,data,sourceHDR);
+        } else throw std::runtime_error("Invalid output format");
         return bytes(data.data(),data.size());
     }catch(const std::exception&e){lastError=e.what();return {};}}
+}
+extern "C" PLBytes pl_encode(const PLImage *raw,const PLImage *styled,const char *preset,const char *format,const void *icc,size_t iccN,const void *meta,size_t metaN){
+    return encodeImage(raw,styled,nullptr,preset,format,icc,iccN,meta,metaN);
+}
+extern "C" PLBytes pl_encode_preserved_hdr(const PLImage *raw,const PLImage *styled,const PLImage *originalHDR,const char *preset,const char *format,const void *icc,size_t iccN,const void *meta,size_t metaN){
+    if(!originalHDR){lastError="Missing genuine HDR source";return {};}
+    return encodeImage(raw,styled,originalHDR,preset,format,icc,iccN,meta,metaN);
 }
 extern "C" PLImage *pl_test_image(int w,int h){try{auto p=new PLImage(w,h);for(int y=0;y<h;y++)for(int x=0;x<w;x++){float v=float(x)/(w-1);p->pixels[size_t(y)*w+x]={v,v*.95f,v*.8f};}return p;}catch(...){return nullptr;}}
 

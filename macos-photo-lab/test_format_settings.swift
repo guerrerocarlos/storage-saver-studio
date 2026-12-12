@@ -34,42 +34,51 @@ import Foundation
         print("Isolated slider drafts, exact final property commit and hue sector identity verified")
         var a=AdvancedSettings.defaults
         a.jpegQuality=70;a.longEdge=7680;a.headroom=5;a.jpegProgressive=true
-        let heicStrength=a.switchFamily("HEIC",hdrStrength:1.3)
-        precondition(a.outputSelection=="heic_adaptive" && a.heicQuality==40 && a.longEdge==3840 && heicStrength==1)
-        a.outputFormat="heic_pq";a.heicQuality=20;a.heicPreset="ultrafast";a.longEdge=1920;a.headroom=2
+        let avifStrength=a.switchFamily("AVIF",hdrStrength:1.3)
+        precondition(a.outputSelection=="avif_pq" && a.avifQuality==40 && a.longEdge==3840 && avifStrength==1)
+        a.outputFormat="avif_pq";a.avifQuality=20;a.avifSpeed=10;a.longEdge=1920;a.headroom=2
         let jpgStrength=a.switchFamily("JPEG",hdrStrength:0.8)
         precondition(a.outputSelection=="jpeg_hdr" && a.jpegQuality==70 && a.longEdge==7680 && a.headroom==5 && a.jpegProgressive==true && jpgStrength==1.3)
         a.syncFavorites(hdrStrength:jpgStrength)
         var restored=try JSONDecoder().decode(AdvancedSettings.self,from:JSONEncoder().encode(a))
-        let strength=restored.switchFamily("HEIC",hdrStrength:jpgStrength)
-        precondition(restored.outputSelection=="heic_pq" && restored.heicQuality==20 && restored.heicPreset=="ultrafast" && restored.longEdge==1920 && restored.headroom==2 && strength==0.8)
+        let strength=restored.switchFamily("AVIF",hdrStrength:jpgStrength)
+        precondition(restored.outputSelection=="avif_pq" && restored.avifQuality==20 && restored.avifSpeed==10 && restored.longEdge==1920 && restored.headroom==2 && strength==0.8)
 
+        let saved=String(decoding:try JSONEncoder().encode(restored),as:UTF8.self)
+        let old=saved.replacingOccurrences(of:"avif_pq",with:"heic_adaptive")
+            .replacingOccurrences(of:"avif",with:"heic").replacingOccurrences(of:"AVIF",with:"HEIC")
+        var migrated=try JSONDecoder().decode(AdvancedSettings.self,from:Data(old.utf8))
+        migrated.syncFavorites()
+        precondition(migrated.outputSelection=="avif_pq" && migrated.avifQuality==20)
+        precondition(migrated.formatFavorites?["HEIC"]==nil && migrated.formatFavorites?["JPEG"]?.jpegQuality==70)
+        let savedAgain=String(decoding:try JSONEncoder().encode(migrated),as:UTF8.self)
+        precondition(!savedAgain.lowercased().contains("heic"))
         var modes=AdvancedSettings.defaults
-        _=modes.switchFamily("HEIC",hdrStrength:1)
-        precondition(modes.heicFormatChoice == .adaptive)
-        modes.heicFormatChoice = .sdr8
-        precondition(modes.outputSelection=="heic_sdr" && modes.heicBitDepth==8 && !modes.outputIsHDR)
-        modes.heicFormatChoice = .pq
-        precondition(modes.outputSelection=="heic_pq" && modes.outputIsHDR && modes.heicBitDepth==8)
-        modes.heicFormatChoice = .sdr10
-        precondition(modes.outputSelection=="heic_sdr" && modes.heicBitDepth==10)
-        modes.heicFormatChoice = .adaptive
+        _=modes.switchFamily("AVIF",hdrStrength:1)
+        precondition(modes.avifFormatChoice == .pq)
+        modes.avifFormatChoice = .sdr8
+        precondition(modes.outputSelection=="avif_sdr" && modes.avifBitDepth==8 && !modes.outputIsHDR)
+        modes.avifFormatChoice = .pq
+        precondition(modes.outputSelection=="avif_pq" && modes.outputIsHDR && modes.avifBitDepth==8)
+        modes.avifFormatChoice = .sdr10
+        precondition(modes.outputSelection=="avif_sdr" && modes.avifBitDepth==10)
+        modes.avifFormatChoice = .pq
         _=modes.switchFamily("JPEG",hdrStrength:1)
-        _=modes.switchFamily("HEIC",hdrStrength:1)
-        precondition(modes.heicFormatChoice == .adaptive && modes.heicBitDepth==10)
+        _=modes.switchFamily("AVIF",hdrStrength:1)
+        precondition(modes.avifFormatChoice == .pq && modes.avifBitDepth==10)
 
         // Legacy A/B slots can be in either order. Current live configuration wins.
         var legacy=AdvancedSettings()
         var jpg=AdvancedSettings();jpg.outputFormat="jpeg_sdr";jpg.jpegQuality=80
-        var heic=AdvancedSettings();heic.outputFormat="heic_sdr";heic.heicQuality=30
-        legacy.outputFavorites=[OutputFavorite(heic),OutputFavorite(jpg)]
-        legacy.outputSlot=0;legacy.outputFormat="heic_sdr";legacy.heicQuality=50
+        var avif=AdvancedSettings();avif.outputFormat="avif_sdr";avif.avifQuality=30
+        legacy.outputFavorites=[OutputFavorite(avif),OutputFavorite(jpg)]
+        legacy.outputSlot=0;legacy.outputFormat="avif_sdr";legacy.avifQuality=50
         legacy.syncFavorites(hdrStrength:1)
         precondition(legacy.outputFavorites==nil && legacy.outputSlot==nil)
         _=legacy.switchFamily("JPEG",hdrStrength:1)
         precondition(legacy.outputSelection=="jpeg_sdr" && legacy.jpegQuality==80)
-        _=legacy.switchFamily("HEIC",hdrStrength:1)
-        precondition(legacy.outputSelection=="heic_sdr" && legacy.heicQuality==50)
+        _=legacy.switchFamily("AVIF",hdrStrength:1)
+        precondition(legacy.outputSelection=="avif_sdr" && legacy.avifQuality==50)
         let neutral=AdvancedSettings.defaults
         var outputOnly=neutral;outputOnly.jpegQuality=70;outputOnly.headroom=3
         precondition(outputOnly.editMatches(neutral) && outputOnly.curvesMatch(neutral))
@@ -156,16 +165,16 @@ import Foundation
         var destination=before;destination.smooth=0.5;destination.hueSaturation[4]=0.9
         destination.applyChanges(from:before,to:after,hdrStrength:1)
         precondition(destination.sharpen==0.8 && destination.smooth==0.5 && destination.hueSaturation[2]==0.4 && destination.hueSaturation[4]==0.9 && destination.jpegQuality==90)
-        before=after;_=after.switchFamily("HEIC",hdrStrength:1);after.heicQuality=70
+        before=after;_=after.switchFamily("AVIF",hdrStrength:1);after.avifQuality=70
         destination.applyChanges(from:before,to:after,hdrStrength:1)
-        precondition(destination.outputFamily=="HEIC" && destination.heicQuality==70 && destination.smooth==0.5)
+        precondition(destination.outputFamily=="AVIF" && destination.avifQuality==70 && destination.smooth==0.5)
         var cropSettings=AdvancedSettings.defaults
         var crop=CropSettings();crop.setRect(CGRect(x:0.1,y:0.2,width:0.7,height:0.6));crop.angle=8
         cropSettings.crop=crop
         let cropRoundTrip=try JSONDecoder().decode(AdvancedSettings.self,from:JSONEncoder().encode(cropSettings))
         precondition(cropRoundTrip.cropSelection==crop && cropRoundTrip.hasEditAdjustments(Controls()))
         precondition(cropSettings.dictionary["crop"] != nil && AdvancedSettings.defaults.dictionary["crop"]==nil)
-        _=cropSettings.switchFamily("HEIC",hdrStrength:1)
+        _=cropSettings.switchFamily("AVIF",hdrStrength:1)
         precondition(cropSettings.cropSelection==crop,"Changing format must preserve image geometry")
         var target=AdvancedSettings.defaults
         target.applyChanges(from:.defaults,to:cropSettings,hdrStrength:1)

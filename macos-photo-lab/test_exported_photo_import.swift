@@ -12,12 +12,18 @@ import Foundation
         let raw=a.appendingPathComponent("photo.CR3"),other=b.appendingPathComponent("photo.CR3")
         try Data([1]).write(to:raw);try Data([2]).write(to:other)
         let ordinary=dir.appendingPathComponent("ordinary.JPG")
-        precondition(ExportedPhotoImport.isJPEGSource(ordinary) && ExportedPhotoImport.matchingSidecar(for:ordinary)==nil)
-        let image=dir.appendingPathComponent("photo-20261208-123456.HEIC")
+        precondition(PhotoSource.isRendered(ordinary) && ExportedPhotoImport.matchingSidecar(for:ordinary)==nil)
+        for ext in ["HEIC","heif","avif","PNG","tiff","webp","bmp","gif"] {
+            precondition(PhotoSource.isRendered(dir.appendingPathComponent("photo."+ext)))
+        }
+        for ext in ["dng","cr3","arw","raf","nef"] {
+            precondition(!PhotoSource.isRendered(dir.appendingPathComponent("photo."+ext)))
+        }
+        let image=dir.appendingPathComponent("photo-20261208-123456.AVIF")
         let sidecar=ExportedPhotoImport.sidecarURL(for:image)
         precondition(sidecar.deletingLastPathComponent().lastPathComponent==".sss")
         try fm.createDirectory(at:sidecar.deletingLastPathComponent(),withIntermediateDirectories:false)
-        precondition(sidecar.lastPathComponent=="photo-20261208-123456.HEIC.sss.json")
+        precondition(sidecar.lastPathComponent=="photo-20261208-123456.AVIF.sss.json")
         precondition(ExportedPhotoImport.isExport(image))
         var controls=Controls();controls.exposure=0.5
         let settings=UnsavedSettings(controls:controls,advanced:.defaults,editTouched:true,curvesTouched:false)
@@ -77,7 +83,7 @@ import Foundation
         json.removeValue(forKey:"virtual_copy")
         let unrelated=image.deletingLastPathComponent().appendingPathComponent("unrelated.JPG")
         let unrelatedLegacy=sidecar.deletingLastPathComponent().appendingPathComponent("unrelated.photolab.json")
-        json["output_file"]="unrelated.heic";try write(to:unrelatedLegacy)
+        json["output_file"]="unrelated.avif";try write(to:unrelatedLegacy)
         precondition(ExportedPhotoImport.matchingSidecar(for:unrelated)==nil)
         json.removeValue(forKey:"output_file")
         let ordinarySource=a.appendingPathComponent("ordinary.JPG")
