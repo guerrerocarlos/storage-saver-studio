@@ -66,7 +66,14 @@ brew install guerrerocarlos/storage-saver-studio/storage-saver-studio guerreroca
 storage-saver-studio
 ```
 
-The cask installs the formula and creates a shortcut in **Finder → Home → Applications** (`~/Applications`). If you already have a standalone copy, look for **Storage Saver Studio (Homebrew)**. Neither name is overwritten. The link points through Homebrew’s stable `opt` directory and follows upgrades. The shortcut cask requires current Homebrew. Run `brew update` first if your installation is out of date.
+The cask installs the formula and creates a shortcut in **Finder → Go → Applications** (`/Applications`, Shift–Command–A) by default. Homebrew honors `--appdir`. If another copy is already in that folder, look for **Storage Saver Studio (Homebrew)**. Neither name is overwritten. The link points through Homebrew’s stable `opt` directory and follows upgrades. The shortcut cask requires current Homebrew. Run `brew update` first if your installation is out of date.
+
+To move a shortcut installed by an earlier cask from `~/Applications` to `/Applications`, run these commands once. This reinstalls only the shortcut and preserves separately installed apps.
+
+```sh
+brew update
+brew reinstall --cask guerrerocarlos/storage-saver-studio/storage-saver-studio-app
+```
 
 The formula verifies the prebuilt Apple Silicon release from GitHub Releases. It uses a Homebrew bottle when available and the same bundled app in a compressed archive otherwise. No source build, GitHub account or SSH key is needed. Homebrew applies and verifies a local ad hoc signature after installation. This is not Apple Developer ID signing or notarization. Keep Gatekeeper enabled. If macOS asks for approval, follow [Apple’s instructions](https://support.apple.com/en-us/102445) only after verifying that you trust the release.
 

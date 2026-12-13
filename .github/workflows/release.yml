@@ -270,9 +270,13 @@ jobs:
           brew postinstall "$FORMULA"
           brew test "$FORMULA"
           brew install --cask "$FORMULA-app"
-          test -x "$HOME/Applications/Storage Saver Studio.app/Contents/MacOS/StorageSaverStudio"
+          icon="/Applications/Storage Saver Studio.app"
+          test -L "$icon"
+          test "$icon" -ef "$(brew --prefix)/opt/storage-saver-studio/Storage Saver Studio.app"
+          test -x "$icon/Contents/MacOS/StorageSaverStudio"
+          test -s "$icon/Contents/Resources/AppIcon.icns"
           brew uninstall --cask "$FORMULA-app"
-          test ! -L "$HOME/Applications/Storage Saver Studio.app"
+          test ! -L "$icon"
       - name: Publish the bottle and update the tap
         if: steps.prepare.outputs.build == 'true'
         env:

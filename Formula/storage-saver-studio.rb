@@ -56,7 +56,7 @@ class StorageSaverStudio < Formula
 
   def caveats
     <<~EOS
-      Run storage-saver-studio to open Studio. For a shortcut in ~/Applications, install
+      Run storage-saver-studio to open Studio. For a shortcut in /Applications, install
         brew install --cask guerrerocarlos/storage-saver-studio/storage-saver-studio-app
     EOS
   end

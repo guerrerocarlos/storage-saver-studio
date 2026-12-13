@@ -181,7 +181,7 @@ export async function testDesktop(browser) {
             fits: true,
           });
         }
-        assert((await page.innerText("#brewHelp")).includes("~/Applications"));
+        assert.equal(await page.textContent("#brewHelp code"), "/Applications");
         assert((await page.innerText("#brewHelp")).includes("Gatekeeper"));
         await page.evaluate(() => {
           navigator.clipboard.writeText = async (s) => {
