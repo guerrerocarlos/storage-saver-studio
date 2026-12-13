@@ -290,8 +290,9 @@
       </p>
       <h3>Install and launch</h3>
       <p>
-        Quit Studio and paste these three commands into Terminal. Homebrew may
-        ask twice for trust. Review the
+        Quit Studio and paste these three commands into Terminal. The first line
+        sets the Studio tap to HTTPS. Skip it to keep an existing SSH or mirror
+        URL. If Homebrew asks for trust, review the
         <a
           href="https://github.com/guerrerocarlos/storage-saver-studio/blob/main/Formula/storage-saver-studio.rb"
           target="_blank"
@@ -308,7 +309,7 @@
         before approving.
       </p>
       <pre id="brewCommands" tabindex="0" aria-label="Homebrew commands">
-brew tap guerrerocarlos/storage-saver-studio https://github.com/guerrerocarlos/storage-saver-studio.git
+brew tap --custom-remote guerrerocarlos/storage-saver-studio https://github.com/guerrerocarlos/storage-saver-studio.git
 brew install guerrerocarlos/storage-saver-studio/storage-saver-studio guerrerocarlos/storage-saver-studio/storage-saver-studio-app
 storage-saver-studio</pre>
       <button id="copyBrew">Copy commands</button>

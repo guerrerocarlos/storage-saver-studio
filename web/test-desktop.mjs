@@ -154,7 +154,7 @@ export async function testDesktop(browser) {
         const tap = "guerrerocarlos/storage-saver-studio";
         const formula = `${tap}/storage-saver-studio`;
         assert.deepEqual(commands.split("\n"), [
-          `brew tap ${tap} https://github.com/${tap}.git`,
+          `brew tap --custom-remote ${tap} https://github.com/${tap}.git`,
           `brew install ${formula} ${formula}-app`,
           "storage-saver-studio",
         ]);
