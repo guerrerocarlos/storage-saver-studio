@@ -58,13 +58,13 @@ Without authenticated GitHub CLI access, automatic checks are unavailable.
 
 ## Install with Homebrew (macOS 15+)
 
-On an Apple Silicon Mac with macOS 15 or later, choose **Install for Apple Silicon** on the [web editor](https://carlosguerrero.com/app/storage-saver-studio). Install [Homebrew](https://brew.sh) first. Quit Studio and paste these three commands into Terminal. The first line sets the Studio tap to the public HTTPS URL. Skip it to keep an existing SSH or mirror URL. Homebrew may ask twice for trust. Review the [formula](Formula/storage-saver-studio.rb) and [shortcut cask](Casks/storage-saver-studio-app.rb) before approving.
+On an Apple Silicon Mac with macOS 15 or later, choose **Install for Apple Silicon** on the [web editor](https://carlosguerrero.com/app/storage-saver-studio). Install [Homebrew](https://brew.sh) first. Quit Studio and paste this command into Terminal. Homebrew adds the [shared tap](https://github.com/guerrerocarlos/homebrew-tap) automatically. Homebrew may ask twice for trust. Review the [formula](https://github.com/guerrerocarlos/homebrew-tap/blob/main/Formula/storage-saver-studio.rb) and [shortcut cask](https://github.com/guerrerocarlos/homebrew-tap/blob/main/Casks/storage-saver-studio-app.rb) before approving.
 
 ```sh
-brew tap --custom-remote guerrerocarlos/storage-saver-studio https://github.com/guerrerocarlos/storage-saver-studio.git
-brew install guerrerocarlos/storage-saver-studio/storage-saver-studio guerrerocarlos/storage-saver-studio/storage-saver-studio-app
-storage-saver-studio
+brew install guerrerocarlos/tap/storage-saver-studio guerrerocarlos/tap/storage-saver-studio-app
 ```
+
+If you used the previous app-specific tap, follow the [one-time migration instructions](https://github.com/guerrerocarlos/homebrew-tap#moving-from-an-older-tap) before upgrading.
 
 The cask installs the formula and creates a shortcut in **Finder → Go → Applications** (`/Applications`, Shift–Command–A) by default. Homebrew honors `--appdir`. If another copy is already in that folder, look for **Storage Saver Studio (Homebrew)**. Neither name is overwritten. The link points through Homebrew’s stable `opt` directory and follows upgrades. The shortcut cask requires current Homebrew. Run `brew update` first if your installation is out of date.
 
@@ -72,26 +72,26 @@ To move a shortcut installed by an earlier cask from `~/Applications` to `/Appli
 
 ```sh
 brew update
-brew reinstall --cask guerrerocarlos/storage-saver-studio/storage-saver-studio-app
+brew reinstall --cask guerrerocarlos/tap/storage-saver-studio-app
 ```
 
 The formula verifies the prebuilt Apple Silicon release from GitHub Releases. It uses a Homebrew bottle when available and the same bundled app in a compressed archive otherwise. No source build, GitHub account or SSH key is needed. Homebrew applies and verifies a local ad hoc signature after installation. This is not Apple Developer ID signing or notarization. Keep Gatekeeper enabled. If macOS asks for approval, follow [Apple’s instructions](https://support.apple.com/en-us/102445) only after verifying that you trust the release.
 
-For an existing formula-only install, including the old HEAD-only package, quit Studio, run the update commands and then install the shortcut cask above. For development, `brew install --HEAD guerrerocarlos/storage-saver-studio/storage-saver-studio` builds the latest source with the Xcode Command Line Tools.
+For an existing formula-only install, including the old HEAD-only package, quit Studio, run the update commands and then install the shortcut cask above. For development, `brew install --HEAD guerrerocarlos/tap/storage-saver-studio` builds the latest source with the Xcode Command Line Tools.
 
 ### Update
 
 ```sh
 brew update
-brew upgrade guerrerocarlos/storage-saver-studio/storage-saver-studio
-brew upgrade --cask guerrerocarlos/storage-saver-studio/storage-saver-studio-app
+brew upgrade guerrerocarlos/tap/storage-saver-studio
+brew upgrade --cask guerrerocarlos/tap/storage-saver-studio-app
 ```
 
 ### Uninstall
 
 ```sh
-brew uninstall --cask guerrerocarlos/storage-saver-studio/storage-saver-studio-app
-brew uninstall guerrerocarlos/storage-saver-studio/storage-saver-studio
+brew uninstall --cask guerrerocarlos/tap/storage-saver-studio-app
+brew uninstall guerrerocarlos/tap/storage-saver-studio
 ```
 
 Uninstalling does not delete your photos or saved settings. Quit any existing

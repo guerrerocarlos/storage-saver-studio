@@ -222,7 +222,7 @@ jobs:
       HOMEBREW_NO_INSTALL_CLEANUP: 1
       VERSION: ${{ needs.version.outputs.version }}
       TAG: ${{ needs.version.outputs.tag }}
-      FORMULA: guerrerocarlos/storage-saver-studio/storage-saver-studio
+      FORMULA: guerrerocarlos/tap/storage-saver-studio
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
@@ -235,8 +235,9 @@ jobs:
           set -euo pipefail
           test "$(cat VERSION)" = "$VERSION"
           test "$(gh release view --json tagName -q .tagName)" = "$TAG"
-          if grep -Fq "releases/download/$TAG\"" Formula/storage-saver-studio.rb; then
-            echo "Already pinned $TAG"
+          bottle="storage-saver-studio-$VERSION.arm64_sequoia.bottle.tar.gz"
+          if gh release view "$TAG" --json assets --jq '.assets[].name' | grep -Fxq "$bottle"; then
+            echo "Already published $TAG bottle"
             exit 0
           fi
           mkdir dist
@@ -245,7 +246,8 @@ jobs:
           if [[ "$VERSION" = 1.2.0 ]]; then
             gh release download "$TAG" -p "$archive.sha256" -D dist
           fi
-          python3 scripts/pin-homebrew.py dist
+          brew tap guerrerocarlos/tap
+          python3 scripts/pin-homebrew.py dist "$(brew --repo guerrerocarlos/tap)"
           echo "build=true" >> "$GITHUB_OUTPUT"
       - name: Build and test the relocatable Apple Silicon bottle
         if: steps.prepare.outputs.build == 'true'
@@ -253,10 +255,6 @@ jobs:
           set -euo pipefail
           test "$(uname -m)" = arm64
           test "$(sw_vers -productVersion | cut -d. -f1)" = 15
-          brew tap guerrerocarlos/storage-saver-studio "https://github.com/$GITHUB_REPOSITORY.git"
-          tap="$(brew --repo guerrerocarlos/storage-saver-studio)"
-          cp Formula/storage-saver-studio.rb "$tap/Formula/"
-          cp Casks/storage-saver-studio-app.rb "$tap/Casks/"
           if brew help trust >/dev/null 2>&1; then
             brew trust --formula "$FORMULA"
             brew trust --cask "$FORMULA-app"
@@ -277,7 +275,7 @@ jobs:
           test -s "$icon/Contents/Resources/AppIcon.icns"
           brew uninstall --cask "$FORMULA-app"
           test ! -L "$icon"
-      - name: Publish the bottle and update the tap
+      - name: Publish the bottle for the shared tap
         if: steps.prepare.outputs.build == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
@@ -289,8 +287,3 @@ jobs:
           else
             gh release upload "$TAG" "dist/$bottle"
           fi
-          python3 scripts/pin-homebrew.py dist --bottle
-          git config user.name 'github-actions[bot]'
-          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
-          git commit -m "Update Homebrew bottle and Finder shortcut for $TAG" -- Formula/storage-saver-studio.rb Casks/storage-saver-studio-app.rb
-          git push origin HEAD:main

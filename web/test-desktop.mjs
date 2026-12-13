@@ -151,13 +151,10 @@ export async function testDesktop(browser) {
         await link.click();
         const commands = await page.textContent("#brewCommands");
         // Leave trust prompts to Homebrew in the interactive Terminal session.
-        const tap = "guerrerocarlos/storage-saver-studio";
-        const formula = `${tap}/storage-saver-studio`;
-        assert.deepEqual(commands.split("\n"), [
-          `brew tap --custom-remote ${tap} https://github.com/${tap}.git`,
-          `brew install ${formula} ${formula}-app`,
-          "storage-saver-studio",
-        ]);
+        assert.equal(
+          commands,
+          "brew install guerrerocarlos/tap/storage-saver-studio guerrerocarlos/tap/storage-saver-studio-app",
+        );
         assert(await page.isHidden("#brewUpdate"));
         for (const width of [1440, 1024, 768, 360]) {
           await page.setViewportSize({ width, height: 820 });
@@ -176,7 +173,7 @@ export async function testDesktop(browser) {
             };
           });
           assert.deepEqual(layout, {
-            lines: 3,
+            lines: 1,
             scrolls: width < 1024,
             fits: true,
           });

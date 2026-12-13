@@ -96,7 +96,7 @@ export function setupInstall(by) {
   display.addEventListener("change", visibility);
   if (mac) {
     const copy = by("copyBrew");
-    dialog.onclose = () => (copy.textContent = "Copy commands");
+    dialog.onclose = () => (copy.textContent = "Copy command");
     copy.onclick = async () => {
       const commands = by("brewCommands");
       try {

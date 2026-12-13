@@ -288,31 +288,28 @@
         >. Homebrew downloads the prebuilt app from GitHub Releases and verifies
         its checksum.
       </p>
-      <h3>Install and launch</h3>
+      <h3>Install with Homebrew</h3>
       <p>
-        Quit Studio and paste these three commands into Terminal. The first line
-        sets the Studio tap to HTTPS. Skip it to keep an existing SSH or mirror
-        URL. If Homebrew asks for trust, review the
+        Quit Studio and paste this command into Terminal. Homebrew adds the
+        shared tap automatically. If Homebrew asks for trust, review the
         <a
-          href="https://github.com/guerrerocarlos/storage-saver-studio/blob/main/Formula/storage-saver-studio.rb"
+          href="https://github.com/guerrerocarlos/homebrew-tap/blob/main/Formula/storage-saver-studio.rb"
           target="_blank"
           rel="noopener noreferrer"
           >formula</a
         >
         and
         <a
-          href="https://github.com/guerrerocarlos/storage-saver-studio/blob/main/Casks/storage-saver-studio-app.rb"
+          href="https://github.com/guerrerocarlos/homebrew-tap/blob/main/Casks/storage-saver-studio-app.rb"
           target="_blank"
           rel="noopener noreferrer"
           >shortcut cask</a
         >
         before approving.
       </p>
-      <pre id="brewCommands" tabindex="0" aria-label="Homebrew commands">
-brew tap --custom-remote guerrerocarlos/storage-saver-studio https://github.com/guerrerocarlos/storage-saver-studio.git
-brew install guerrerocarlos/storage-saver-studio/storage-saver-studio guerrerocarlos/storage-saver-studio/storage-saver-studio-app
-storage-saver-studio</pre>
-      <button id="copyBrew">Copy commands</button>
+      <pre id="brewCommands" tabindex="0" aria-label="Homebrew command">
+brew install guerrerocarlos/tap/storage-saver-studio guerrerocarlos/tap/storage-saver-studio-app</pre>
+      <button id="copyBrew">Copy command</button>
       <h3>Find Studio in Finder</h3>
       <p>
         Choose <b>Go → Applications</b> (<code>/Applications</code>) or press
@@ -333,13 +330,13 @@ storage-saver-studio</pre>
         <summary>Update or migrate from --HEAD</summary>
         <p>
           Quit Studio, then update Homebrew and the formula. For a previous
-          formula-only install, use the install commands above to add the
+          formula-only install, use the install command above to add the
           shortcut. Otherwise, upgrade the cask too.
         </p>
         <pre>
 brew update
-brew upgrade guerrerocarlos/storage-saver-studio/storage-saver-studio
-brew upgrade --cask guerrerocarlos/storage-saver-studio/storage-saver-studio-app</pre>
+brew upgrade guerrerocarlos/tap/storage-saver-studio
+brew upgrade --cask guerrerocarlos/tap/storage-saver-studio-app</pre>
       </details>
     </dialog>
     <dialog
