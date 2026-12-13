@@ -6,6 +6,11 @@ class StorageSaverStudio < Formula
   sha256 "eb78786d19fd1f52665d2705a5eca94053b42003558d80de3d6a3e5ea93ce943"
   version_scheme 1
 
+  bottle do
+    root_url "https://github.com/guerrerocarlos/storage-saver-studio/releases/download/v1.2.0"
+    sha256 cellar: :any, arm64_sequoia: "4cfc281ef8ae4fd6847771ff08ca4c0a189bf8f75977142a656ea9fdab067712"
+  end
+
   depends_on macos: :sequoia
 
   stable do
