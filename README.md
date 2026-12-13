@@ -58,7 +58,7 @@ Without authenticated GitHub CLI access, automatic checks are unavailable.
 
 ## Install with Homebrew (macOS 15+)
 
-The web toolbar offers **Install with Homebrew** on Mac. Install [Homebrew](https://brew.sh) and the Xcode Command Line Tools (`xcode-select --install` if needed). Quit any existing copy of Studio. In Terminal, run the following commands and review the [formula](Formula/storage-saver-studio.rb) if prompted to trust it.
+The web toolbar offers **Install for Apple Silicon** on Mac. Install [Homebrew](https://brew.sh) and the Xcode Command Line Tools (`xcode-select --install` if needed). Quit any existing copy of Studio. In Terminal, run the following commands and review the [formula](Formula/storage-saver-studio.rb) if prompted to trust it.
 
 ```sh
 brew tap guerrerocarlos/storage-saver-studio https://github.com/guerrerocarlos/storage-saver-studio.git

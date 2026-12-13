@@ -82,7 +82,7 @@ export function setupInstall(by) {
   const mac = os === "mac";
   const dialog = by(mac ? "brewHelp" : "installHelp");
   by("linuxPackage").hidden = os !== "linux";
-  button.append(mac ? "Install with Homebrew" : "Install App");
+  button.append(mac ? "Install for Apple Silicon" : "Install App");
   button.title = mac
     ? "Build the native macOS app from source"
     : "Install Storage Saver Studio";

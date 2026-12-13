@@ -133,7 +133,7 @@ export async function testDesktop(browser) {
       const mac = os === "MacIntel";
       assert.equal(
         (await link.innerText()).trim(),
-        mac ? "Install with Homebrew" : "Install App",
+        mac ? "Install for Apple Silicon" : "Install App",
       );
       for (const width of [320, 768, 1024, 1440]) {
         await page.setViewportSize({ width, height: 820 });
