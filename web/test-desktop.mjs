@@ -158,6 +158,29 @@ export async function testDesktop(browser) {
           `brew install ${formula} ${formula}-app`,
           "storage-saver-studio",
         ]);
+        assert(await page.isHidden("#brewUpdate"));
+        for (const width of [1440, 1024, 768, 360]) {
+          await page.setViewportSize({ width, height: 820 });
+          const layout = await page.locator("#brewCommands").evaluate((el) => {
+            const style = getComputedStyle(el);
+            const height =
+              el.clientHeight -
+              parseFloat(style.paddingBlockStart) -
+              parseFloat(style.paddingBlockEnd);
+            return {
+              lines: Math.round(height / parseFloat(style.lineHeight)),
+              scrolls: el.scrollWidth > el.clientWidth,
+              fits:
+                el.closest("dialog").scrollWidth <=
+                el.closest("dialog").clientWidth,
+            };
+          });
+          assert.deepEqual(layout, {
+            lines: 3,
+            scrolls: width < 1024,
+            fits: true,
+          });
+        }
         assert((await page.innerText("#brewHelp")).includes("~/Applications"));
         assert((await page.innerText("#brewHelp")).includes("Gatekeeper"));
         await page.evaluate(() => {
@@ -270,6 +293,9 @@ export async function testDesktop(browser) {
     );
     await page.waitForFunction(
       async () => !!(await navigator.serviceWorker.ready).waiting,
+    );
+    await page.waitForFunction(
+      () => !document.querySelector("#brewUpdate").hidden,
     );
     assert.equal(await page.textContent("#name"), "launch.jpg");
     const keepAlive = await context.newPage();

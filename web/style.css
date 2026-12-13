@@ -1357,6 +1357,15 @@ body.drag #stage:after {
   color: #dedede;
   user-select: text;
 }
+#brewHelp {
+  width: 1040px;
+  max-width: calc(100vw - 24px);
+}
+@media (max-width: 1060px) {
+  #brewHelp {
+    padding-inline: 14px;
+  }
+}
 .installGuide form {
   float: right;
 }
@@ -1385,8 +1394,8 @@ body.drag #stage:after {
   font:
     12px/1.65 ui-monospace,
     monospace;
-  overflow-wrap: anywhere;
-  white-space: pre-wrap;
+  overflow-x: auto;
+  white-space: pre;
   color: #eee;
 }
 .installGuide code {

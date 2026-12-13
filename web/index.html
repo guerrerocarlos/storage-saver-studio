@@ -277,6 +277,10 @@
     <dialog id="brewHelp" class="installGuide" aria-labelledby="brewHeading">
       <form method="dialog"><button title="Close" data-icon="X"></button></form>
       <h2 id="brewHeading">Install Studio on macOS</h2>
+      <p id="brewUpdate" role="status" hidden>
+        A web app update is ready. Save your work, close all Studio tabs and
+        windows, then reopen Studio for the latest instructions.
+      </p>
       <p>
         Requires Apple Silicon, macOS 15 or later and current
         <a href="https://brew.sh/" target="_blank" rel="noopener noreferrer"
@@ -303,7 +307,7 @@
         >
         before approving.
       </p>
-      <pre id="brewCommands">
+      <pre id="brewCommands" tabindex="0" aria-label="Homebrew commands">
 brew tap guerrerocarlos/storage-saver-studio https://github.com/guerrerocarlos/storage-saver-studio.git
 brew install guerrerocarlos/storage-saver-studio/storage-saver-studio guerrerocarlos/storage-saver-studio/storage-saver-studio-app
 storage-saver-studio</pre>

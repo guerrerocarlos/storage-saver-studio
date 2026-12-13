@@ -25,7 +25,7 @@ export function desktopPlatform({
   return null;
 }
 
-async function cacheStudio(status) {
+async function cacheStudio(status, brewUpdate) {
   const registration = await navigator.serviceWorker.register(
     "/app/studio-sw.js",
     {
@@ -34,6 +34,7 @@ async function cacheStudio(status) {
     },
   );
   function updateStatus() {
+    brewUpdate.hidden = !registration.waiting;
     status.textContent = registration.waiting
       ? "Update ready. Close all Studio windows and tabs to apply it."
       : registration.active
@@ -73,7 +74,7 @@ export function setupInstall(by) {
     }
     const status = by("offlineStatus");
     status.hidden = false;
-    cacheStudio(status).catch(() => {
+    cacheStudio(status, by("brewUpdate")).catch(() => {
       status.textContent =
         "Offline setup failed. Reconnect and reopen Studio to retry.";
     });
