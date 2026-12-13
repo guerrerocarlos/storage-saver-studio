@@ -150,6 +150,7 @@ export async function testDesktop(browser) {
       if (mac) {
         await link.click();
         const commands = await page.textContent("#brewCommands");
+        assert.doesNotMatch(await page.innerText("#brewHelp"), /\bquit\b/i);
         // Leave trust prompts to Homebrew in the interactive Terminal session.
         assert.equal(
           commands,

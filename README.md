@@ -58,7 +58,7 @@ Without authenticated GitHub CLI access, automatic checks are unavailable.
 
 ## Install with Homebrew (macOS 15+)
 
-On an Apple Silicon Mac with macOS 15 or later, choose **Install for Apple Silicon** on the [web editor](https://carlosguerrero.com/app/storage-saver-studio). Install [Homebrew](https://brew.sh) first. Quit Studio and paste this command into Terminal. Homebrew adds the [shared tap](https://github.com/guerrerocarlos/homebrew-tap) automatically. Homebrew may ask twice for trust. Review the [formula](https://github.com/guerrerocarlos/homebrew-tap/blob/main/Formula/storage-saver-studio.rb) and [shortcut cask](https://github.com/guerrerocarlos/homebrew-tap/blob/main/Casks/storage-saver-studio-app.rb) before approving.
+On an Apple Silicon Mac with macOS 15 or later, choose **Install for Apple Silicon** on the [web editor](https://carlosguerrero.com/app/storage-saver-studio). Install [Homebrew](https://brew.sh) first. Paste this command into Terminal and press Return. Homebrew adds the [shared tap](https://github.com/guerrerocarlos/homebrew-tap) automatically. Homebrew may ask twice for trust. Review the [formula](https://github.com/guerrerocarlos/homebrew-tap/blob/main/Formula/storage-saver-studio.rb) and [shortcut cask](https://github.com/guerrerocarlos/homebrew-tap/blob/main/Casks/storage-saver-studio-app.rb) before approving.
 
 ```sh
 brew install guerrerocarlos/tap/storage-saver-studio guerrerocarlos/tap/storage-saver-studio-app
