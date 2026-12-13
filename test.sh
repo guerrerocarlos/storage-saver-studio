@@ -29,6 +29,7 @@ run comparison_shortcut ComparisonShortcut.swift
 run browser_review_link BrowserReviewLink.swift
 run ui_theme UITheme.swift
 run app_updater UITheme.swift AppUpdater.swift
+run applications_shortcut ApplicationsShortcut.swift
 run window_placement LaunchMaximized.swift
 run preview_zoom PreviewZoom.swift ComparisonShortcut.swift
 run reference_photo ReferencePhoto.swift FilmstripSession.swift EditHistory.swift VirtualPhotoCopy.swift

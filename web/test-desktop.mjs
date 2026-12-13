@@ -155,8 +155,10 @@ export async function testDesktop(browser) {
         // Leave trust prompts to Homebrew in the interactive Terminal session.
         assert.equal(
           commands,
-          "brew install guerrerocarlos/tap/storage-saver-studio guerrerocarlos/tap/storage-saver-studio-app",
+          "brew install guerrerocarlos/tap/storage-saver-studio && storage-saver-studio",
         );
+        assert.match(await page.innerText("#brewHelp"), /first launch/i);
+        assert.doesNotMatch(await page.innerText("#brewHelp"), /shortcut cask/i);
         assert(await page.isHidden("#brewUpdate"));
         for (const width of [1440, 1024, 768, 360]) {
           await page.setViewportSize({ width, height: 820 });
@@ -176,7 +178,7 @@ export async function testDesktop(browser) {
           });
           assert.deepEqual(layout, {
             lines: 1,
-            scrolls: width < 1024,
+            scrolls: width === 360,
             fits: true,
           });
         }

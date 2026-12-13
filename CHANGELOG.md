@@ -1,5 +1,28 @@
 # Changelog
 
+## [1.2.1] - 2026-12-13
+
+- The Homebrew app now adds a Finder shortcut on first launch. Restore it from Storage Saver Studio → Add to Applications.
+
+- Use default image orientation for Qt 6.4 and bound Linux installer smoke tests (4ae23a1)
+- Default to Histogram on macOS, Linux and web and preserve saved scopes (e785195)
+- Label desktop downloads by platform and place them beside Reference (ec59fc7)
+- Match web slider scroll direction to macOS (0ca94ea)
+- Install Studio as an offline PWA on Windows and Linux and guide Mac users through Homebrew (f805d38)
+- Use Studio's cached app icon in browser tabs (6b291cc)
+- Label the Mac install button Install for Apple Silicon (4a8e4fa)
+- Install prebuilt Studio through Homebrew with a managed user Applications shortcut (2ad661a)
+- Update Homebrew bottle and Finder shortcut for v1.2.0 (4833c57)
+- Guide Mac users through the prebuilt Homebrew install and Finder shortcut (a558840)
+- Make Studio's Homebrew commands work in fish, zsh and Bash (6eafb70)
+- Simplify the Mac install to tap, install and launch with interactive trust (9a2cdc2)
+- Keep Studio's three Homebrew commands on separate lines and flag pending updates (eed94ba)
+- Handle existing SSH taps in the three-line Studio installer (00d6ddd)
+- Install the Homebrew shortcut in Finder’s Applications folder by default (99dce77)
+- Move Homebrew distribution to guerrerocarlos/tap and publish migration mappings (20b8331)
+- Keep quit instructions specific to Studio upgrades (bb28628)
+- Use Download on Studio desktop buttons and Homebrew guidance (959ed2a)
+
 ## [1.2.0] - 2026-12-12
 
 - Install the Linux desktop editor on Debian and Ubuntu. Open files from your file manager and save JPEG, Ultra HDR JPEG, AVIF and PQ HDR AVIF through a native Save dialog.

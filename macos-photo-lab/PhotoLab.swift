@@ -4156,6 +4156,11 @@ struct StorageSaverStudioCommands:Commands {
                 .keyboardShortcut(",",modifiers:.command)
         }
         CommandGroup(after:.appInfo) {
+            if ApplicationsShortcut.current != nil {
+                Button("Add to Applications") {
+                    Task { await ApplicationsShortcut.add(automatic: false) }
+                }
+            }
             Button("Restart Storage Saver Studio") {clipboardModel.restartApplication()}
                 .keyboardShortcut("r",modifiers:[.command,.shift])
                 .disabled(clipboardModel.exporting || clipboardModel.cropEditing)
@@ -4268,7 +4273,7 @@ private final class BrowserReviewDelegate:NSObject,NSApplicationDelegate {
     @StateObject private var model=Model()
     var body: some Scene {
         WindowGroup("Storage Saver Studio") {
-            ContentView(m:model).onAppear {
+            ContentView(m:model).task { await ApplicationsShortcut.add(automatic: true) }.onAppear {
                 browserDelegate.attach { [weak model] url in
                     model?.start();model?.openBrowserReview(url)
                 }

@@ -298,23 +298,18 @@
           rel="noopener noreferrer"
           >formula</a
         >
-        and
-        <a
-          href="https://github.com/guerrerocarlos/homebrew-tap/blob/main/Casks/storage-saver-studio-app.rb"
-          target="_blank"
-          rel="noopener noreferrer"
-          >shortcut cask</a
-        >
         before approving.
       </p>
       <pre id="brewCommands" tabindex="0" aria-label="Homebrew command">
-brew install guerrerocarlos/tap/storage-saver-studio guerrerocarlos/tap/storage-saver-studio-app</pre>
+brew install guerrerocarlos/tap/storage-saver-studio &amp;&amp; storage-saver-studio</pre>
       <button id="copyBrew">Copy command</button>
       <h3>Find Studio in Finder</h3>
       <p>
-        Choose <b>Go → Applications</b> (<code>/Applications</code>) or press
+        The command opens Studio. On first launch, Studio creates an Applications
+        shortcut. Choose <b>Go → Applications</b> (<code>/Applications</code>) or press
         <b>⇧⌘A</b> in Finder. If a copy already exists, look for
-        <b>Storage Saver Studio (Homebrew)</b>. The shortcut follows upgrades.
+        <b>Storage Saver Studio (Homebrew)</b>. If the shared folder isn’t writable, check ~/Applications.
+        To restore the icon, choose <b>Storage Saver Studio → Add to Applications</b>.
       </p>
       <p>
         Homebrew signs the app locally. It has no Apple Developer ID signature
@@ -329,14 +324,13 @@ brew install guerrerocarlos/tap/storage-saver-studio guerrerocarlos/tap/storage-
       <details>
         <summary>Update or migrate from --HEAD</summary>
         <p>
-          Quit Studio, then update Homebrew and the formula. If you previously
-          installed only the formula, use the command above to add the
-          shortcut. Otherwise, upgrade the cask too.
+          Quit Studio, update Homebrew and the formula, then run storage-saver-studio.
+          Existing shortcuts stay in place.
         </p>
         <pre>
 brew update
 brew upgrade guerrerocarlos/tap/storage-saver-studio
-brew upgrade --cask guerrerocarlos/tap/storage-saver-studio-app</pre>
+storage-saver-studio</pre>
       </details>
     </dialog>
     <dialog

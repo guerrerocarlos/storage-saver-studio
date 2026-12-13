@@ -58,39 +58,32 @@ Without authenticated GitHub CLI access, automatic checks are unavailable.
 
 ## Install with Homebrew (macOS 15+)
 
-On an Apple Silicon Mac with macOS 15 or later, choose **Download for Apple Silicon** on the [web editor](https://carlosguerrero.com/app/storage-saver-studio). Install [Homebrew](https://brew.sh) first. Paste this command into Terminal and press Return. Homebrew adds the [shared tap](https://github.com/guerrerocarlos/homebrew-tap) automatically. Homebrew may ask twice for trust. Review the [formula](https://github.com/guerrerocarlos/homebrew-tap/blob/main/Formula/storage-saver-studio.rb) and [shortcut cask](https://github.com/guerrerocarlos/homebrew-tap/blob/main/Casks/storage-saver-studio-app.rb) before approving.
+On an Apple Silicon Mac with macOS 15 or later, choose **Download for Apple Silicon** on the [web editor](https://carlosguerrero.com/app/storage-saver-studio). Install [Homebrew](https://brew.sh) first. Paste this command into Terminal and press Return. Homebrew adds the [shared tap](https://github.com/guerrerocarlos/homebrew-tap) automatically. If Homebrew asks for trust, review the [formula](https://github.com/guerrerocarlos/homebrew-tap/blob/main/Formula/storage-saver-studio.rb) before approving.
 
 ```sh
-brew install guerrerocarlos/tap/storage-saver-studio guerrerocarlos/tap/storage-saver-studio-app
+brew install guerrerocarlos/tap/storage-saver-studio && storage-saver-studio
 ```
 
 If you used the previous app-specific tap, follow the [one-time migration instructions](https://github.com/guerrerocarlos/homebrew-tap#moving-from-an-older-tap) before upgrading.
 
-The cask installs the formula and creates a shortcut in **Finder → Go → Applications** (`/Applications`, Shift–Command–A) by default. Homebrew honors `--appdir`. If another copy is already in that folder, look for **Storage Saver Studio (Homebrew)**. Neither name is overwritten. The link points through Homebrew’s stable `opt` directory and follows upgrades. The shortcut cask requires current Homebrew. Run `brew update` first if your installation is out of date.
-
-To move a shortcut installed by an earlier cask from `~/Applications` to `/Applications`, run these commands once. This reinstalls only the shortcut and preserves separately installed apps.
-
-```sh
-brew update
-brew reinstall --cask guerrerocarlos/tap/storage-saver-studio-app
-```
+The command opens Storage Saver Studio. On first launch, the Homebrew app adds a shortcut to `/Applications`, falling back to `~/Applications` if the shared folder isn’t writable. The shortcut follows upgrades. Existing apps and shortcuts stay in place. To restore the icon, choose **Storage Saver Studio → Add to Applications**. If you already use the shortcut cask, keep it to manage your existing shortcut. If another copy occupies the default name, look for **Storage Saver Studio (Homebrew)**.
 
 The formula verifies the prebuilt Apple Silicon release from GitHub Releases. It uses a Homebrew bottle when available and the same bundled app in a compressed archive otherwise. No source build, GitHub account or SSH key is needed. Homebrew applies and verifies a local ad hoc signature after installation. This is not Apple Developer ID signing or notarization. Keep Gatekeeper enabled. If macOS asks for approval, follow [Apple’s instructions](https://support.apple.com/en-us/102445) only after verifying that you trust the release.
 
-For an existing formula-only install, including the old HEAD-only package, quit Studio, run the update commands and then install the shortcut cask above. For development, `brew install --HEAD guerrerocarlos/tap/storage-saver-studio` builds the latest source with the Xcode Command Line Tools.
+For an existing formula-only install, including the old HEAD-only package, quit Studio, run the update commands and launch it with `storage-saver-studio`. For development, `brew install --HEAD guerrerocarlos/tap/storage-saver-studio` builds the latest source with the Xcode Command Line Tools.
 
 ### Update
 
 ```sh
 brew update
 brew upgrade guerrerocarlos/tap/storage-saver-studio
-brew upgrade --cask guerrerocarlos/tap/storage-saver-studio-app
 ```
 
 ### Uninstall
 
+Move the app-created shortcut to the Trash. If you used the legacy cask, remove it first with `brew uninstall --cask guerrerocarlos/tap/storage-saver-studio-app`. If the formula remains installed, run
+
 ```sh
-brew uninstall --cask guerrerocarlos/tap/storage-saver-studio-app
 brew uninstall guerrerocarlos/tap/storage-saver-studio
 ```
 
