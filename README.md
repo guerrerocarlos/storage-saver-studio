@@ -66,7 +66,7 @@ brew install guerrerocarlos/tap/storage-saver-studio && storage-saver-studio
 
 If you used the previous app-specific tap, follow the [one-time migration instructions](https://github.com/guerrerocarlos/homebrew-tap#moving-from-an-older-tap) before upgrading.
 
-The command opens Storage Saver Studio. On first launch, the Homebrew app adds a shortcut to `/Applications`, falling back to `~/Applications` if the shared folder isn’t writable. The shortcut follows upgrades. Existing apps and shortcuts stay in place. To restore the icon, choose **Storage Saver Studio → Add to Applications**. If you already use the shortcut cask, keep it to manage your existing shortcut. If another copy occupies the default name, look for **Storage Saver Studio (Homebrew)**.
+The command opens Storage Saver Studio. On first launch, the Homebrew app adds a shortcut to `/Applications`, falling back to `~/Applications` if the shared folder isn’t writable. The shortcut follows upgrades. Existing apps and shortcuts stay in place. To restore the icon, choose **Storage Saver Studio → Add to Applications**. If you already use the shortcut cask, keep it to manage your existing shortcut.
 
 The formula verifies the prebuilt Apple Silicon release from GitHub Releases. It uses a Homebrew bottle when available and the same bundled app in a compressed archive otherwise. No source build, GitHub account or SSH key is needed. Homebrew applies and verifies a local ad hoc signature after installation. This is not Apple Developer ID signing or notarization. Keep Gatekeeper enabled. If macOS asks for approval, follow [Apple’s instructions](https://support.apple.com/en-us/102445) only after verifying that you trust the release.
 
