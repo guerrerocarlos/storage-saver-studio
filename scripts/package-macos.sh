@@ -24,6 +24,11 @@ dmg="$out/StorageSaverStudio-$version-macos-$arch.dmg"
 stage="$(mktemp -d)"
 trap 'rm -rf "$stage"' EXIT
 ditto "$app" "$stage/$name.app"
+# Homebrew can unpack this archive without mounting a DMG in its sandbox.
+archive="$out/StorageSaverStudio-$version-macos-$arch.tar.gz"
+[[ ! -e "$archive" ]] || { echo "Archive already exists: $archive" >&2; exit 1; }
+COPYFILE_DISABLE=1 tar --no-mac-metadata --uid 0 --gid 0 --uname root --gname wheel \
+  -czf "$archive" -C "$stage" "$name.app"
 ln -s /Applications "$stage/Applications"
 # Keep the payload self-contained and verify the compressed image.
 hdiutil create -volname "$name $version" -srcfolder "$stage" -format UDZO -ov "$dmg"

@@ -11,6 +11,7 @@ on:
       - macos-photo-lab/native/bundle-libraries.*
       - scripts/verify-macos-bundle.sh
       - scripts/package-macos.sh
+      - scripts/pin-homebrew.py
       - linux-desktop/package.sh
       - linux-desktop/test.py
   workflow_dispatch:
@@ -121,7 +122,9 @@ jobs:
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:
           name: installer-arm64
-          path: ${{ runner.temp }}/dist/*.dmg
+          path: |
+            ${{ runner.temp }}/dist/*.dmg
+            ${{ runner.temp }}/dist/*.tar.gz
           if-no-files-found: error
 
   linux:
@@ -180,9 +183,10 @@ jobs:
         run: |
           set -euo pipefail
           test -f "dist/StorageSaverStudio-$VERSION-macos-arm64.dmg"
+          test -f "dist/StorageSaverStudio-$VERSION-macos-arm64.tar.gz"
           test "$(dpkg-deb -f dist/StorageSaverStudio-$VERSION-linux-all.deb Version)" = "$VERSION"
           scripts/release-notes.sh "$BASE_SHA" > dist/CHANGELOG.md
-          (cd dist && sha256sum *.dmg *.deb > SHA256SUMS.txt)
+          (cd dist && sha256sum *.dmg *.deb *.tar.gz > SHA256SUMS.txt)
       - name: Publish GitHub release
         shell: bash
         env:
@@ -200,6 +204,89 @@ jobs:
             gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
               --title "Storage Saver Studio $VERSION" --notes-file dist/CHANGELOG.md --draft
           fi
-          gh release upload "$TAG" dist/*.dmg dist/*.deb dist/CHANGELOG.md dist/SHA256SUMS.txt \
+          gh release upload "$TAG" dist/*.dmg dist/*.deb dist/*.tar.gz dist/CHANGELOG.md dist/SHA256SUMS.txt \
             --repo "$GITHUB_REPOSITORY" --clobber
           gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --draft=false
+
+  homebrew:
+    needs: [version, publish]
+    if: >-
+      !cancelled() && needs.version.result == 'success' &&
+      (needs.publish.result == 'success' || needs.version.outputs.publish == 'false')
+    runs-on: macos-15
+    timeout-minutes: 20
+    permissions:
+      contents: write
+    env:
+      HOMEBREW_NO_AUTO_UPDATE: 1
+      HOMEBREW_NO_INSTALL_CLEANUP: 1
+      VERSION: ${{ needs.version.outputs.version }}
+      TAG: ${{ needs.version.outputs.tag }}
+      FORMULA: guerrerocarlos/storage-saver-studio/storage-saver-studio
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: main
+      - name: Verify published app and prepare tap
+        id: prepare
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$(cat VERSION)" = "$VERSION"
+          test "$(gh release view --json tagName -q .tagName)" = "$TAG"
+          if grep -Fq "releases/download/$TAG\"" Formula/storage-saver-studio.rb; then
+            echo "Already pinned $TAG"
+            exit 0
+          fi
+          mkdir dist
+          archive="StorageSaverStudio-$VERSION-macos-arm64.tar.gz"
+          gh release download "$TAG" -p "$archive" -p SHA256SUMS.txt -D dist
+          if [[ "$VERSION" = 1.2.0 ]]; then
+            gh release download "$TAG" -p "$archive.sha256" -D dist
+          fi
+          python3 scripts/pin-homebrew.py dist
+          echo "build=true" >> "$GITHUB_OUTPUT"
+      - name: Build and test the relocatable Apple Silicon bottle
+        if: steps.prepare.outputs.build == 'true'
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = arm64
+          test "$(sw_vers -productVersion | cut -d. -f1)" = 15
+          brew tap guerrerocarlos/storage-saver-studio "https://github.com/$GITHUB_REPOSITORY.git"
+          tap="$(brew --repo guerrerocarlos/storage-saver-studio)"
+          cp Formula/storage-saver-studio.rb "$tap/Formula/"
+          cp Casks/storage-saver-studio-app.rb "$tap/Casks/"
+          if brew help trust >/dev/null 2>&1; then
+            brew trust --formula "$FORMULA"
+            brew trust --cask "$FORMULA-app"
+          fi
+          brew install --build-bottle --formula "$FORMULA"
+          (
+            cd dist
+            brew bottle --no-rebuild --root-url "https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG" "$FORMULA"
+            mv "storage-saver-studio--$VERSION.arm64_sequoia.bottle.tar.gz" "storage-saver-studio-$VERSION.arm64_sequoia.bottle.tar.gz"
+          )
+          brew postinstall "$FORMULA"
+          brew test "$FORMULA"
+          brew install --cask "$FORMULA-app"
+          test -x "$HOME/Applications/Storage Saver Studio.app/Contents/MacOS/StorageSaverStudio"
+          brew uninstall --cask "$FORMULA-app"
+          test ! -L "$HOME/Applications/Storage Saver Studio.app"
+      - name: Publish the bottle and update the tap
+        if: steps.prepare.outputs.build == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          bottle="storage-saver-studio-$VERSION.arm64_sequoia.bottle.tar.gz"
+          if gh release view "$TAG" --json assets --jq '.assets[].name' | grep -Fxq "$bottle"; then
+            gh release download "$TAG" -p "$bottle" -D dist --clobber
+          else
+            gh release upload "$TAG" "dist/$bottle"
+          fi
+          python3 scripts/pin-homebrew.py dist --bottle
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git commit -m "Update Homebrew bottle and Finder shortcut for $TAG" -- Formula/storage-saver-studio.rb Casks/storage-saver-studio-app.rb
+          git push origin HEAD:main

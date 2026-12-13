@@ -58,27 +58,33 @@ Without authenticated GitHub CLI access, automatic checks are unavailable.
 
 ## Install with Homebrew (macOS 15+)
 
-The web toolbar offers **Install for Apple Silicon** on Mac. Install [Homebrew](https://brew.sh) and the Xcode Command Line Tools (`xcode-select --install` if needed). Quit any existing copy of Studio. In Terminal, run the following commands and review the [formula](Formula/storage-saver-studio.rb) if prompted to trust it.
+On an Apple Silicon Mac with macOS 15 or later, choose **Install for Apple Silicon** on the [web editor](https://carlosguerrero.com/app/storage-saver-studio). Install [Homebrew](https://brew.sh) first. Quit Studio and review the [formula](Formula/storage-saver-studio.rb) and [shortcut cask](Casks/storage-saver-studio-app.rb) before trusting them. Run in Terminal:
 
 ```sh
 brew tap guerrerocarlos/storage-saver-studio https://github.com/guerrerocarlos/storage-saver-studio.git
-brew install --HEAD guerrerocarlos/storage-saver-studio/storage-saver-studio
-storage-saver-studio
+brew trust --formula guerrerocarlos/storage-saver-studio/storage-saver-studio
+brew trust --cask guerrerocarlos/storage-saver-studio/storage-saver-studio-app
+brew install --cask guerrerocarlos/storage-saver-studio/storage-saver-studio-app
 ```
 
-The public HTTPS tap requires no GitHub account or SSH key. Homebrew
-builds the latest main branch and installs the native dependencies automatically;
-no Python installation is required. The app is installed in the Homebrew Cellar
-and `storage-saver-studio` launches it. You can also open
-`$(brew --prefix storage-saver-studio)/Storage Saver Studio.app` in Finder.
+The cask installs the formula and creates a shortcut in **Finder → Home → Applications** (`~/Applications`). If you already have a standalone copy, look for **Storage Saver Studio (Homebrew)**. Neither name is overwritten. The link points through Homebrew’s stable `opt` directory and follows upgrades. You can also run `storage-saver-studio` in Terminal. The shortcut cask requires current Homebrew. Run `brew update` first if your installation lacks the trust command.
 
-The formula applies an ad hoc signature on your Mac after building. It has no Apple Developer ID signature or Apple notarization. You do not need an Apple Developer account, manual signing or changes to Gatekeeper.
+The formula verifies the prebuilt Apple Silicon release from GitHub Releases. It uses a Homebrew bottle when available and the same bundled app in a compressed archive otherwise. No source build, GitHub account or SSH key is needed. Homebrew applies and verifies a local ad hoc signature after installation. This is not Apple Developer ID signing or notarization. Keep Gatekeeper enabled. If macOS asks for approval, follow [Apple’s instructions](https://support.apple.com/en-us/102445) only after verifying that you trust the release.
 
-To update or uninstall:
+For an existing formula-only install, including the old HEAD-only package, quit Studio, run the update commands and then install the shortcut cask above. For development, `brew install --HEAD guerrerocarlos/storage-saver-studio/storage-saver-studio` builds the latest source with the Xcode Command Line Tools.
+
+### Update
 
 ```sh
 brew update
-brew upgrade --fetch-HEAD guerrerocarlos/storage-saver-studio/storage-saver-studio
+brew upgrade guerrerocarlos/storage-saver-studio/storage-saver-studio
+brew upgrade --cask guerrerocarlos/storage-saver-studio/storage-saver-studio-app
+```
+
+### Uninstall
+
+```sh
+brew uninstall --cask guerrerocarlos/storage-saver-studio/storage-saver-studio-app
 brew uninstall guerrerocarlos/storage-saver-studio/storage-saver-studio
 ```
 
@@ -207,7 +213,7 @@ The [release workflow](.github/workflows/release.yml) runs when `VERSION`
 increases on `main`. It packages and tests the installed Linux editor on Ubuntu, builds and tests Apple Silicon (arm64), creates
 a verified DMG (including standalone dylib linkage and CLI launch checks), generates release notes (using the version's changelog entry,
 or commit subjects if none exists), and publishes a `vMAJOR.MINOR.PATCH`
-GitHub release with both installers, changelog, and checksums. Routine commits
+GitHub release with both installers, the prebuilt macOS archive, changelog and checksums. The Homebrew job verifies the archive, builds and tests an Apple Silicon bottle, checks installation and removal of the Finder shortcut, then pins the published checksums on main. Routine commits
 without a version bump do not trigger releases, except for workflow, packaging or native test fixes
 when the current version has no tag. Manual workflow dispatch can also retry
 an unpublished version from the corrected main branch without overwriting an
