@@ -150,20 +150,15 @@ export async function testDesktop(browser) {
       if (mac) {
         await link.click();
         const commands = await page.textContent("#brewCommands");
-        assert(
-          commands.includes(
-            "https://github.com/guerrerocarlos/storage-saver-studio.git",
-          ),
-        );
-        assert(commands.includes('brew install "$studio" "$studio-app"'));
-        assert(commands.includes('brew trust --formula "$studio"'));
-        assert(commands.includes('brew trust --cask "$studio-app"'));
-        assert(
-          commands.includes(
-            "guerrerocarlos/storage-saver-studio/storage-saver-studio",
-          ),
-        );
-        assert(!commands.includes("--HEAD"));
+        // Keep the pasteable commands free of shell-specific assignments.
+        const tap = "guerrerocarlos/storage-saver-studio";
+        const formula = `${tap}/storage-saver-studio`;
+        assert.deepEqual(commands.replace(/\\\n[ \t]*/g, "").split("\n"), [
+          `brew tap ${tap} https://github.com/${tap}.git`,
+          `brew trust --formula ${formula}`,
+          `brew trust --cask ${formula}-app`,
+          `brew install ${formula} ${formula}-app && storage-saver-studio`,
+        ]);
         assert((await page.innerText("#brewHelp")).includes("~/Applications"));
         assert((await page.innerText("#brewHelp")).includes("Gatekeeper"));
         await page.evaluate(() => {

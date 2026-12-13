@@ -304,10 +304,12 @@
       <pre id="brewCommands">
 brew tap guerrerocarlos/storage-saver-studio \
   https://github.com/guerrerocarlos/storage-saver-studio.git
-studio=guerrerocarlos/storage-saver-studio/storage-saver-studio
-brew trust --formula "$studio"
-brew trust --cask "$studio-app"
-brew install "$studio" "$studio-app" &amp;&amp; storage-saver-studio</pre>
+brew trust --formula guerrerocarlos/storage-saver-studio/storage-saver-studio
+brew trust --cask guerrerocarlos/storage-saver-studio/storage-saver-studio-app
+brew install \
+  guerrerocarlos/storage-saver-studio/storage-saver-studio \
+  guerrerocarlos/storage-saver-studio/storage-saver-studio-app \
+  &amp;&amp; storage-saver-studio</pre>
       <button id="copyBrew">Copy commands</button>
       <h3>Find Studio in Finder</h3>
       <p>
