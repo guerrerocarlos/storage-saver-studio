@@ -195,6 +195,10 @@ export async function testDesktop(browser) {
     const page = await open("Win32", true);
     const context = page.context();
     assert(await page.isHidden("#downloadNative"));
+    assert.equal(
+      await page.getAttribute('link[rel="icon"]', "href"),
+      root + "/studio-192.png",
+    );
     const cdp = await context.newCDPSession(page);
     const manifest = await cdp.send("Page.getAppManifest");
     assert.deepEqual(manifest.errors, []);

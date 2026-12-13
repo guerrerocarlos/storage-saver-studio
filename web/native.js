@@ -62,10 +62,15 @@ export function setupInstall(by) {
   const button = by("downloadNative");
   const display = matchMedia("(display-mode: standalone)");
   if (web && "serviceWorker" in navigator) {
-    const manifest = document.createElement("link");
-    manifest.rel = "manifest";
-    manifest.href = root + "/manifest.webmanifest";
-    document.head.append(manifest);
+    for (const [rel, name] of [
+      ["icon", "studio-192.png"],
+      ["manifest", "manifest.webmanifest"],
+    ]) {
+      const link = document.createElement("link");
+      link.rel = rel;
+      link.href = root + "/" + name;
+      document.head.append(link);
+    }
     const status = by("offlineStatus");
     status.hidden = false;
     cacheStudio(status).catch(() => {
