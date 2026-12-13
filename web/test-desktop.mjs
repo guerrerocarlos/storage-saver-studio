@@ -133,7 +133,7 @@ export async function testDesktop(browser) {
       const mac = os === "MacIntel";
       assert.equal(
         (await link.innerText()).trim(),
-        mac ? "Install for Apple Silicon" : "Install App",
+        mac ? "Download for Apple Silicon" : "Download app",
       );
       for (const width of [320, 768, 1024, 1440]) {
         await page.setViewportSize({ width, height: 820 });
@@ -149,6 +149,7 @@ export async function testDesktop(browser) {
       }
       if (mac) {
         await link.click();
+        assert.match(await page.innerText("#brewHeading"), /^Download /);
         const commands = await page.textContent("#brewCommands");
         assert.doesNotMatch(await page.innerText("#brewHelp"), /\bquit\b/i);
         // Leave trust prompts to Homebrew in the interactive Terminal session.

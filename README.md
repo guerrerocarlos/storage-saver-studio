@@ -14,7 +14,7 @@ See the [build prerequisites](web/README.md#build-and-verify), run `cd web && np
 
 ## Windows and Linux desktop
 
-Open [Studio](https://carlosguerrero.com/app/storage-saver-studio) in desktop Chrome or Edge and click **Install App** beside Reference. Once Help reports offline readiness, you can reopen the editor without a connection. Close all Studio tabs and windows to apply downloaded updates. On supported systems use **Open with** for photos and **Save** to choose a destination. The installed web app uses the same local WebAssembly engine and browser storage as the website. See [desktop installation](web/README.md#desktop-installation) for details.
+Open [Studio](https://carlosguerrero.com/app/storage-saver-studio) in desktop Chrome or Edge and click **Download app** beside Reference. Once Help reports offline readiness, you can reopen the editor without a connection. Close all Studio tabs and windows to apply downloaded updates. On supported systems use **Open with** for photos and **Save** to choose a destination. The installed web app uses the same local WebAssembly engine and browser storage as the website. See [desktop installation](web/README.md#desktop-installation) for details.
 
 ## Linux desktop
 
@@ -58,7 +58,7 @@ Without authenticated GitHub CLI access, automatic checks are unavailable.
 
 ## Install with Homebrew (macOS 15+)
 
-On an Apple Silicon Mac with macOS 15 or later, choose **Install for Apple Silicon** on the [web editor](https://carlosguerrero.com/app/storage-saver-studio). Install [Homebrew](https://brew.sh) first. Paste this command into Terminal and press Return. Homebrew adds the [shared tap](https://github.com/guerrerocarlos/homebrew-tap) automatically. Homebrew may ask twice for trust. Review the [formula](https://github.com/guerrerocarlos/homebrew-tap/blob/main/Formula/storage-saver-studio.rb) and [shortcut cask](https://github.com/guerrerocarlos/homebrew-tap/blob/main/Casks/storage-saver-studio-app.rb) before approving.
+On an Apple Silicon Mac with macOS 15 or later, choose **Download for Apple Silicon** on the [web editor](https://carlosguerrero.com/app/storage-saver-studio). Install [Homebrew](https://brew.sh) first. Paste this command into Terminal and press Return. Homebrew adds the [shared tap](https://github.com/guerrerocarlos/homebrew-tap) automatically. Homebrew may ask twice for trust. Review the [formula](https://github.com/guerrerocarlos/homebrew-tap/blob/main/Formula/storage-saver-studio.rb) and [shortcut cask](https://github.com/guerrerocarlos/homebrew-tap/blob/main/Casks/storage-saver-studio-app.rb) before approving.
 
 ```sh
 brew install guerrerocarlos/tap/storage-saver-studio guerrerocarlos/tap/storage-saver-studio-app
