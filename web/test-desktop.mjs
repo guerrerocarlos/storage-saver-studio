@@ -150,14 +150,13 @@ export async function testDesktop(browser) {
       if (mac) {
         await link.click();
         const commands = await page.textContent("#brewCommands");
-        // Keep the pasteable commands free of shell-specific assignments.
+        // Leave trust prompts to Homebrew in the interactive Terminal session.
         const tap = "guerrerocarlos/storage-saver-studio";
         const formula = `${tap}/storage-saver-studio`;
-        assert.deepEqual(commands.replace(/\\\n[ \t]*/g, "").split("\n"), [
+        assert.deepEqual(commands.split("\n"), [
           `brew tap ${tap} https://github.com/${tap}.git`,
-          `brew trust --formula ${formula}`,
-          `brew trust --cask ${formula}-app`,
-          `brew install ${formula} ${formula}-app && storage-saver-studio`,
+          `brew install ${formula} ${formula}-app`,
+          "storage-saver-studio",
         ]);
         assert((await page.innerText("#brewHelp")).includes("~/Applications"));
         assert((await page.innerText("#brewHelp")).includes("Gatekeeper"));

@@ -286,7 +286,8 @@
       </p>
       <h3>Install and launch</h3>
       <p>
-        Quit Studio first. These commands trust the Studio
+        Quit Studio and paste these three commands into Terminal. Homebrew may
+        ask twice for trust. Review the
         <a
           href="https://github.com/guerrerocarlos/storage-saver-studio/blob/main/Formula/storage-saver-studio.rb"
           target="_blank"
@@ -299,17 +300,13 @@
           target="_blank"
           rel="noopener noreferrer"
           >shortcut cask</a
-        >. Review both before pasting into Terminal.
+        >
+        before approving.
       </p>
       <pre id="brewCommands">
-brew tap guerrerocarlos/storage-saver-studio \
-  https://github.com/guerrerocarlos/storage-saver-studio.git
-brew trust --formula guerrerocarlos/storage-saver-studio/storage-saver-studio
-brew trust --cask guerrerocarlos/storage-saver-studio/storage-saver-studio-app
-brew install \
-  guerrerocarlos/storage-saver-studio/storage-saver-studio \
-  guerrerocarlos/storage-saver-studio/storage-saver-studio-app \
-  &amp;&amp; storage-saver-studio</pre>
+brew tap guerrerocarlos/storage-saver-studio https://github.com/guerrerocarlos/storage-saver-studio.git
+brew install guerrerocarlos/storage-saver-studio/storage-saver-studio guerrerocarlos/storage-saver-studio/storage-saver-studio-app
+storage-saver-studio</pre>
       <button id="copyBrew">Copy commands</button>
       <h3>Find Studio in Finder</h3>
       <p>

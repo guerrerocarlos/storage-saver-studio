@@ -58,16 +58,15 @@ Without authenticated GitHub CLI access, automatic checks are unavailable.
 
 ## Install with Homebrew (macOS 15+)
 
-On an Apple Silicon Mac with macOS 15 or later, choose **Install for Apple Silicon** on the [web editor](https://carlosguerrero.com/app/storage-saver-studio). Install [Homebrew](https://brew.sh) first. Quit Studio and review the [formula](Formula/storage-saver-studio.rb) and [shortcut cask](Casks/storage-saver-studio-app.rb) before trusting them. Run in Terminal:
+On an Apple Silicon Mac with macOS 15 or later, choose **Install for Apple Silicon** on the [web editor](https://carlosguerrero.com/app/storage-saver-studio). Install [Homebrew](https://brew.sh) first. Quit Studio and paste these three commands into Terminal. Homebrew may ask twice for trust. Review the [formula](Formula/storage-saver-studio.rb) and [shortcut cask](Casks/storage-saver-studio-app.rb) before approving.
 
 ```sh
 brew tap guerrerocarlos/storage-saver-studio https://github.com/guerrerocarlos/storage-saver-studio.git
-brew trust --formula guerrerocarlos/storage-saver-studio/storage-saver-studio
-brew trust --cask guerrerocarlos/storage-saver-studio/storage-saver-studio-app
 brew install guerrerocarlos/storage-saver-studio/storage-saver-studio guerrerocarlos/storage-saver-studio/storage-saver-studio-app
+storage-saver-studio
 ```
 
-The cask installs the formula and creates a shortcut in **Finder → Home → Applications** (`~/Applications`). If you already have a standalone copy, look for **Storage Saver Studio (Homebrew)**. Neither name is overwritten. The link points through Homebrew’s stable `opt` directory and follows upgrades. You can also run `storage-saver-studio` in Terminal. The shortcut cask requires current Homebrew. Run `brew update` first if your installation lacks the trust command.
+The cask installs the formula and creates a shortcut in **Finder → Home → Applications** (`~/Applications`). If you already have a standalone copy, look for **Storage Saver Studio (Homebrew)**. Neither name is overwritten. The link points through Homebrew’s stable `opt` directory and follows upgrades. The shortcut cask requires current Homebrew. Run `brew update` first if your installation is out of date.
 
 The formula verifies the prebuilt Apple Silicon release from GitHub Releases. It uses a Homebrew bottle when available and the same bundled app in a compressed archive otherwise. No source build, GitHub account or SSH key is needed. Homebrew applies and verifies a local ad hoc signature after installation. This is not Apple Developer ID signing or notarization. Keep Gatekeeper enabled. If macOS asks for approval, follow [Apple’s instructions](https://support.apple.com/en-us/102445) only after verifying that you trust the release.
 
