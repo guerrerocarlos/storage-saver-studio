@@ -56,7 +56,6 @@ for (const name of "Database Aperture Plus Download Images RotateCcw RotateCw Un
     "</svg>";
 }
 const script = await bundle("studio.js", "esm", {
-  STUDIO_VERSION: JSON.stringify(read("../VERSION").trim()),
   SAMPLES: JSON.stringify(samples),
   ICONS: JSON.stringify(symbols),
 });
@@ -97,3 +96,21 @@ mkdirSync("dist", { recursive: true });
 const inline = page.split('<script type="module">')[1].split("</script>")[0];
 const hash = createHash("sha256").update(inline).digest("base64");
 writeFileSync("dist/index.html", page.replace("SCRIPT_HASH", hash));
+
+// The worker lives one directory above the editor so its scope can also
+// cover the existing extensionless URL without a trailing slash.
+const assets = ["manifest.webmanifest", "studio-192.png", "studio-512.png"];
+const revision = createHash("sha256")
+  .update(page)
+  .update(read("service-worker.js"));
+for (const name of assets) {
+  const bytes = readFileSync(name.endsWith(".png") ? "icons/" + name : name);
+  revision.update(bytes);
+  writeFileSync("dist/" + name, bytes);
+}
+writeFileSync(
+  "dist/studio-sw.js",
+  read("service-worker.js")
+    .replace("REVISION", JSON.stringify(revision.digest("hex")))
+    .replace("ASSET_NAMES", JSON.stringify(assets)),
+);

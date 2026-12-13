@@ -1,7 +1,7 @@
 class StorageSaverStudio < Formula
   desc "Native macOS RAW editor and JPEG/AVIF HDR photo lab"
   homepage "https://github.com/guerrerocarlos/storage-saver-studio"
-  head "ssh://git@github.com/guerrerocarlos/storage-saver-studio.git", branch: "main"
+  head "https://github.com/guerrerocarlos/storage-saver-studio.git", branch: "main"
 
   depends_on "cmake" => :build
   depends_on "pkgconf" => :build

@@ -1,6 +1,6 @@
 # Storage Saver Studio
 
-Photo editor and compressor for macOS, Linux and the browser. Import camera RAW and rendered photos, including JPEG, AVIF, HEIC/HEIF, PNG, TIFF and WebP where ImageIO supports them. Export JPEG, Ultra HDR JPEG, AVIF or 10-bit PQ HDR AVIF. No Luminar required. Restores its last window size and position in the normal desktop Space (first launch maximized) with native window buttons integrated into the top toolbar; pinned live scopes include Histogram, Luma Waveform, RGB Parade and Rec.709 Vectorscope. Use P to pick photos and X to reject them in the carousel. Crop and straighten non-destructively with the Tools controls beside Resolution; hold the Eye button or Space for the original RAW.
+Photo editor and compressor for macOS, Windows, Linux and the browser. Import camera RAW and rendered photos, including JPEG, AVIF, HEIC/HEIF, PNG, TIFF and WebP where ImageIO supports them. Export JPEG, Ultra HDR JPEG, AVIF or 10-bit PQ HDR AVIF. No Luminar required. Restores its last window size and position in the normal desktop Space (first launch maximized) with native window buttons integrated into the top toolbar; pinned live scopes include Histogram, Luma Waveform, RGB Parade and Rec.709 Vectorscope. Use P to pick photos and X to reject them in the carousel. Crop and straighten non-destructively with the Tools controls beside Resolution; hold the Eye button or Space for the original RAW.
 
 **Sharing and metering:** Cmd+C / Cmd+V transfer photo settings as complete native clipboard data and compact JSON containing only changes from neutral defaults; Shift+Cmd+V merges only those changes; `sss-cli --meter RAW [target_fraction] [highlight_ceiling]` reports RAW exposure statistics without exporting. See [RAW brightness and CLI metering](macos-photo-lab/README.md#raw-brightness-and-cli-metering). A pipeline preset containing `"auto_exposure":{"raw":false,"creative":true,"target":0.2,"highlightCeiling":1.5}` meters the already-developed RAW once and applies per-photo creative EV; RAW development options (including Auto brightness) are independent and the receipt records the measured EV. For a mixed RAW/JPEG batch with an SDR output preset, `--preserve-jpeg-sdr` retains JPEG base appearance without generating or preserving HDR gain maps; RAW inputs use the supplied preset.
 
@@ -12,9 +12,13 @@ The Mac, Linux and web editors open with **Histogram** as the default scope. The
 
 See the [build prerequisites](web/README.md#build-and-verify), run `cd web && npm ci && npm run build` from the repository root and open `web/dist/index.html` in Chrome.
 
+## Windows and Linux desktop
+
+Open [Studio](https://carlosguerrero.com/app/storage-saver-studio) in desktop Chrome or Edge and click **Install App** beside Reference. Once Help reports offline readiness, you can reopen the editor without a connection. Close all Studio tabs and windows to apply downloaded updates. On supported systems use **Open with** for photos and **Save** to choose a destination. The installed web app uses the same local WebAssembly engine and browser storage as the website. See [desktop installation](web/README.md#desktop-installation) for details.
+
 ## Linux desktop
 
-Install the [Linux desktop app](linux-desktop/README.md) from **Download for Linux** in the web toolbar or [GitHub Releases](https://github.com/guerrerocarlos/storage-saver-studio/releases/latest). The Debian/Ubuntu package uses Qt WebEngine and runs the full browser editor locally. It adds native Open and Save dialogs, file manager integration and window restoration. No browser or local server needs to be running. The separate Linux CLI below is intended for batch processing.
+The [optional Linux desktop app](linux-desktop/README.md) remains available from [GitHub Releases](https://github.com/guerrerocarlos/storage-saver-studio/releases/latest). The Debian/Ubuntu package uses Qt WebEngine and runs the full browser editor locally. It adds native Open and Save dialogs, file manager integration and window restoration. No browser or local server needs to be running. The separate Linux CLI below is intended for batch processing.
 
 ## SSS Light CLI (SDR RAW batch renderer)
 
@@ -54,19 +58,21 @@ Without authenticated GitHub CLI access, automatic checks are unavailable.
 
 ## Install with Homebrew (macOS 15+)
 
-With [Homebrew](https://brew.sh) and Xcode Command Line Tools installed, run:
+The web toolbar offers **Install with Homebrew** on Mac. Install [Homebrew](https://brew.sh) and the Xcode Command Line Tools (`xcode-select --install` if needed). Quit any existing copy of Studio. In Terminal, run the following commands and review the [formula](Formula/storage-saver-studio.rb) if prompted to trust it.
 
 ```sh
-brew tap guerrerocarlos/storage-saver-studio git@github.com:guerrerocarlos/storage-saver-studio.git
+brew tap guerrerocarlos/storage-saver-studio https://github.com/guerrerocarlos/storage-saver-studio.git
 brew install --HEAD guerrerocarlos/storage-saver-studio/storage-saver-studio
 storage-saver-studio
 ```
 
-The Homebrew formula uses GitHub SSH access. Homebrew
+The public HTTPS tap requires no GitHub account or SSH key. Homebrew
 builds the latest main branch and installs the native dependencies automatically;
 no Python installation is required. The app is installed in the Homebrew Cellar
 and `storage-saver-studio` launches it. You can also open
 `$(brew --prefix storage-saver-studio)/Storage Saver Studio.app` in Finder.
+
+The formula applies an ad hoc signature on your Mac after building. It has no Apple Developer ID signature or Apple notarization. You do not need an Apple Developer account, manual signing or changes to Gatekeeper.
 
 To update or uninstall:
 

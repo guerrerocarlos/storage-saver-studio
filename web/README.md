@@ -21,13 +21,21 @@ The test runs Chrome offline with Playwright, exercises the sample gallery, gene
 
 [Open the hosted editor](https://carlosguerrero.com/app/storage-saver-studio). The app uses the existing W7S deployment for `carlosguerrero.com`. The build compresses the worker and its WebAssembly codecs together. The browser uses `DecompressionStream` once at startup and reuses the worker script locally. The web tests check the 10 MB W7S file limit.
 
-To publish an update, run `npm test` here and copy the tested `dist/index.html` to `public/app/storage-saver-studio/index.html` in [the site repository](https://github.com/guerrerocarlos/carlosguerrero.com). Follow the [site runbook](https://github.com/guerrerocarlos/carlosguerrero.com/blob/main/docs/agent/RUNBOOK.md#storage-saver-studio) to verify the build and push to the site's `main` branch. The site workflow deploys that snapshot.
+To publish an update, run `npm test` here. Copy the editor and its assets into the sibling [site repository](https://github.com/guerrerocarlos/carlosguerrero.com) and follow the [site runbook](https://github.com/guerrerocarlos/carlosguerrero.com/blob/main/docs/agent/RUNBOOK.md#storage-saver-studio) to verify and publish.
 
-## Desktop downloads
+```sh
+cp dist/index.html dist/manifest.webmanifest dist/studio-*.png ../carlosguerrero.com/public/app/storage-saver-studio/
+cp dist/studio-sw.js ../carlosguerrero.com/public/app/
+```
 
-The toolbar button next to Reference reads **Download for Apple Silicon** on macOS and **Download for Linux** on desktop Linux. It opens the matching public [GitHub Release](https://github.com/guerrerocarlos/storage-saver-studio/releases) asset for the build's `VERSION`. macOS gets an Apple silicon DMG. Desktop Linux gets a Debian/Ubuntu package. Windows, mobile, ChromeOS and the installed Linux editor hide the button. Only a user click opens GitHub. No platform lookup service or release API request runs during editing.
+Keep the service worker at `/app/studio-sw.js` so its registration covers the original URL without a trailing slash. Its scope is limited to `/app/storage-saver-studio`. The cache contains the editor, manifest and two icons. Every build computes a revision from their contents and the worker source. Chrome fetches changes in the background and activates a complete update when all Studio tabs and windows close. User photos and edits stay in separate session storage. The local HTML file and Qt package still work without these assets.
 
-Publish both assets before updating the hosted web build. W7S serves only the editor.
+## Desktop installation
+
+- **Windows and Linux** — Open the hosted editor in Chrome or Edge, choose **Install App** next to Reference and confirm. If the browser prompt is unavailable, the button shows menu instructions. The install button disappears in standalone windows. In Help, check for offline readiness before disconnecting. Clearing site data can remove cached files and saved sessions.
+- **File integration** — On supported browsers, choose Studio from **Open with** and grant access to the selected photos. Drag and drop and Ctrl+O also work. In the installed app, Ctrl+S opens a system save picker when available. Single exports use JPEG or AVIF and batches or settings use ZIP. Use a different filename from any open original or reference. Browser tabs keep their normal download behavior. Codec support and memory limits match the web editor.
+- **Linux alternative** — The [Qt package](../linux-desktop/README.md) is still available from [GitHub Releases](https://github.com/guerrerocarlos/storage-saver-studio/releases/latest). Its remembered session is separate from Chrome.
+- **macOS** — **Install with Homebrew** shows [setup, local signing and update instructions](../README.md#install-with-homebrew-macos-15). The public formula builds and signs the app on the Mac.
 
 ## Editor layout
 

@@ -1,3 +1,4 @@
+import { photoName, exportTarget } from "./export-name.js";
 import { toneCurve } from "./tone.js";
 import { scope } from "./scope.js";
 import {
@@ -279,13 +280,7 @@ async function save(jobs) {
         );
       }
     }
-    const base =
-      file.name.replace(/\.[^.]+$/, "").replace(/[^\p{L}\p{N} _-]/gu, "_") ||
-      "Photo";
-    const ext = ["jpeg", "ultra"].includes(output.type) ? "jpg" : "avif";
-    let n = 1,
-      name = base + "-edited." + ext;
-    while (entries[name]) name = base + "-edited-" + ++n + "." + ext;
+    const name = photoName(job, entries);
     if (jobs.length === 1 && !output.sidecar) return { blob, name };
     entries[name] = new Uint8Array(await blob.arrayBuffer());
     if (output.sidecar)
@@ -294,7 +289,7 @@ async function save(jobs) {
       );
   }
   return {
-    name: "Studio-exports.zip",
+    name: exportTarget(jobs).name,
     blob: new Blob([zipSync(entries, { level: 0 })], {
       type: "application/zip",
     }),

@@ -1349,3 +1349,57 @@ body.drag #stage:after {
     display: none;
   }
 }
+
+.installGuide {
+  width: min(640px, 94vw);
+  max-height: 90dvh;
+  line-height: 1.5;
+  color: #dedede;
+  user-select: text;
+}
+.installGuide form {
+  float: right;
+}
+.installGuide h2 {
+  color: white;
+  margin-bottom: 10px;
+  font-size: 19px;
+}
+.installGuide h3 {
+  font-size: 14px;
+  margin: 20px 0 4px;
+  color: white;
+}
+.installGuide p {
+  margin: 6px 0 12px;
+}
+.installGuide a {
+  color: white;
+  text-underline-offset: 3px;
+}
+.installGuide pre {
+  background: #111;
+  padding: 12px;
+  border: 1px solid #3a3a3a;
+  border-radius: 8px;
+  font:
+    12px/1.65 ui-monospace,
+    monospace;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+  color: #eee;
+}
+.installGuide code {
+  color: white;
+  white-space: nowrap;
+}
+#copyBrew {
+  background: #eee;
+  color: #191919;
+  border-radius: 20px;
+  font-weight: 500;
+  padding: 5px 14px;
+}
+#copyBrew:hover {
+  background: white;
+}

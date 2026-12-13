@@ -1,4 +1,5 @@
-import { nativeInstaller } from "./native.js";
+import { exportTarget } from "./export-name.js";
+import { setupInstall, receiveFiles, standalone } from "./native.js";
 import compressedWorker from "../.deps/wasm/worker.js.gz";
 import { setupResizing } from "./layout.js";
 import { curveEditor, disconnectCurve } from "./curves.js";
@@ -30,16 +31,7 @@ const shortcuts = (text) =>
   macKeys ? text : text.replaceAll("⇧", "Shift+").replaceAll("⌘", "Ctrl+");
 for (const el of document.querySelectorAll("[title]"))
   el.title = shortcuts(el.title);
-const installer = nativeInstaller(navigator);
-if (installer) {
-  const link = by("downloadNative");
-  const filename = `StorageSaverStudio-${STUDIO_VERSION}-${installer.suffix}`;
-  link.href = `https://github.com/guerrerocarlos/storage-saver-studio/releases/download/v${STUDIO_VERSION}/${filename}`;
-  link.download = filename;
-  link.title = installer.title;
-  link.append(installer.label);
-  link.hidden = false;
-}
+setupInstall(by);
 const symbols = ICONS;
 const icon = (n) => symbols[n] || "";
 for (const el of document.querySelectorAll("[data-icon]")) {
@@ -1682,10 +1674,43 @@ function summary() {
 }
 let saving = false,
   editing = false;
-function save(items) {
+async function save(items) {
   if (!items.length || saving || crop) return;
   saving = true;
   strip();
+  const jobs = items.map(job);
+  let destination;
+  if (standalone() && window.showSaveFilePicker) {
+    // A system picker must open during the click, before encoding starts.
+    const { name, type, extension } = exportTarget(jobs);
+    try {
+      destination = await window.showSaveFilePicker({
+        suggestedName: name,
+        types: [
+          {
+            description: extension.toUpperCase(),
+            accept: { [type]: ["." + extension] },
+          },
+        ],
+        excludeAcceptAllOption: true,
+      });
+      if (
+        photos.some((p) =>
+          [p.file, p.reference].some(
+            (file) =>
+              file?.name?.toLowerCase() === destination.name.toLowerCase(),
+          ),
+        )
+      ) {
+        throw Error("Choose a different filename to keep the original photo.");
+      }
+    } catch (error) {
+      saving = false;
+      strip();
+      if (error.name !== "AbortError") note(error.message, 0);
+      return;
+    }
+  }
   const exporter = worker();
 
   function finish() {
@@ -1697,9 +1722,27 @@ function save(items) {
     finish();
     note("Export failed. Try a smaller size.", 0);
   };
-  exporter.onmessage = ({ data }) => {
+  exporter.onmessage = async ({ data }) => {
+    if (data.error) {
+      finish();
+      return note(data.error, 0);
+    }
+    if (destination) {
+      try {
+        const writer = await destination.createWritable();
+        await data.blob.stream().pipeTo(writer);
+        note(
+          "Saved · " + destination.name + " · " + size(data.blob.size),
+          5500,
+        );
+      } catch (error) {
+        note("Could not save. " + error.message, 0);
+      } finally {
+        finish();
+      }
+      return;
+    }
     finish();
-    if (data.error) return note(data.error, 0);
     const a = document.createElement("a");
     a.href = URL.createObjectURL(data.blob);
     a.download = data.name;
@@ -1710,7 +1753,7 @@ function save(items) {
       5500,
     );
   };
-  exporter.postMessage({ jobs: items.map(job) });
+  exporter.postMessage({ jobs });
 }
 by("export").onclick = () => save([...selected]);
 const box = by("cropbox");
@@ -1856,8 +1899,7 @@ for (const [key, action] of [
 let clipboard;
 window.onkeydown = (e) => {
   if (!popovers && e.key === "Escape" && menuOpen()) return closeMenu();
-  if (e.defaultPrevented || by("info").open || by("storage").open || menuOpen())
-    return;
+  if (e.defaultPrevented || $("dialog[open]") || menuOpen()) return;
   const k = e.key.toLowerCase(),
     cmd = e.metaKey || e.ctrlKey;
   if (crop) {
@@ -2065,4 +2107,9 @@ setupDisplay(by("hdr"), () => {
   draw();
   if (tab === "HDR") panel();
 });
-start();
+start().then(() =>
+  receiveFiles((files) => {
+    if (crop) return note("Finish cropping, then open the photos again.", 0);
+    return load(files);
+  }, note),
+);
