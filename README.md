@@ -64,7 +64,7 @@ On an Apple Silicon Mac with macOS 15 or later, choose **Install for Apple Silic
 brew tap guerrerocarlos/storage-saver-studio https://github.com/guerrerocarlos/storage-saver-studio.git
 brew trust --formula guerrerocarlos/storage-saver-studio/storage-saver-studio
 brew trust --cask guerrerocarlos/storage-saver-studio/storage-saver-studio-app
-brew install --cask guerrerocarlos/storage-saver-studio/storage-saver-studio-app
+brew install guerrerocarlos/storage-saver-studio/storage-saver-studio guerrerocarlos/storage-saver-studio/storage-saver-studio-app
 ```
 
 The cask installs the formula and creates a shortcut in **Finder → Home → Applications** (`~/Applications`). If you already have a standalone copy, look for **Storage Saver Studio (Homebrew)**. Neither name is overwritten. The link points through Homebrew’s stable `opt` directory and follows upgrades. You can also run `storage-saver-studio` in Terminal. The shortcut cask requires current Homebrew. Run `brew update` first if your installation lacks the trust command.

@@ -35,7 +35,7 @@ Keep the service worker at `/app/studio-sw.js` so its registration covers the or
 - **Windows and Linux** — Open the hosted editor in Chrome or Edge, choose **Install App** next to Reference and confirm. If the browser prompt is unavailable, the button shows menu instructions. The install button disappears in standalone windows. In Help, check for offline readiness before disconnecting. Clearing site data can remove cached files and saved sessions.
 - **File integration** — On supported browsers, choose Studio from **Open with** and grant access to the selected photos. Drag and drop and Ctrl+O also work. In the installed app, Ctrl+S opens a system save picker when available. Single exports use JPEG or AVIF and batches or settings use ZIP. Use a different filename from any open original or reference. Browser tabs keep their normal download behavior. Codec support and memory limits match the web editor.
 - **Linux alternative** — The [Qt package](../linux-desktop/README.md) is still available from [GitHub Releases](https://github.com/guerrerocarlos/storage-saver-studio/releases/latest). Its remembered session is separate from Chrome.
-- **macOS** — **Install for Apple Silicon** shows [setup, local signing and update instructions](../README.md#install-with-homebrew-macos-15). The public formula builds and signs the app on the Mac.
+- **macOS** — **Install for Apple Silicon** shows [setup, local signing and update instructions](../README.md#install-with-homebrew-macos-15). Homebrew downloads and verifies the Apple Silicon release, signs it locally and adds a managed shortcut in `~/Applications`.
 
 ## Editor layout
 

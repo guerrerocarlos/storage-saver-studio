@@ -84,7 +84,7 @@ export function setupInstall(by) {
   by("linuxPackage").hidden = os !== "linux";
   button.append(mac ? "Install for Apple Silicon" : "Install App");
   button.title = mac
-    ? "Build the native macOS app from source"
+    ? "Install the prebuilt macOS app with Homebrew"
     : "Install Storage Saver Studio";
   let prompt,
     installed = false;

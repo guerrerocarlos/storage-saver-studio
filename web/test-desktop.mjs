@@ -155,7 +155,16 @@ export async function testDesktop(browser) {
             "https://github.com/guerrerocarlos/storage-saver-studio.git",
           ),
         );
-        assert(commands.includes("brew install --HEAD"));
+        assert(commands.includes('brew install "$studio" "$studio-app"'));
+        assert(commands.includes('brew trust --formula "$studio"'));
+        assert(commands.includes('brew trust --cask "$studio-app"'));
+        assert(
+          commands.includes(
+            "guerrerocarlos/storage-saver-studio/storage-saver-studio",
+          ),
+        );
+        assert(!commands.includes("--HEAD"));
+        assert((await page.innerText("#brewHelp")).includes("~/Applications"));
         assert((await page.innerText("#brewHelp")).includes("Gatekeeper"));
         await page.evaluate(() => {
           navigator.clipboard.writeText = async (s) => {

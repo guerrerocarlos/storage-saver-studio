@@ -278,44 +278,64 @@
       <form method="dialog"><button title="Close" data-icon="X"></button></form>
       <h2 id="brewHeading">Install Studio on macOS</h2>
       <p>
-        Requires macOS 15 or later,
+        Requires Apple Silicon, macOS 15 or later and current
         <a href="https://brew.sh/" target="_blank" rel="noopener noreferrer"
           >Homebrew</a
-        >
-        and the Xcode Command Line Tools. If you need the tools, run
-        <code>xcode-select --install</code> in Terminal and finish installation
-        first.
+        >. Homebrew downloads the prebuilt app from GitHub Releases and verifies
+        its checksum.
       </p>
-      <h3>Build and launch</h3>
+      <h3>Install and launch</h3>
       <p>
-        Quit any running copy of Studio. Run these commands in Terminal. If
-        Homebrew asks for trust, review the
+        Quit Studio first. These commands trust the Studio
         <a
           href="https://github.com/guerrerocarlos/storage-saver-studio/blob/main/Formula/storage-saver-studio.rb"
           target="_blank"
           rel="noopener noreferrer"
-          >Studio formula</a
+          >formula</a
         >
-        before approving it.
+        and
+        <a
+          href="https://github.com/guerrerocarlos/storage-saver-studio/blob/main/Casks/storage-saver-studio-app.rb"
+          target="_blank"
+          rel="noopener noreferrer"
+          >shortcut cask</a
+        >. Review both before pasting into Terminal.
       </p>
       <pre id="brewCommands">
 brew tap guerrerocarlos/storage-saver-studio \
   https://github.com/guerrerocarlos/storage-saver-studio.git
-brew install --HEAD guerrerocarlos/storage-saver-studio/storage-saver-studio
-storage-saver-studio</pre>
+studio=guerrerocarlos/storage-saver-studio/storage-saver-studio
+brew trust --formula "$studio"
+brew trust --cask "$studio-app"
+brew install "$studio" "$studio-app" &amp;&amp; storage-saver-studio</pre>
       <button id="copyBrew">Copy commands</button>
-      <h3>How signing works</h3>
+      <h3>Find Studio in Finder</h3>
       <p>
-        Homebrew builds the latest source on your Mac. The formula applies an ad
-        hoc signature locally. This build has no Developer ID signature or Apple
-        notarization. You don’t need a developer account, a certificate or
-        changes to Gatekeeper.
+        Choose <b>Go → Home → Applications</b> (<code>~/Applications</code>). If
+        a copy already exists, look for <b>Storage Saver Studio (Homebrew)</b>.
+        The shortcut follows upgrades.
+      </p>
+      <p>
+        Homebrew signs the app locally. It has no Apple Developer ID signature
+        or notarization. Keep Gatekeeper enabled. If prompted, see
+        <a
+          href="https://support.apple.com/en-us/102445"
+          target="_blank"
+          rel="noopener noreferrer"
+          >Apple’s guidance</a
+        >.
       </p>
       <details>
-        <summary>Update Studio</summary>
+        <summary>Update or migrate from --HEAD</summary>
+        <p>
+          Quit Studio, then update Homebrew and the formula. For a previous
+          formula-only install, use the install commands above to add the
+          shortcut. Otherwise, upgrade the cask too.
+        </p>
         <pre>
 brew update
-brew upgrade --fetch-HEAD guerrerocarlos/storage-saver-studio/storage-saver-studio</pre>
+brew upgrade guerrerocarlos/storage-saver-studio/storage-saver-studio
+brew upgrade --cask guerrerocarlos/storage-saver-studio/storage-saver-studio-app</pre>
       </details>
     </dialog>
     <dialog
