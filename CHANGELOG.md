@@ -1,5 +1,11 @@
 # Changelog
 
+## [1.2.2] - 2026-12-14
+
+- The macOS Luminance curve starts with larger endpoint dots and Bézier handles aligned to the curve. Click to select a point and drag each handle in either direction.
+- Delete removes the focused luminance point. Removing photos from the carousel asks for confirmation and keeps the original files.
+- macOS ignores videos and other non-photo files in drag-and-drop imports, including mixed drops with photos.
+
 ## [1.2.1] - 2026-12-13
 
 - The Homebrew app now adds a Finder shortcut on first launch. Restore it from Storage Saver Studio → Add to Applications.
