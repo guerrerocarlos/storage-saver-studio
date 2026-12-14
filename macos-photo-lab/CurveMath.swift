@@ -196,9 +196,32 @@ struct LuminanceEdits:Codable,Equatable {
     var handles=LuminanceKnots(inputs:[],outputs:[])
     var explicitEndpoints:Bool?=nil
     var splineTangents:[Double:Double]?=nil
+    enum SplineSide:CaseIterable {case incoming,outgoing}
+    struct HandlePosition:Codable,Equatable {
+        var fraction:Double
+        var outputOffset:Double
+        var valid:Bool {(0...1).contains(fraction) && (-1...1).contains(outputOffset)}
+    }
+    struct SplineHandles:Codable,Equatable {
+        var incoming:HandlePosition?
+        var outgoing:HandlePosition?
+        subscript(side:SplineSide)->HandlePosition? {
+            get {side == .incoming ? incoming:outgoing}
+            set {
+                switch side {
+                case .incoming:incoming=newValue
+                case .outgoing:outgoing=newValue
+                }
+            }
+        }
+    }
+    var splineHandles:[Double:SplineHandles]?=nil
     var valid:Bool {
         base.inputs.count>=2 && base.valid && handles.valid &&
-        (splineTangents ?? [:]).allSatisfy { handles.inputs.contains($0.key) && $0.value.isFinite && abs($0.value)<=1e9 }
+        (splineTangents ?? [:]).allSatisfy { handles.inputs.contains($0.key) && $0.value.isFinite && abs($0.value)<=1e9 } &&
+        (splineHandles ?? [:]).allSatisfy { input,pair in
+            handles.inputs.contains(input) && (pair.incoming?.valid ?? true) && (pair.outgoing?.valid ?? true)
+        }
     }
     var editablePoints:LuminanceKnots {
         explicitEndpoints == true ? handles : withBoundaryPoints
@@ -215,13 +238,78 @@ struct LuminanceEdits:Codable,Equatable {
     }
     mutating func remove(_ index:Int) {
         guard handles.inputs.indices.contains(index) else{return}
-        splineTangents?.removeValue(forKey:handles.inputs[index])
+        resetSplineHandles(at:handles.inputs[index])
         handles.remove(at:index)
     }
     mutating func setTangent(_ slope:Double,at index:Int) {
         guard handles.inputs.indices.contains(index),slope.isFinite else{return}
         splineTangents=splineTangents ?? [:]
         splineTangents?[handles.inputs[index]]=max(-1e9,min(1e9,slope))
+    }
+    mutating func resetSplineHandles(at input:Double) {
+        splineTangents?.removeValue(forKey:input)
+        splineHandles?.removeValue(forKey:input)
+        if splineHandles?.isEmpty==true {splineHandles=nil}
+    }
+    private func neighbor(of index:Int,side:SplineSide)->Int {
+        side == .incoming ? index-1:index+1
+    }
+    mutating func moveSplineHandle(at index:Int,side:SplineSide,to position:CGPoint) {
+        guard handles.inputs.indices.contains(index),position.x.isFinite,position.y.isFinite else{return}
+        let input=handles.inputs[index],output=handles.outputs[index]
+        let points=withBoundaryPoints
+        guard let anchor=points.inputs.firstIndex(of:input) else{return}
+        let adjacent=neighbor(of:anchor,side:side)
+        guard points.inputs.indices.contains(adjacent) else{return}
+        let span=points.inputs[adjacent]-input
+        var pair=splineHandles?[input] ?? SplineHandles()
+        pair[side]=HandlePosition(fraction:BezierCurve.clamp((position.x-input)/span),
+                                  outputOffset:BezierCurve.clamp(position.y)-output)
+        if splineHandles==nil {splineHandles=[:]}
+        splineHandles?[input]=pair
+    }
+    private func referenceSpline(for anchors:LuminanceKnots)->LuminanceKnots? {
+        guard base.inputs != base.outputs else{return nil}
+        return LuminanceKnots(inputs:anchors.inputs,outputs:anchors.inputs.map{base.value(at:$0)}).smoothed()
+    }
+    private func controlPoint(_ anchors:LuminanceKnots,_ slopes:[Double],index:Int,side:SplineSide,
+                              reference:LuminanceKnots?,forDisplay:Bool)->CGPoint {
+        let input=anchors.inputs[index],output=anchors.outputs[index]
+        let span=anchors.inputs[neighbor(of:index,side:side)]-input
+        let custom=splineHandles?[input]?[side]
+        let x=input+span*(custom?.fraction ?? 1.0/3)
+        let correction=reference.map{base.value(at:x)-$0.value(at:x)} ?? 0
+        if let custom {
+            let displayed=BezierCurve.clamp(output+custom.outputOffset)
+            return CGPoint(x:x,y:forDisplay ? displayed:displayed-correction)
+        }
+        let slope=splineTangents?[input] ?? slopes[index]
+        let y=BezierCurve.clamp(output+(x-input)*slope)
+        return CGPoint(x:x,y:forDisplay ? BezierCurve.clamp(y+correction):y)
+    }
+    func splineHandlePositions(at index:Int)->[(side:SplineSide,position:CGPoint)] {
+        let points=editablePoints
+        guard points.inputs.indices.contains(index) else{return []}
+        let anchors=withBoundaryPoints
+        guard let anchor=anchors.inputs.firstIndex(of:points.inputs[index]) else{return []}
+        let slopes=anchors.automaticTangents(),reference=referenceSpline(for:anchors)
+        return SplineSide.allCases.compactMap { side in
+            guard anchors.inputs.indices.contains(neighbor(of:anchor,side:side)) else{return nil}
+            let position=controlPoint(anchors,slopes,index:anchor,side:side,reference:reference,forDisplay:true)
+            return (side,position)
+        }
+    }
+    private func bezierSamples(_ anchors:LuminanceKnots,reference:LuminanceKnots?)->LuminanceKnots {
+        let slopes=anchors.automaticTangents()
+        let controls=(0..<(anchors.inputs.count-1)).map { index in
+            let start=anchors.inputs[index],width=anchors.inputs[index+1]-start
+            let first=controlPoint(anchors,slopes,index:index,side:.outgoing,reference:reference,forDisplay:false)
+            let second=controlPoint(anchors,slopes,index:index+1,side:.incoming,reference:reference,forDisplay:false)
+            return [(first.x-start)/width,first.y,(second.x-start)/width,second.y]
+        }
+        let curve=BezierCurve(x:anchors.inputs,y:anchors.outputs,handles:controls)
+        let (x,y)=curve.baked(tolerance:1.0/4096)
+        return LuminanceKnots(inputs:x,outputs:y)
     }
     mutating func move(_ index:Int,input:Double?=nil,output:Double) {
         guard handles.inputs.indices.contains(index) else{return}
@@ -233,23 +321,28 @@ struct LuminanceEdits:Codable,Equatable {
             if let tangent=splineTangents?.removeValue(forKey:oldInput) {
                 splineTangents?[handles.inputs[index]]=tangent
             }
+            if let pair=splineHandles?.removeValue(forKey:oldInput) {
+                splineHandles?[handles.inputs[index]]=pair
+            }
         }
         handles.outputs[index]=BezierCurve.clamp(output)
     }
     var rendered:LuminanceKnots {
         guard !handles.inputs.isEmpty else{return base}
         let overrides=splineTangents ?? [:]
-        if overrides.isEmpty,handles.inputs.allSatisfy({$0==0 || $0==1}),
+        let hasPositionedHandles=splineHandles?.isEmpty==false
+        if !hasPositionedHandles,overrides.isEmpty,handles.inputs.allSatisfy({$0==0 || $0==1}),
            zip(handles.inputs,handles.outputs).allSatisfy({base.value(at:$0.0)==$0.1}) {return base}
-        if base.inputs==base.outputs {return withBoundaryPoints.smoothed(overrides:overrides)}
-        if overrides.isEmpty {return linearSamples.smoothed()}
+        if !hasPositionedHandles {
+            if base.inputs==base.outputs {return withBoundaryPoints.smoothed(overrides:overrides)}
+            if overrides.isEmpty {return linearSamples.smoothed()}
+        }
 
-        // Apply the edited spline relative to the baseline between the visible
-        // anchors, retaining the learned profile’s fine detail.
+        // Preserve the learned profile’s fine detail underneath the editable spline.
         let anchors=withBoundaryPoints
-        let spline=anchors.smoothed(overrides:overrides)
-        let baselineAnchors=LuminanceKnots(inputs:anchors.inputs,outputs:anchors.inputs.map{base.value(at:$0)})
-        let reference=baselineAnchors.smoothed()
+        let reference=referenceSpline(for:anchors)
+        let spline=hasPositionedHandles ? bezierSamples(anchors,reference:reference):anchors.smoothed(overrides:overrides)
+        guard let reference else{return spline}
         var inputs=Set(spline.inputs)
         inputs.formUnion(base.inputs)
         inputs.formUnion(reference.inputs)

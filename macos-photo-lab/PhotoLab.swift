@@ -3845,7 +3845,7 @@ struct BaselineEditor: View {
     @State private var selected: PointID?
     @AppStorage("showCurveSplineHandles") private var showSplineHandles=true
     @State private var draggingPoint=false
-    @State private var tangentInput:Double?
+    @State private var splineDrag:(side:LuminanceEdits.SplineSide,offset:CGPoint)?
     struct PointID: Equatable,Hashable { let row:Int;let channel:Int }
     init(original:LearnedBaseline,advanced:AdvancedSettings,enabled:Binding<Bool>,tab:Binding<Int>,logarithmic:Binding<Bool>,rgbChannel:Binding<Int>,onApply:@escaping(AdvancedSettings)->Void) {
         self.original=original
@@ -3902,27 +3902,22 @@ struct BaselineEditor: View {
         }
         return (0..<13).flatMap { row in (0..<3).filter{rgbChannel == -1 || rgbChannel==$0}.map{PointID(row:row,channel:$0)} }
     }
+    private func isEndpoint(_ id:PointID)->Bool {
+        tab==0 && (id.row==0 || id.row==handles.inputs.count-1)
+    }
     private func nearest(_ location:CGPoint,_ size:CGSize)->PointID? {
         var closest:PointID?
-        var limit:CGFloat=7
+        var limit=CGFloat.infinity
         for id in ids {
             let candidate=point(id,size)
             let distance=hypot(candidate.x-location.x,candidate.y-location.y)
-            if distance<limit {
+            let hitRadius:CGFloat=isEndpoint(id) ? 13:7
+            if distance<hitRadius,distance<limit {
                 closest=id
                 limit=distance
             }
         }
         return closest
-    }
-    private func tangentControls(_ id:PointID)->[CGPoint] {
-        let points=handles
-        let row=id.row,input=points.inputs[row],output=points.outputs[row]
-        let slope=luminance.splineTangents?[input] ?? points.automaticTangents()[row]
-        return [row-1,row+1].filter{points.inputs.indices.contains($0)}.map { neighbor in
-            let delta=(points.inputs[neighbor]-input)/3
-            return CGPoint(x:input+delta,y:BezierCurve.clamp(output+delta*slope))
-        }
     }
     private func graphPosition(_ p:CGPoint,_ size:CGSize)->CGPoint {
         CGPoint(x:scaleX(p.x)*size.width,y:(1-p.y)*size.height)
@@ -3935,16 +3930,18 @@ struct BaselineEditor: View {
         draft=next
     }
     private func beginPoint(_ location:CGPoint,_ size:CGSize) {
-        draggingPoint=false;tangentInput=nil
+        draggingPoint=false;splineDrag=nil
         let hit=nearest(location,size)
         if tab==0,showSplineHandles,let id=activeSelection {
             let distance: (CGPoint)->CGFloat = { hypot($0.x-location.x,$0.y-location.y) }
             let pointDistance=hit.map{distance(point($0,size))} ?? .infinity
-            let controls=tangentControls(id)
-            if let closest=controls.min(by:{distance(graphPosition($0,size))<distance(graphPosition($1,size))}),
-               distance(graphPosition(closest,size))<min(7,pointDistance) {
-                tangentInput=closest.x
-                return
+            let controls=luminance.splineHandlePositions(at:id.row)
+            if let closest=controls.min(by:{distance(graphPosition($0.position,size))<distance(graphPosition($1.position,size))}) {
+                let center=graphPosition(closest.position,size)
+                if distance(center)<9,distance(center)<=pointDistance {
+                    splineDrag=(closest.side,CGPoint(x:center.x-location.x,y:center.y-location.y))
+                    return
+                }
             }
         }
         if let hit {
@@ -3967,9 +3964,10 @@ struct BaselineEditor: View {
         if tab==0 {
             var edits=luminance
             edits.materializeEndpoints()
-            if let tangentInput {
-                let dx=tangentInput-handles.inputs[id.row]
-                if dx != 0 {edits.setTangent((y-handles.outputs[id.row])/dx,at:id.row)}
+            if let splineDrag {
+                let input=unscaleX(BezierCurve.clamp((location.x+splineDrag.offset.x)/size.width))
+                let output=BezierCurve.clamp(1-(location.y+splineDrag.offset.y)/size.height)
+                edits.moveSplineHandle(at:id.row,side:splineDrag.side,to:CGPoint(x:input,y:output))
             } else if draggingPoint {
                 edits.move(id.row,input:unscaleX(x),output:y)
             } else {return}
@@ -3995,7 +3993,7 @@ struct BaselineEditor: View {
             var edits=luminance
             edits.materializeEndpoints()
             let input=edits.handles.inputs[id.row]
-            edits.splineTangents?.removeValue(forKey:input)
+            edits.resetSplineHandles(at:input)
             edits.move(id.row,output:edits.base.value(at:input))
             applyLuminance(edits)
         } else {draft.coefficients![id.row][id.channel]=original.coefficients[id.row][id.channel]}
@@ -4003,7 +4001,7 @@ struct BaselineEditor: View {
     private func clearSelection() {
         selected=nil
         draggingPoint=false
-        tangentInput=nil
+        splineDrag=nil
     }
     private func deleteSelected() {
         guard let id=activeSelection else{return}
@@ -4063,7 +4061,7 @@ struct BaselineEditor: View {
         }
     }
     private var axisWidth:CGFloat {tab==0 ? 34:45}
-    private let axisInset:CGFloat=7
+    private var axisInset:CGFloat {tab==0 ? 10:7}
     private var verticalAxis:some View {
         GeometryReader {geo in
             ForEach(0..<5,id:\.self){i in
@@ -4127,7 +4125,7 @@ struct BaselineEditor: View {
                 HStack(spacing:4) {
                     FlatSwitch(title:"Spline handles",isOn:$showSplineHandles).pointingCursor()
                     Text("Spline handles")
-                }.help("Drag a selected point’s spline handle to adjust the curve’s slope.")
+                }.help("Drag a spline handle horizontally or vertically to reshape the curve.")
             }
             Spacer(minLength:2)
             Text(tab==0 ? "Delete removes · ↑↓ adjusts":"Delete resets · ↑↓ adjusts")
@@ -4205,8 +4203,8 @@ struct BaselineEditor: View {
                         ctx.stroke(line,with:.color(color.opacity(0.85)),style:StrokeStyle(lineWidth:1.8,dash:tab==0 || ch==0 ? []:ch==1 ? [6,3]:[2,3]))
                         if tab==0,showSplineHandles,let id=activeSelection {
                             let anchor=point(id,sz)
-                            for control in tangentControls(id) {
-                                let p=graphPosition(control,sz)
+                            for control in luminance.splineHandlePositions(at:id.row) {
+                                let p=graphPosition(control.position,sz)
                                 var arm=Path()
                                 arm.move(to:anchor);arm.addLine(to:p)
                                 ctx.stroke(arm,with:.color(markerColor.opacity(0.6)),lineWidth:1)
@@ -4216,7 +4214,7 @@ struct BaselineEditor: View {
                         }
                         for id in points {
                             let p=point(id,sz)
-                            let radius:CGFloat=selected==id ? 6:3.2
+                            let radius:CGFloat=isEndpoint(id) ? (selected==id ? 8:6):(selected==id ? 6:3.2)
                             let marker=Path(ellipseIn:CGRect(x:p.x-radius,y:p.y-radius,width:2*radius,height:2*radius))
                             ctx.fill(marker,with:.color(color))
                             if selected==id {ctx.stroke(marker,with:.color(markerColor),lineWidth:1.8)}
@@ -4227,7 +4225,7 @@ struct BaselineEditor: View {
                 GraphInteraction(hasPointSelection:activeSelection != nil,
                                  begin:{location in beginPoint(inside(location),size)},
                                  drag:{location in if let id=activeSelection {dragPoint(id,inside(location),size)}},
-                                 end:{draggingPoint=false;tangentInput=nil},arrow:increment,
+                                 end:{draggingPoint=false;splineDrag=nil},arrow:increment,
                                  deleteSelection:deleteSelected,clearSelection:clearSelection)
                 .accessibilityLabel("Interactive graph mouse tracking")
             }

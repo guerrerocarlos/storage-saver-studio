@@ -54,6 +54,41 @@ import Foundation
             precondition(edits.editablePoints.inputs.isEmpty && edits.rendered==base)
         }
         print("Default endpoint dots, spline edits, persistence and deletion verified")
+        let identity=LuminanceKnots(inputs:[0,1],outputs:[0,1])
+        var freeSpline=LuminanceEdits(base:identity)
+        let start=freeSpline.splineHandlePositions(at:0).first!
+        let end=freeSpline.splineHandlePositions(at:1).first!
+        precondition(start.side == .outgoing && end.side == .incoming)
+        precondition(abs(start.position.x-1.0/3)<1e-12 && abs(start.position.y-start.position.x)<1e-12)
+        precondition(abs(end.position.x-2.0/3)<1e-12 && abs(end.position.y-end.position.x)<1e-12)
+        freeSpline.materializeEndpoints()
+        freeSpline.moveSplineHandle(at:0,side:.outgoing,to:CGPoint(x:0.8,y:0.25))
+        let moved=freeSpline.splineHandlePositions(at:0).first!.position
+        precondition(abs(moved.x-0.8)<1e-12 && abs(moved.y-0.25)<1e-12)
+        let unchangedEnd=freeSpline.splineHandlePositions(at:1).first!.position
+        precondition(unchangedEnd.x==end.position.x && unchangedEnd.y==end.position.y)
+        let firstShape=freeSpline.rendered
+        freeSpline.moveSplineHandle(at:0,side:.outgoing,to:CGPoint(x:0.4,y:0.25))
+        precondition(freeSpline.rendered.valid && abs(freeSpline.rendered.value(at:0.5)-firstShape.value(at:0.5))>0.02)
+        let saved=try! JSONEncoder().encode(freeSpline)
+        precondition(try! JSONDecoder().decode(LuminanceEdits.self,from:saved)==freeSpline)
+        freeSpline.move(0,input:0.1,output:0.1)
+        precondition(freeSpline.valid && freeSpline.splineHandles?[0.1]?.outgoing != nil)
+        freeSpline.remove(0)
+        precondition(freeSpline.valid && freeSpline.splineHandles==nil && freeSpline.rendered==identity)
+
+        let learned=LuminanceKnots(inputs:[0,0.2,1],outputs:[0,0.45,0.98])
+        var learnedSpline=LuminanceEdits(base:learned)
+        for index in 0...1 {
+            let control=learnedSpline.splineHandlePositions(at:index).first!.position
+            precondition(abs(control.y-learned.value(at:control.x))<1e-12)
+        }
+        learnedSpline.materializeEndpoints()
+        learnedSpline.moveSplineHandle(at:1,side:.incoming,to:CGPoint(x:0.2,y:0.65))
+        let movedLearned=learnedSpline.splineHandlePositions(at:1).first!.position
+        precondition(abs(movedLearned.x-0.2)<1e-12 && abs(movedLearned.y-0.65)<1e-12)
+        precondition(learnedSpline.rendered.valid && learnedSpline.rendered != learned)
+        print("Initial handle alignment, free two-axis placement and saved spline controls verified")
         var curve=BezierCurve(x:[0,0.4,1],y:[0,0.5,1],handles:[[0.2,0.05,0.75,0.9],[0.1,0.55,0.8,0.95]])
         let original=curve
         precondition(curve.insert(at:0.23) != nil)
