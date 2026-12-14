@@ -632,10 +632,11 @@ final class Model: ObservableObject {
         }
     }
     func queueRawFiles(_ urls:[URL],completion:(()->Void)?=nil)->Bool {
-        guard !urls.isEmpty else{return false}
+        let photos=urls.filter(PhotoSource.isPhoto)
+        guard !photos.isEmpty else{return false}
         // Read folder defaults on the same utility queue as sidecars so
         // importing from removable or network storage never blocks editing.
-        return reopenExports(urls,completion:completion)
+        return reopenExports(photos,completion:completion)
     }
     private func reopenExports(_ urls:[URL],completion:(()->Void)?=nil)->Bool {
         let known=filmstrip.entries.map(\.source)+urls
@@ -2967,11 +2968,11 @@ struct ContentView: View {
                 return true
             }
         }
-        let raws=files.filter {url in
-            guard !ExportedPhotoImport.isSettingsFile(url) else{return false}
+        let photos=files.filter {url in
+            guard PhotoSource.isPhoto(url) else{return false}
             return (try? url.resourceValues(forKeys:[.isRegularFileKey]).isRegularFile)==true
         }
-        return m.queueRawFiles(raws)
+        return m.queueRawFiles(photos)
     }
     var filmstripResizeHandle:some View {
         ZStack {
@@ -3589,7 +3590,8 @@ struct ContentView: View {
         case .photos:return handleFileDrop(urls)
         case .reference:
             // The left pane is a single reference, not a batch import.
-            guard urls.count==1,let url=urls.first,url.isFileURL,let owner=m.filmstrip.selectedID else{return handleFileDrop(urls)}
+            guard urls.count==1,let url=urls.first,let owner=m.filmstrip.selectedID else{return handleFileDrop(urls)}
+            guard PhotoSource.isPhoto(url) else{return false}
             referencePhoto.activate(owner:owner,reference:m.reference(for:owner),visible:m.referenceVisible(for:owner))
             return referencePhoto.load(url,for:owner,onSuccess:{[weak m] id,link in m?.setReference(link,for:id)},
                                        onFailure:{[weak m] message in m?.showError(message)})

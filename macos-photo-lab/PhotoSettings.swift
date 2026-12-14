@@ -2,18 +2,29 @@ import Foundation
 import UniformTypeIdentifiers
 
 enum PhotoSource {
-    // Route developed images through ImageIO. Camera formats retain the
-    // LibRaw path, even when the system has a thumbnail decoder for them.
-    static func isRendered(_ url:URL)->Bool {
+    private enum Kind {case raw,rendered}
+
+    private static func kind(_ url:URL)->Kind? {
         let ext=url.pathExtension.lowercased()
         switch ext {
-        case "jpg","jpeg","avif","heif","heic","png","webp","tif","tiff","bmp","gif","jxl","jp2","exr","hdr":return true
-        case "raw","dng","cr2","cr3","crw","nef","arw","raf","orf","rw2","pef","srw","nrw","3fr","iiq","gpr":return false
+        case "jpg","jpeg","avif","heif","heic","png","webp","tif","tiff","bmp","gif","jxl","jp2","exr","hdr":
+            return .rendered
+        case "raw","dng","cr2","cr3","crw","nef","arw","raf","orf","rw2","pef","srw","nrw","3fr","iiq","gpr",
+             "rwl","rwz","dcr","kdc","mrw","mos","mef","erf","fff","x3f","sr2","srf","dcs","k25","bay","cap","eip","mdc","ptx","pxn","sti":
+            return .raw
         default:
-            guard let type=UTType(filenameExtension:ext) else{return false}
-            return type.conforms(to:.image) && !type.conforms(to:.rawImage)
+            guard let type=UTType(filenameExtension:ext) else{return nil}
+            if type.conforms(to:.rawImage) {return .raw}
+            return type.conforms(to:.image) ? .rendered:nil
         }
     }
+
+    static func isPhoto(_ url:URL)->Bool {
+        url.isFileURL && kind(url) != nil
+    }
+
+    // Camera formats retain the LibRaw path even when ImageIO has a decoder.
+    static func isRendered(_ url:URL)->Bool {kind(url) == .rendered}
 }
 
 enum SettingsFolderNaming {

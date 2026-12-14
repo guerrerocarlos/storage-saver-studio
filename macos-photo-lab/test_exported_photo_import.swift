@@ -14,11 +14,20 @@ import Foundation
         let ordinary=dir.appendingPathComponent("ordinary.JPG")
         precondition(PhotoSource.isRendered(ordinary) && ExportedPhotoImport.matchingSidecar(for:ordinary)==nil)
         for ext in ["HEIC","heif","avif","PNG","tiff","webp","bmp","gif"] {
-            precondition(PhotoSource.isRendered(dir.appendingPathComponent("photo."+ext)))
+            let photo=dir.appendingPathComponent("photo."+ext)
+            precondition(PhotoSource.isPhoto(photo) && PhotoSource.isRendered(photo))
         }
-        for ext in ["dng","cr3","arw","raf","nef"] {
-            precondition(!PhotoSource.isRendered(dir.appendingPathComponent("photo."+ext)))
+        for ext in ["dng","cr3","arw","raf","nef","ORF","MOS","x3f"] {
+            let photo=dir.appendingPathComponent("photo."+ext)
+            precondition(PhotoSource.isPhoto(photo) && !PhotoSource.isRendered(photo))
         }
+        let nonPhotos=["movie.MOV","movie.mp4","movie.mkv","clip.r3d","audio.mp3","document.pdf","notes.txt","settings.sss.json","archive.zip","unknown"].map {
+            dir.appendingPathComponent($0)
+        }
+        let mixed=[nonPhotos[0],raw]+nonPhotos.dropFirst()+[ordinary]
+        precondition(mixed.filter(PhotoSource.isPhoto)==[raw,ordinary])
+        precondition(!PhotoSource.isPhoto(URL(string:"https://example.com/photo.jpg")!))
+        print("Mixed import keeps RAW and rendered photos and skips videos and other non-photo files")
         let image=dir.appendingPathComponent("photo-20261208-123456.AVIF")
         let sidecar=ExportedPhotoImport.sidecarURL(for:image)
         precondition(sidecar.deletingLastPathComponent().lastPathComponent==".sss")

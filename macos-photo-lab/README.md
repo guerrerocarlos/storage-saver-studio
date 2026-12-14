@@ -44,7 +44,7 @@ Theme settings are local and affect UI drawing only.
 The compact top toolbar shares the window’s traffic-light row. Use the
 blank space between its controls to drag the window. The toolbar accepts
 photo drops through the native window import target. This also covers the
-sidebar, preview footer and empty window areas.
+sidebar, preview footer and empty window areas. Videos and other non-photo files are silently skipped, including in mixed drops with photos.
 
 
 ## Browser integration
