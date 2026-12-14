@@ -131,14 +131,13 @@ extension LuminanceKnots {
 }
 
 extension LuminanceKnots {
-    /// Shape-preserving cubic Hermite interpolation (PCHIP). Match tone.js.
-    /// Bake ordinary samples so the graph, Metal, CPU and saved recipes all
-    /// use the same curve, including readers that understand only linear knots.
-    func smoothed()->Self {
-        guard inputs.count>2 else{return self}
+    /// Shape-preserving cubic Hermite tangents. Match the automatic curve in tone.js.
+    func automaticTangents()->[Double] {
+        guard inputs.count>=2 else{return Array(repeating:0,count:inputs.count)}
         let last=inputs.count-1
         let h=(0..<last).map{inputs[$0+1]-inputs[$0]}
         let d=(0..<last).map{(outputs[$0+1]-outputs[$0])/h[$0]}
+        if last==1 {return [d[0],d[0]]}
         func endpoint(_ a:Int,_ b:Int)->Double {
             let slope=d[a]+h[a]/(h[a]+h[b])*(d[a]-d[b])
             if slope*d[a]<=0 {return 0}
@@ -148,14 +147,29 @@ extension LuminanceKnots {
         tangent[0]=endpoint(0,1)
         tangent[last]=endpoint(last-1,last-2)
         for i in 1..<last where d[i-1]*d[i]>0 {
-            let a=2*h[i]+h[i-1],b=h[i]+2*h[i-1]
+            let a=2*h[i]+h[i-1],b=h[i]+h[i-1]*2
             tangent[i]=(a+b)/(a/d[i-1]+b/d[i])
         }
+        return tangent
+    }
+
+    /// Bake ordinary samples for the editor, CPU, Metal and saved recipes.
+    func smoothed(overrides:[Double:Double]=[:])->Self {
+        guard inputs.count>2 || (inputs.count==2 && !overrides.isEmpty) else{return self}
+        let last=inputs.count-1
+        let automatic=automaticTangents()
+        let tangent=inputs.indices.map{overrides[inputs[$0]] ?? automatic[$0]}
         var samples=Self(inputs:[],outputs:[])
         for i in 0..<last {
             samples.inputs.append(inputs[i]);samples.outputs.append(outputs[i])
-            let dy=outputs[i+1]-outputs[i]
-            let m=tangent[i]*h[i],n=tangent[i+1]*h[i]
+            let dy=outputs[i+1]-outputs[i],width=inputs[i+1]-inputs[i]
+            var m=tangent[i]*width,n=tangent[i+1]*width
+            if overrides[inputs[i]] != nil {
+                m=3*(BezierCurve.clamp(outputs[i]+m/3)-outputs[i])
+            }
+            if overrides[inputs[i+1]] != nil {
+                n=3*(outputs[i+1]-BezierCurve.clamp(outputs[i+1]-n/3))
+            }
             let b=3*dy-2*m-n,a=m+n-2*dy
             // Linear interpolation error <= max |f''| / (8 * steps²).
             // Keep it under 1/4096, using a single segment for straight lines.
@@ -163,7 +177,7 @@ extension LuminanceKnots {
             guard curvature.isFinite,curvature>1.0/512 else{continue}
             let steps=Int(ceil(sqrt(curvature*512)))
             for j in 1..<steps {
-                let t=Double(j)/Double(steps),x=inputs[i]+h[i]*t
+                let t=Double(j)/Double(steps),x=inputs[i]+width*t
                 guard x>samples.inputs.last!,x<inputs[i+1] else{continue}
                 samples.inputs.append(x)
                 samples.outputs.append(BezierCurve.clamp(outputs[i]+t*(m+t*(b+t*a))))
@@ -180,27 +194,69 @@ extension LuminanceKnots {
 struct LuminanceEdits:Codable,Equatable {
     let base:LuminanceKnots
     var handles=LuminanceKnots(inputs:[],outputs:[])
-    var valid:Bool {base.inputs.count>=2 && base.valid && handles.valid}
+    var explicitEndpoints:Bool?=nil
+    var splineTangents:[Double:Double]?=nil
+    var valid:Bool {
+        base.inputs.count>=2 && base.valid && handles.valid &&
+        (splineTangents ?? [:]).allSatisfy { handles.inputs.contains($0.key) && $0.value.isFinite && abs($0.value)<=1e9 }
+    }
+    var editablePoints:LuminanceKnots {
+        explicitEndpoints == true ? handles : withBoundaryPoints
+    }
+    private var withBoundaryPoints:LuminanceKnots {
+        var points=handles
+        if points.inputs.first != 0 {points.inputs.insert(0,at:0);points.outputs.insert(base.value(at:0),at:0)}
+        if points.inputs.last != 1 {points.inputs.append(1);points.outputs.append(base.value(at:1))}
+        return points
+    }
+    mutating func materializeEndpoints() {
+        handles=editablePoints
+        explicitEndpoints=true
+    }
+    mutating func remove(_ index:Int) {
+        guard handles.inputs.indices.contains(index) else{return}
+        splineTangents?.removeValue(forKey:handles.inputs[index])
+        handles.remove(at:index)
+    }
+    mutating func setTangent(_ slope:Double,at index:Int) {
+        guard handles.inputs.indices.contains(index),slope.isFinite else{return}
+        splineTangents=splineTangents ?? [:]
+        splineTangents?[handles.inputs[index]]=max(-1e9,min(1e9,slope))
+    }
     mutating func move(_ index:Int,input:Double?=nil,output:Double) {
         guard handles.inputs.indices.contains(index) else{return}
         if let input=input {
+            let oldInput=handles.inputs[index]
             let lo=index==0 ? 0:handles.inputs[index-1]+1e-9
             let hi=index==handles.inputs.count-1 ? 1:handles.inputs[index+1]-1e-9
-            handles.inputs[index]=max(lo,min(hi,input))
+            if lo<=hi {handles.inputs[index]=max(lo,min(hi,input))}
+            if let tangent=splineTangents?.removeValue(forKey:oldInput) {
+                splineTangents?[handles.inputs[index]]=tangent
+            }
         }
         handles.outputs[index]=BezierCurve.clamp(output)
     }
     var rendered:LuminanceKnots {
         guard !handles.inputs.isEmpty else{return base}
-        // On an identity profile, hidden calibration samples must not anchor
-        // the spline. A learned profile still contributes its tonal shape.
-        if base.inputs==base.outputs {
-            var anchors=handles
-            if anchors.inputs.first!>0 {anchors.inputs.insert(0,at:0);anchors.outputs.insert(0,at:0)}
-            if anchors.inputs.last!<1 {anchors.inputs.append(1);anchors.outputs.append(1)}
-            return anchors.smoothed()
-        }
-        return linearSamples.smoothed()
+        let overrides=splineTangents ?? [:]
+        if overrides.isEmpty,handles.inputs.allSatisfy({$0==0 || $0==1}),
+           zip(handles.inputs,handles.outputs).allSatisfy({base.value(at:$0.0)==$0.1}) {return base}
+        if base.inputs==base.outputs {return withBoundaryPoints.smoothed(overrides:overrides)}
+        if overrides.isEmpty {return linearSamples.smoothed()}
+
+        // Apply the edited spline relative to the baseline between the visible
+        // anchors, retaining the learned profile’s fine detail.
+        let anchors=withBoundaryPoints
+        let spline=anchors.smoothed(overrides:overrides)
+        let baselineAnchors=LuminanceKnots(inputs:anchors.inputs,outputs:anchors.inputs.map{base.value(at:$0)})
+        let reference=baselineAnchors.smoothed()
+        var inputs=Set(spline.inputs)
+        inputs.formUnion(base.inputs)
+        inputs.formUnion(reference.inputs)
+        let ordered=inputs.sorted()
+        return LuminanceKnots(inputs:ordered,outputs:ordered.map {
+            BezierCurve.clamp(spline.value(at:$0)+base.value(at:$0)-reference.value(at:$0))
+        })
     }
     /// Interpolate the offset from the starting curve between successive
     /// handles. The renderer still consumes ordinary, strictly ordered knots.

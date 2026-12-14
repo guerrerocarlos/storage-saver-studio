@@ -33,7 +33,27 @@ import Foundation
             edits.handles.remove(at:0);edits.handles.remove(at:0)
             precondition(edits.handles.inputs.isEmpty && edits.rendered==base)
         }
-        print("Empty starting graph, free movement across preset samples, independent handles and exact restoration verified")
+        print("Free movement across preset samples, independent points and exact restoration verified")
+        for base in [LuminanceKnots(inputs:[0,0.2,1],outputs:[0,0.2,1]),
+                     LuminanceKnots(inputs:[0,0.2,1],outputs:[0,0.45,0.98])] {
+            var edits=LuminanceEdits(base:base)
+            precondition(edits.editablePoints.inputs==[0,1] && edits.rendered==base)
+            edits.materializeEndpoints()
+            precondition(edits.rendered==base)
+            edits.setTangent(0,at:0)
+            precondition(edits.rendered.valid && edits.rendered != base)
+            precondition(edits.rendered.outputs.first==base.outputs.first)
+            precondition(edits.rendered.outputs.last==base.outputs.last)
+            precondition(edits.rendered.inputs.count<512)
+            let data=try! JSONEncoder().encode(edits)
+            let restored=try! JSONDecoder().decode(LuminanceEdits.self,from:data)
+            precondition(restored==edits && restored.rendered==edits.rendered)
+            edits.remove(0)
+            precondition(edits.editablePoints.inputs==[1] && edits.rendered==base)
+            edits.remove(0)
+            precondition(edits.editablePoints.inputs.isEmpty && edits.rendered==base)
+        }
+        print("Default endpoint dots, spline edits, persistence and deletion verified")
         var curve=BezierCurve(x:[0,0.4,1],y:[0,0.5,1],handles:[[0.2,0.05,0.75,0.9],[0.1,0.55,0.8,0.95]])
         let original=curve
         precondition(curve.insert(at:0.23) != nil)

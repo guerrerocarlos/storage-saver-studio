@@ -805,11 +805,30 @@ final class Model: ObservableObject {
     func toggleDisposition(_ mark:PhotoDisposition) {
         if filmstrip.toggleDisposition(mark) {persistSettings()}
     }
+    private var confirmingCarouselRemoval=false
     func removeSelectedPhotos() {
         let selected=filmstrip.selectedIDs
-        guard !selected.isEmpty else{return}
-        if busy || exporting {pendingCarouselRemovals.formUnion(selected);publishHistoryAvailability();return}
-        removeCarouselPhotos(selected,undoable:true)
+        guard !selected.isEmpty,!confirmingCarouselRemoval,
+              let window=NSApp.keyWindow,window.attachedSheet==nil else{return}
+        confirmingCarouselRemoval=true
+        let alert=NSAlert()
+        alert.messageText=selected.count==1 ? "Remove selected photo?":"Remove \(selected.count) selected photos?"
+        alert.informativeText="Remove the selection from the carousel and keep the original files. You can undo the removal."
+        alert.addButton(withTitle:"Remove").hasDestructiveAction=true
+        let cancel=alert.addButton(withTitle:"Cancel")
+        alert.buttons[0].keyEquivalent=""
+        cancel.keyEquivalent="\r"
+        alert.beginSheetModal(for:window) { [weak self] response in
+            guard let self=self else{return}
+            self.confirmingCarouselRemoval=false
+            guard response == .alertFirstButtonReturn else{return}
+            if self.busy || self.exporting {
+                self.pendingCarouselRemovals.formUnion(selected)
+                self.publishHistoryAvailability()
+            } else {
+                self.removeCarouselPhotos(selected,undoable:true)
+            }
+        }
     }
     private func captureCarouselRemoval(_ ids:Set<UUID>,at time:TimeInterval)->CarouselRemoval? {
         guard let removal=filmstrip.captureRemoval(ids,activeState:editState,activeHistory:history) else{return nil}
@@ -955,7 +974,8 @@ final class Model: ObservableObject {
     func selectFilmstripFromUser(_ id:UUID,selection:FilmstripClickSelection) {
         // Clicking a thumbnail must leave editable slider text fields so
         // Cmd+C / Cmd+V are routed to photo settings, not stale text.
-        if let field=NSApp.keyWindow?.firstResponder as? NSTextView,field.isEditable {
+        let responder=NSApp.keyWindow?.firstResponder
+        if (responder as? NSTextView)?.isEditable==true || responder is GraphTrackingView {
             NSApp.keyWindow?.makeFirstResponder(nil)
         }
         switch selection {
@@ -1103,12 +1123,17 @@ final class Model: ObservableObject {
                     self.switchPhoto(direction)
                     return nil
                 }
-                if (event.keyCode==51 || event.keyCode==117),
-                   modifiers.isEmpty || modifiers == .command,
-                   !self.filmstrip.selectedIDs.isEmpty {
-                    if let responder=NSApp.keyWindow?.firstResponder as? NSTextView,responder.isEditable{return event}
-                    if !event.isARepeat {self.removeSelectedPhotos()}
-                    return nil
+                if (event.keyCode==51 || event.keyCode==117),modifiers.isEmpty || modifiers == .command {
+                    let responder=NSApp.keyWindow?.firstResponder
+                    if (responder as? NSTextView)?.isEditable==true {return event}
+                    if let graph=responder as? GraphTrackingView,graph.hasPointSelection {
+                        if !event.isARepeat {graph.deleteSelection?()}
+                        return nil
+                    }
+                    if !self.filmstrip.selectedIDs.isEmpty {
+                        if !event.isARepeat {self.removeSelectedPhotos()}
+                        return nil
+                    }
                 }
                 if self.cropEditing,CropKeyCommands.isApply(keyCode:event.keyCode,modifiers:modifiers,
                     editingText:(NSApp.keyWindow?.firstResponder as? NSTextView)?.isEditable==true) {
@@ -2538,7 +2563,7 @@ final class SliderNavigation:ObservableObject {
                 }
                 if event.keyCode==126 || event.keyCode==125 {
                     // Inline curve graph consumes arrows for its own point editing.
-                    if self.graphHovering{return event}
+                    if (NSApp.keyWindow?.firstResponder as? GraphTrackingView)?.hasPointSelection==true {return event}
                     self.move(event.keyCode==126 ? -1:1)
                     return nil
                 }
@@ -2578,7 +2603,6 @@ final class SliderNavigation:ObservableObject {
             return nil
         }
     }
-    var graphHovering=false
     func remove(){finishScroll();if let m=monitor{NSEvent.removeMonitor(m);monitor=nil}}
 }
 
@@ -2930,7 +2954,6 @@ struct ContentView: View {
             catch {m.showError(error.localizedDescription);return}
         }
         if mode != .curves {
-            navigation.graphHovering=false
         }
         sidebarMode=mode
     }
@@ -3144,7 +3167,7 @@ struct ContentView: View {
             }
             m.advanced=next
         })
-        .id(m.advanced.activeProfile+"-\(graphRevision)")
+        .id("\(m.filmstrip.selectedID?.uuidString ?? "")-\(m.advanced.activeProfile)-\(graphRevision)")
         .frame(minHeight:340,maxHeight:.infinity)
     }
     var adjustmentsSidebar:some View {
@@ -3764,59 +3787,55 @@ private struct PreviewFooterBar:View {
 }
 
 final class GraphTrackingView:NSView {
-    var hover:((CGPoint)->Void)?
-    var exit:(()->Void)?
     var begin:((CGPoint)->Void)?
     var drag:((CGPoint)->Void)?
     var end:(()->Void)?
-    var doubleClick:((CGPoint)->Void)?
     var arrow:((Double)->Void)?
-    private var tracking:NSTrackingArea?
+    var deleteSelection:(()->Void)?
+    var clearSelection:(()->Void)?
+    var hasPointSelection=false
     override var isFlipped:Bool{true}
     override var acceptsFirstResponder:Bool{true}
-    override func updateTrackingAreas() {
-        super.updateTrackingAreas()
-        if let old=tracking{removeTrackingArea(old)}
-        let area=NSTrackingArea(rect:.zero,options:[.mouseEnteredAndExited,.mouseMoved,.activeInKeyWindow,.inVisibleRect,.enabledDuringMouseDrag],owner:self)
-        tracking=area;addTrackingArea(area)
+    override func resignFirstResponder()->Bool {
+        guard super.resignFirstResponder() else{return false}
+        DispatchQueue.main.async { [weak self] in
+            guard let self=self,self.window?.firstResponder !== self else{return}
+            self.clearSelection?()
+        }
+        return true
     }
     func local(_ event:NSEvent)->CGPoint {convert(event.locationInWindow,from:nil)}
-    override func mouseEntered(with event:NSEvent) {window?.makeFirstResponder(self);hover?(local(event))}
-    override func mouseMoved(with event:NSEvent) {window?.makeFirstResponder(self);hover?(local(event))}
-    override func mouseExited(with event:NSEvent) {exit?()}
     override func mouseDown(with event:NSEvent) {
         window?.makeFirstResponder(self)
-        let loc=local(event)
-        hover?(loc)
-        if event.clickCount==2 {doubleClick?(loc)}
-        else {begin?(loc)}
+        begin?(local(event))
     }
     override func mouseDragged(with event:NSEvent) {drag?(local(event))}
     override func mouseUp(with event:NSEvent) {end?()}
     override func keyDown(with event:NSEvent) {
-        if event.keyCode==126 || event.keyCode==125 {
+        if hasPointSelection,(event.keyCode==126 || event.keyCode==125) {
             arrow?((event.keyCode==126 ? 1.0:-1.0)*(event.modifierFlags.contains(.shift) ? 5:1))
         } else {super.keyDown(with:event)}
     }
 }
 struct GraphInteraction:NSViewRepresentable {
-    let hover:(CGPoint)->Void
-    let exit:()->Void
+    let hasPointSelection:Bool
     let begin:(CGPoint)->Void
     let drag:(CGPoint)->Void
     let end:()->Void
-    let doubleClick:(CGPoint)->Void
     let arrow:(Double)->Void
+    let deleteSelection:()->Void
+    let clearSelection:()->Void
     func makeNSView(context:Context)->GraphTrackingView {GraphTrackingView()}
-    func updateNSView(_ v:GraphTrackingView,context:Context) {
-        v.hover=hover;v.exit=exit;v.begin=begin;v.drag=drag;v.end=end;v.doubleClick=doubleClick;v.arrow=arrow
+    func updateNSView(_ view:GraphTrackingView,context:Context) {
+        view.hasPointSelection=hasPointSelection
+        view.begin=begin;view.drag=drag;view.end=end;view.arrow=arrow
+        view.deleteSelection=deleteSelection;view.clearSelection=clearSelection
     }
 }
 
 struct BaselineEditor: View {
     let original: LearnedBaseline
     let onApply:(AdvancedSettings)->Void
-    @EnvironmentObject var navigation:SliderNavigation
     @Binding var enabled:Bool
     @Binding var tab:Int
     @Binding var logarithmic:Bool
@@ -3824,8 +3843,9 @@ struct BaselineEditor: View {
     @State private var draft: AdvancedSettings
     @State private var rgbRange=0.5
     @State private var selected: PointID?
-    @State private var hovering=false
-    @State private var dragging=false
+    @AppStorage("showCurveSplineHandles") private var showSplineHandles=true
+    @State private var draggingPoint=false
+    @State private var tangentInput:Double?
     struct PointID: Equatable,Hashable { let row:Int;let channel:Int }
     init(original:LearnedBaseline,advanced:AdvancedSettings,enabled:Binding<Bool>,tab:Binding<Int>,logarithmic:Binding<Bool>,rgbChannel:Binding<Int>,onApply:@escaping(AdvancedSettings)->Void) {
         self.original=original
@@ -3867,7 +3887,7 @@ struct BaselineEditor: View {
     private var luminance:LuminanceEdits {
         draft.toneEdits ?? LuminanceEdits(base:LuminanceKnots(inputs:draft.toneIn!,outputs:draft.toneOut!))
     }
-    private var handles:LuminanceKnots {luminance.handles}
+    private var handles:LuminanceKnots {luminance.editablePoints}
     func point(_ id:PointID,_ size:CGSize)->CGPoint {
         if tab==0 {
             return CGPoint(x:scaleX(handles.inputs[id.row])*size.width,y:(1-handles.outputs[id.row])*size.height)
@@ -3882,63 +3902,118 @@ struct BaselineEditor: View {
         }
         return (0..<13).flatMap { row in (0..<3).filter{rgbChannel == -1 || rgbChannel==$0}.map{PointID(row:row,channel:$0)} }
     }
-    func nearest(_ location:CGPoint,_ size:CGSize)->PointID? {
-        ids.min { a,b in
-            let pa=point(a,size),pb=point(b,size)
-            return hypot(pa.x-location.x,pa.y-location.y)<hypot(pb.x-location.x,pb.y-location.y)
+    private func nearest(_ location:CGPoint,_ size:CGSize)->PointID? {
+        var closest:PointID?
+        var limit:CGFloat=7
+        for id in ids {
+            let candidate=point(id,size)
+            let distance=hypot(candidate.x-location.x,candidate.y-location.y)
+            if distance<limit {
+                closest=id
+                limit=distance
+            }
         }
+        return closest
+    }
+    private func tangentControls(_ id:PointID)->[CGPoint] {
+        let points=handles
+        let row=id.row,input=points.inputs[row],output=points.outputs[row]
+        let slope=luminance.splineTangents?[input] ?? points.automaticTangents()[row]
+        return [row-1,row+1].filter{points.inputs.indices.contains($0)}.map { neighbor in
+            let delta=(points.inputs[neighbor]-input)/3
+            return CGPoint(x:input+delta,y:BezierCurve.clamp(output+delta*slope))
+        }
+    }
+    private func graphPosition(_ p:CGPoint,_ size:CGSize)->CGPoint {
+        CGPoint(x:scaleX(p.x)*size.width,y:(1-p.y)*size.height)
     }
     private func applyLuminance(_ edits:LuminanceEdits) {
         var next=draft
         let samples=edits.rendered
         next.toneIn=samples.inputs;next.toneOut=samples.outputs
-        next.toneEdits=edits.handles.inputs.isEmpty ? nil:edits
+        next.toneEdits=edits
         draft=next
     }
     private func beginPoint(_ location:CGPoint,_ size:CGSize) {
-        if tab==0 {
-            var values=luminance
-            guard let index=values.handles.press(location,size:size,log:logarithmic) else{return}
-            if values.handles != handles {applyLuminance(values)}
-            selected=PointID(row:index,channel:0)
-        } else {selected=nearest(location,size)}
-        dragging=true;hovering=true;navigation.graphHovering=true
-    }
-    private func doubleClickPoint(_ location:CGPoint,_ size:CGSize) {
-        dragging=false
-        guard tab==0 else {selected=nearest(location,size);return}
-        var values=luminance
-        guard let index=values.handles.hit(location,size:size,log:logarithmic) else{return}
+        draggingPoint=false;tangentInput=nil
+        let hit=nearest(location,size)
+        if tab==0,showSplineHandles,let id=activeSelection {
+            let distance: (CGPoint)->CGFloat = { hypot($0.x-location.x,$0.y-location.y) }
+            let pointDistance=hit.map{distance(point($0,size))} ?? .infinity
+            let controls=tangentControls(id)
+            if let closest=controls.min(by:{distance(graphPosition($0,size))<distance(graphPosition($1,size))}),
+               distance(graphPosition(closest,size))<min(7,pointDistance) {
+                tangentInput=closest.x
+                return
+            }
+        }
+        if let hit {
+            selected=hit
+            draggingPoint=true
+            return
+        }
         selected=nil
-        values.handles.remove(at:index)
-        applyLuminance(values)
+        guard tab==0 else{return}
+        var edits=luminance
+        edits.materializeEndpoints()
+        guard let index=edits.handles.press(location,size:size,log:logarithmic) else{return}
+        if edits.handles != handles {applyLuminance(edits)}
+        selected=PointID(row:index,channel:0)
+        draggingPoint=true
     }
-    func dragPoint(_ id:PointID,_ location:CGPoint,_ size:CGSize) {
-        let x=max(0,min(1,Double(location.x/size.width))),y=max(0,min(1,Double(1-location.y/size.height)))
+    private func dragPoint(_ id:PointID,_ location:CGPoint,_ size:CGSize) {
+        guard size.width>0,size.height>0 else{return}
+        let x=BezierCurve.clamp(location.x/size.width),y=BezierCurve.clamp(1-location.y/size.height)
         if tab==0 {
             var edits=luminance
-            edits.move(id.row,input:unscaleX(x),output:y)
+            edits.materializeEndpoints()
+            if let tangentInput {
+                let dx=tangentInput-handles.inputs[id.row]
+                if dx != 0 {edits.setTangent((y-handles.outputs[id.row])/dx,at:id.row)}
+            } else if draggingPoint {
+                edits.move(id.row,input:unscaleX(x),output:y)
+            } else {return}
             applyLuminance(edits)
-        } else {
+        } else if draggingPoint {
             draft.coefficients![id.row][id.channel]=max(-10,min(10,(2*y-1)*rgbRange))
         }
     }
-    func increment(_ amount:Double) {
-        guard hovering,let id=activeSelection else{return}
-        if tab==0 {
-            var edits=luminance
-            edits.move(id.row,output:handles.outputs[id.row]+amount*0.0025)
-            applyLuminance(edits)
-        }
-        else { draft.coefficients![id.row][id.channel]=max(-10,min(10,draft.coefficients![id.row][id.channel]+amount*rgbRange/250)) }
-    }
-    func resetSelected() {
+    private func increment(_ amount:Double) {
         guard let id=activeSelection else{return}
         if tab==0 {
             var edits=luminance
-            edits.handles.outputs[id.row]=edits.base.value(at:handles.inputs[id.row])
+            edits.materializeEndpoints()
+            edits.move(id.row,output:handles.outputs[id.row]+amount*0.0025)
+            applyLuminance(edits)
+        } else {
+            draft.coefficients![id.row][id.channel]=max(-10,min(10,draft.coefficients![id.row][id.channel]+amount*rgbRange/250))
+        }
+    }
+    private func resetSelected() {
+        guard let id=activeSelection else{return}
+        if tab==0 {
+            var edits=luminance
+            edits.materializeEndpoints()
+            let input=edits.handles.inputs[id.row]
+            edits.splineTangents?.removeValue(forKey:input)
+            edits.move(id.row,output:edits.base.value(at:input))
             applyLuminance(edits)
         } else {draft.coefficients![id.row][id.channel]=original.coefficients[id.row][id.channel]}
+    }
+    private func clearSelection() {
+        selected=nil
+        draggingPoint=false
+        tangentInput=nil
+    }
+    private func deleteSelected() {
+        guard let id=activeSelection else{return}
+        if tab==0 {
+            var edits=luminance
+            edits.materializeEndpoints()
+            edits.remove(id.row)
+            applyLuminance(edits)
+        } else {resetSelected()}
+        clearSelection()
     }
     private var modelPicker:some View {
         Picker("Model",selection:$tab) {
@@ -3953,7 +4028,7 @@ struct BaselineEditor: View {
             modelPicker.frame(maxWidth:155)
             Spacer(minLength:2)
             Button("Reset All") {
-                selected=nil;hovering=false;dragging=false;navigation.graphHovering=false
+                clearSelection()
                 draft.toneIn=original.toneIn;draft.toneOut=original.toneOut;draft.coefficients=original.coefficients
                 draft.toneBezier=nil;draft.toneEdits=nil
             }.controlSize(.small).focusEffectDisabled().pointingCursor().fixedSize()
@@ -3980,7 +4055,7 @@ struct BaselineEditor: View {
             Picker("Channel",selection:$rgbChannel) {
                 Text("All").tag(-1);Text("Red").tag(0);Text("Green").tag(1);Text("Blue").tag(2)
             }.pickerStyle(.segmented).labelsHidden().pointingCursor().frame(minWidth:190,maxWidth:270).focusEffectDisabled()
-                .onChange(of:rgbChannel){_,_ in selected=nil}
+                .onChange(of:rgbChannel){_,_ in clearSelection()}
             Spacer(minLength:4)
             Picker("Range",selection:$rgbRange){
                 ForEach([0.1,0.25,0.5,1,2,5,10],id:\.self){r in Text("±\(r.formatted())").tag(r)}
@@ -4016,11 +4091,11 @@ struct BaselineEditor: View {
         VStack(spacing:1) {
             HStack(alignment:.top,spacing:6) {
                 verticalAxis
-                chart.padding(.vertical,axisInset).frame(minHeight:135)
+                chart.frame(minHeight:135)
             }.layoutPriority(1)
             HStack(spacing:6) {
                 Color.clear.frame(width:axisWidth,height:1)
-                horizontalAxis
+                horizontalAxis.padding(.horizontal,axisInset)
             }
             Text(tab==0 ? "INPUT LUMINANCE":"REGRESSION FEATURE · R solid / G dashed / B dotted")
                 .font(.caption2.weight(.semibold)).foregroundStyle(UITheme.color("text.secondary"))
@@ -4028,7 +4103,7 @@ struct BaselineEditor: View {
         }.frame(maxHeight:.infinity)
     }
     private var readout:String {
-        guard let id=activeSelection else{return tab==0 && handles.inputs.isEmpty ? "Click the graph to add your first point.":"Hover any point to inspect its value."}
+        guard let id=activeSelection else{return tab==0 ? "Click a dot to select it or the graph to add one.":"Click a point to select it."}
         if tab==0 {
             let input=handles.inputs[id.row].formatted(.number.precision(.fractionLength(0...7)))
             let output=handles.outputs[id.row].formatted(.number.precision(.fractionLength(0...7)))
@@ -4047,9 +4122,17 @@ struct BaselineEditor: View {
         }.padding(6).background(UITheme.color("window.card"),in:RoundedRectangle(cornerRadius:6))
     }
     private var editingHint:some View {
-        Text(tab==0 ? "Click to add · Drag to move · Double-click to remove · ↑↓" : "Hover + ↑↓ · Shift coarse · live preview")
-            .font(.caption2).foregroundStyle(UITheme.color("text.secondary")).lineLimit(1).minimumScaleFactor(0.65)
-            .frame(maxWidth:.infinity,alignment:.trailing)
+        HStack(spacing:6) {
+            if tab==0 {
+                HStack(spacing:4) {
+                    FlatSwitch(title:"Spline handles",isOn:$showSplineHandles).pointingCursor()
+                    Text("Spline handles")
+                }.help("Drag a selected point’s spline handle to adjust the curve’s slope.")
+            }
+            Spacer(minLength:2)
+            Text(tab==0 ? "Delete removes · ↑↓ adjusts":"Delete resets · ↑↓ adjusts")
+                .lineLimit(1).minimumScaleFactor(0.65)
+        }.font(.caption2).foregroundStyle(UITheme.color("text.secondary"))
     }
     var body: some View {
         VStack(alignment:.leading,spacing:6) {
@@ -4060,9 +4143,9 @@ struct BaselineEditor: View {
             pointReadout
             editingHint
         }.padding(10).frame(maxWidth:.infinity,maxHeight:.infinity)
-         .onChange(of:tab){_,_ in selected=nil;dragging=false;hovering=false;navigation.graphHovering=false}
+         .onChange(of:tab){_,_ in clearSelection()}
          .onChange(of:draft){_,v in if valid {onApply(v)}}
-         .onDisappear{navigation.graphHovering=false}
+
     }
     private func tonePath(_ inputs:[Double],_ outputs:[Double],_ size:CGSize)->Path {
         var line=Path()
@@ -4085,7 +4168,8 @@ struct BaselineEditor: View {
     }
     var chart:some View {
         GeometryReader { geo in
-            let size=geo.size
+            let size=CGSize(width:max(0,geo.size.width-2*axisInset),height:max(0,geo.size.height-2*axisInset))
+            let inside: (CGPoint)->CGPoint = { CGPoint(x:$0.x-axisInset,y:$0.y-axisInset) }
             ZStack {
                 RoundedRectangle(cornerRadius:6).fill(UITheme.color("graph.background"))
                 let gridColor=UITheme.color("curve.grid")
@@ -4119,6 +4203,17 @@ struct BaselineEditor: View {
                             }
                         }
                         ctx.stroke(line,with:.color(color.opacity(0.85)),style:StrokeStyle(lineWidth:1.8,dash:tab==0 || ch==0 ? []:ch==1 ? [6,3]:[2,3]))
+                        if tab==0,showSplineHandles,let id=activeSelection {
+                            let anchor=point(id,sz)
+                            for control in tangentControls(id) {
+                                let p=graphPosition(control,sz)
+                                var arm=Path()
+                                arm.move(to:anchor);arm.addLine(to:p)
+                                ctx.stroke(arm,with:.color(markerColor.opacity(0.6)),lineWidth:1)
+                                let marker=Path(ellipseIn:CGRect(x:p.x-4,y:p.y-4,width:8,height:8))
+                                ctx.stroke(marker,with:.color(markerColor),lineWidth:1.5)
+                            }
+                        }
                         for id in points {
                             let p=point(id,sz)
                             let radius:CGFloat=selected==id ? 6:3.2
@@ -4127,19 +4222,13 @@ struct BaselineEditor: View {
                             if selected==id {ctx.stroke(marker,with:.color(markerColor),lineWidth:1.8)}
                         }
                     }
-                }
+                }.padding(axisInset)
                 .accessibilityLabel(tab==0 ? "Interactive luminance curve graph" : "Interactive RGB coefficient graph")
-                GraphInteraction(hover:{location in
-                    hovering=true;navigation.graphHovering=true
-                    if !dragging {
-                        selected=nearest(location,size)
-                    }
-                },exit:{hovering=false;navigation.graphHovering=false},
-                begin:{location in beginPoint(location,size)},
-                drag:{location in if dragging,let id=activeSelection {dragPoint(id,location,size)}},
-                end:{dragging=false},
-                doubleClick:{location in doubleClickPoint(location,size)},
-                arrow:{amount in increment(amount)})
+                GraphInteraction(hasPointSelection:activeSelection != nil,
+                                 begin:{location in beginPoint(inside(location),size)},
+                                 drag:{location in if let id=activeSelection {dragPoint(id,inside(location),size)}},
+                                 end:{draggingPoint=false;tangentInput=nil},arrow:increment,
+                                 deleteSelection:deleteSelected,clearSelection:clearSelection)
                 .accessibilityLabel("Interactive graph mouse tracking")
             }
             .contentShape(Rectangle())
