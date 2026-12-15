@@ -22,6 +22,12 @@ import Foundation
         precondition(UpdateRelease.checksum("\(digest)  \(dmg.name)\n", filename: dmg.name) == digest.lowercased())
         precondition(UpdateRelease.checksum("\(digest)  wrong.dmg", filename: dmg.name) == nil)
         precondition(UpdateRelease.checksum("bad  \(dmg.name)", filename: dmg.name) == nil)
+        let formula = "  version \"1.10.0\"\n  version_scheme 1"
+        precondition(HomebrewUpdate.availableVersion(current: "1.9.9", formula: formula) == "1.10.0")
+        precondition(HomebrewUpdate.availableVersion(current: "1.10.0", formula: formula) == nil)
+        precondition(HomebrewUpdate.availableVersion(current: "2.0.0", formula: formula) == nil)
+        precondition(HomebrewUpdate.availableVersion(current: "1.9.9", formula: "version \"1.10.0-beta\"") == nil)
+        precondition(HomebrewUpdate.availableVersion(current: "1.9.9", formula: "version_scheme 1") == nil)
         print("App updater release selection and checksum tests passed")
     }
 }

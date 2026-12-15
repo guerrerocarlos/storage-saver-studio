@@ -28,7 +28,7 @@ run exported_photo_import VirtualPhotoCopy.swift ExportedPhotoImport.swift Setti
 run comparison_shortcut ComparisonShortcut.swift
 run browser_review_link BrowserReviewLink.swift
 run ui_theme UITheme.swift
-run app_updater UITheme.swift AppUpdater.swift
+run app_updater UITheme.swift ApplicationsShortcut.swift AppUpdater.swift
 run applications_shortcut ApplicationsShortcut.swift
 run window_placement LaunchMaximized.swift
 run preview_zoom PreviewZoom.swift ComparisonShortcut.swift

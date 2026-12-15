@@ -37,6 +37,23 @@ struct UpdateRelease: Decodable {
     }
 }
 
+enum HomebrewUpdate {
+    static let command = "brew update && brew upgrade guerrerocarlos/tap/storage-saver-studio"
+    static let formula = "https://raw.githubusercontent.com/guerrerocarlos/homebrew-tap/main/Formula/storage-saver-studio.rb"
+
+    static func availableVersion(current: String, formula: String) -> String? {
+        guard let installed = UpdateRelease.version(current) else { return nil }
+        for line in formula.split(whereSeparator: \.isNewline) {
+            let fields = line.split(separator: "\"")
+            guard line.hasSuffix("\""), fields.count == 2,
+                  fields[0].trimmingCharacters(in: .whitespaces) == "version",
+                  let latest = UpdateRelease.version(String(fields[1])) else { continue }
+            return installed.lexicographicallyPrecedes(latest) ? String(fields[1]) : nil
+        }
+        return nil
+    }
+}
+
 private struct UpdateFailure: LocalizedError {
     let message: String
     var errorDescription: String? { message }
@@ -44,7 +61,7 @@ private struct UpdateFailure: LocalizedError {
 
 final class AppUpdater: ObservableObject {
     enum Phase: Equatable {
-        case idle, available(String), downloading(Int), verifying, ready, installing, failed(String)
+        case idle, available(String), homebrewAvailable(String), downloading(Int), verifying, ready, installing, failed(String)
     }
     @Published private(set) var phase: Phase = .idle
     private let queue = DispatchQueue(label: "studio.updater", qos: .utility)
@@ -55,6 +72,7 @@ final class AppUpdater: ObservableObject {
     private var timer: Timer?
     private var checking = false
     private let app = Bundle.main.bundleURL.resolvingSymlinksInPath()
+    private let homebrew = ApplicationsShortcut.current != nil
     private let gh = ["/opt/homebrew/bin/gh", "/usr/local/bin/gh"].first { FileManager.default.isExecutableFile(atPath: $0) }
 
     private var eligible: Bool {
@@ -64,14 +82,28 @@ final class AppUpdater: ObservableObject {
     }
 
     func start() {
-        guard timer == nil, eligible, gh != nil else { return }
+        guard timer == nil, homebrew || (eligible && gh != nil) else { return }
         check()
         timer = Timer.scheduledTimer(withTimeInterval: 3600, repeats: true) { [weak self] _ in self?.check() }
     }
 
     private func check() {
-        guard !checking, phase == .idle, let gh,
+        guard !checking, phase == .idle,
               let current = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String else { return }
+        if homebrew {
+            checking = true
+            queue.async {
+                let data = try? Self.run("/usr/bin/curl", ["--fail", "--silent", "--max-time", "15", HomebrewUpdate.formula])
+                let version = data.flatMap { String(data: $0, encoding: .utf8) }
+                    .flatMap { HomebrewUpdate.availableVersion(current: current, formula: $0) }
+                DispatchQueue.main.async {
+                    self.checking = false
+                    if let version { self.phase = .homebrewAvailable(version) }
+                }
+            }
+            return
+        }
+        guard let gh else { return }
         checking = true
         queue.async {
             let result = try? Self.run(gh, ["release", "view", "--repo", self.repo, "--json", "tagName,isDraft,isPrerelease,assets"])
@@ -235,6 +267,7 @@ private struct UpdatePillStyle: ButtonStyle {
 
 struct UpdateToolbarButton: View {
     @ObservedObject var updater: AppUpdater
+    @State private var showingHomebrewInstructions = false
     let canRestart: Bool
     let flush: () -> Void
 
@@ -245,6 +278,18 @@ struct UpdateToolbarButton: View {
             case .available(let version):
                 Button("⬇️ \(version)") { updater.download() }
                     .help("Download Storage Saver Studio \(version)")
+            case .homebrewAvailable(let version):
+                Button("Update to v\(version)") { showingHomebrewInstructions = true }
+                    .help("Show the Homebrew upgrade command")
+                    .alert("Storage Saver Studio v\(version) is available", isPresented: $showingHomebrewInstructions) {
+                        Button("Copy Command") {
+                            NSPasteboard.general.clearContents()
+                            NSPasteboard.general.setString(HomebrewUpdate.command, forType: .string)
+                        }
+                        Button("Close", role: .cancel) {}
+                    } message: {
+                        Text("Run this command in Terminal, then reopen Storage Saver Studio.\n\n\(HomebrewUpdate.command)")
+                    }
             case .downloading(let percent):
                 Button("Downloading \(percent)%") {}.disabled(true)
             case .verifying:

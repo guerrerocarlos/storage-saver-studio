@@ -52,9 +52,13 @@ toolbar. Click once to download; the button shows progress while the installer
 downloads. After SHA-256, bundle identity, version and code signature verification,
 click **Restart** to apply the update and reopen the app in place. Active exports
 and crop editing must finish first. Photos, editing settings and filmstrip
-preferences are not replaced. Homebrew Cellar installations continue to use
-`brew upgrade`; read-only and translocated installations cannot self-update.
-Without authenticated GitHub CLI access, automatic checks are unavailable.
+preferences are not replaced. Read-only and translocated installations cannot
+self-update.
+
+Homebrew installations check the published formula at launch and hourly without
+GitHub CLI authentication. When the formula offers a newer version, click
+**Update to vX.Y.Z** in the toolbar to view or copy the upgrade command. Run the
+command in Terminal, then reopen the app.
 
 ## Install with Homebrew (macOS 15+)
 

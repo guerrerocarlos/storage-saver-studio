@@ -904,3 +904,10 @@ and rendering. Timings exclude AppKit presentation and digest generation.
 For comparison with the baseline, the benchmark PNG-encodes the new
 original and crop editor bitmaps after timing. All recorded SHA-256
 digests matched, including the live frame after applying the crop.
+
+### Homebrew update check (2026-12-14)
+
+Five requests to the published tap formula returned HTTP 200 and transferred
+4,371 bytes each. The median request took 98 ms (range 89–416 ms) on the
+development Mac. These are network timings for the background check. A test
+bundle with a Homebrew receipt and version 1.2.0 detected the live 1.2.2 formula.
