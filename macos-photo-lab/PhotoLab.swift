@@ -3330,6 +3330,13 @@ struct ContentView: View {
     }
     var exportControls:some View {
         HStack(spacing:12) {
+            if let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String,
+               !version.isEmpty {
+                Text("v\(version)")
+                    .font(.caption.monospacedDigit())
+                    .foregroundStyle(UITheme.color("text.secondary"))
+                    .accessibilityLabel("Installed version \(version)")
+            }
             FlatSwitch(title:"HDR display",isOn:Binding(get:{m.effectiveHDRDisplay},set:{m.hdrDisplay=$0}),showsTitle:true).pointingCursor()
                 .help("Hold H to temporarily disable HDR display; release to restore the previous setting.")
             panelSelector.disabled(m.cropEditing)
