@@ -61,6 +61,20 @@ struct CropSettings:Codable,Equatable {
         else {x=c.y;y=1-c.x-c.width;width=c.height;height=c.width;quarterTurns=c.quarterTurns-1}
         self=sanitized
     }
+
+    /// Swap the crop's pixel dimensions without rotating the image.
+    mutating func swapOrientation(imageSize:CGSize) {
+        guard imageSize.width.isFinite,imageSize.height.isFinite,
+              imageSize.width>0,imageSize.height>0 else{return}
+        let r=sanitized.rect
+        let swappedWidth=r.height*imageSize.height/imageSize.width
+        let swappedHeight=r.width*imageSize.width/imageSize.height
+        let scale=min(1/max(swappedWidth,swappedHeight),
+                      max(1,Self.minimum/min(swappedWidth,swappedHeight)))
+        let w=swappedWidth*scale,h=swappedHeight*scale
+        setRect(CGRect(x:r.midX-w/2,y:r.midY-h/2,width:w,height:h))
+    }
+
     mutating func setRect(_ r:CGRect) {
         x=r.minX;y=r.minY;width=r.width;height=r.height
         self=sanitized

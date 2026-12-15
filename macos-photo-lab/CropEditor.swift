@@ -152,6 +152,10 @@ struct CropEditorView:View {
     }
     private var actionControls:some View {
         HStack(spacing:5) {
+            Button("Swap Orientation") {
+                crop.swapOrientation(imageSize:orientedSize)
+                aspect = .current
+            }.pointingCursor().help("Swap the crop between portrait and landscape without rotating the photo.")
             Button("Reset"){crop = .identity;aspect = .current}.pointingCursor()
             Button("Cancel",action:onCancel).pointingCursor()
             Button("Apply",action:onApply).buttonStyle(.borderedProminent).pointingCursor()

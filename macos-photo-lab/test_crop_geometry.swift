@@ -24,6 +24,24 @@ import CoreGraphics
         let malformed=CropSettings(dictionary:["x":-4,"width":99,"height":0,"angle":999,"quarter_turns":-1])
         precondition(malformed.x==0 && malformed.width==1 && malformed.height==CropSettings.minimum && malformed.angle==45 && malformed.quarterTurns==3)
 
+        var portrait=CropSettings()
+        portrait.angle=12
+        portrait.quarterTurns=1
+        portrait.setRect(CGRect(x:0.25,y:0.25,width:0.5,height:0.5))
+        let oriented=portrait.orientedSize(width:6000,height:4000)
+        let originalDimensions=portrait.nativeDimensions(width:6000,height:4000)
+        portrait.swapOrientation(imageSize:oriented)
+        precondition(portrait.nativeDimensions(width:6000,height:4000)==(originalDimensions.1,originalDimensions.0))
+        close(portrait.rect.midX,0.5);close(portrait.rect.midY,0.5)
+        precondition(portrait.angle==12 && portrait.quarterTurns==1)
+        portrait.swapOrientation(imageSize:oriented)
+        close(portrait.width,0.5);close(portrait.height,0.5)
+        var fullLandscape=CropSettings.identity
+        fullLandscape.swapOrientation(imageSize:CGSize(width:6000,height:4000))
+        close(fullLandscape.height,1)
+        close((fullLandscape.width*6000)/(fullLandscape.height*4000),2.0/3)
+        precondition(CGRect(x:0,y:0,width:1,height:1).contains(fullLandscape.rect))
+
         let rect=CGRect(x:0.2,y:0.2,width:0.6,height:0.6)
         precondition(CropHandle.hit(CGPoint(x:0.2,y:0.2),rect:rect,tolerance:CGSize(width:0.03,height:0.03)) == .topLeft)
         let moved=CropHandle.move.dragged(rect:rect,start:CGPoint(x:0.5,y:0.5),end:CGPoint(x:2,y:-1))
