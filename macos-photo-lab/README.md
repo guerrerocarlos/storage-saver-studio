@@ -181,7 +181,7 @@ The native close, minimize and zoom/full-screen buttons share the top toolbar, w
    two exports at a time. Each worker receives a share of the background CPU
    budget, reserving headroom for live editing. Paired file publication is serialized.
    **⌘⇧S** (Save As) chooses a folder again and saves the selected photos.
-   The Save dropdown includes **Set Save Path** (choose the session destination without writing anything), **Save All** (save every carousel photo without changing selection), and **Save As**. Save
+   The Save dropdown includes **Set Save Path** (choose the session destination without writing anything), **Save All** (save every carousel photo without changing selection), **Save All (P)icked ♥** (save every heart-marked photo without changing selection), and **Save As**. The picked-only option is also in the File menu. Save
    writes the image directly into the selected folder and its settings into
    a shared hidden `.sss/` subfolder, created automatically: for a source
    `IMG_1234.CR3`, the selected image is `IMG_1234.jpg` or `IMG_1234.avif`,

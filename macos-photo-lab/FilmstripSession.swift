@@ -75,6 +75,10 @@ struct PhotoReference:Codable,Equatable {
 }
 
 /// RAW queue; each source retains its own editable state and session history.
+enum FilmstripExportScope {
+    case selection, all, picked
+}
+
 struct FilmstripSession<State:Equatable> {
     struct Entry:Identifiable {
         let id:UUID
@@ -344,8 +348,14 @@ struct FilmstripSession<State:Equatable> {
     }
     /// Active edits are current; previously opened photos retain their own
     /// state. Unopened photos use the latest active adjustments.
-    func exportItems(activeState:State,all:Bool=false)->[(entry:Entry,state:State)] {
-        entries.filter{all || selectedIDs.contains($0.id)}.map {
+    func exportItems(activeState:State,scope:FilmstripExportScope = .selection)->[(entry:Entry,state:State)] {
+        entries.filter { entry in
+            switch scope {
+            case .selection: return selectedIDs.contains(entry.id)
+            case .all: return true
+            case .picked: return entry.disposition == .picked
+            }
+        }.map {
             ($0, $0.id==selectedID || !$0.opened ? activeState:$0.state)
         }
     }

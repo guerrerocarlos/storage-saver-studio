@@ -2317,10 +2317,13 @@ final class Model: ObservableObject {
         exportSession.chooseDestination(url)
         return true
     }
-    func export(chooseDestination:Bool=false,all:Bool=false) {
+    var canExportPicked:Bool {
+        ready && !exporting && !cropEditing && filmstrip.entries.contains { $0.disposition == .picked }
+    }
+    func export(chooseDestination:Bool=false,scope:FilmstripExportScope = .selection) {
         flushScrollAdjustment?();finishSliderDraft()
         guard ready && !exporting && !cropEditing else{return}
-        let items=filmstrip.exportItems(activeState:editState,all:all)
+        let items=filmstrip.exportItems(activeState:editState,scope:scope)
         guard !items.isEmpty else{return}
         let requestedPicker=chooseDestination || exportSession.destination==nil
         if requestedPicker {
@@ -3360,8 +3363,10 @@ struct ContentView: View {
                 Menu {
                     Button("Set Save Path…"){m.setSavePath()}
                     Divider()
-                    Button("Save All"){m.export(all:true)}
+                    Button("Save All"){m.export(scope:.all)}
                         .disabled(!m.ready || m.cropEditing || m.filmstrip.entries.isEmpty)
+                    Button("Save All (P)icked ♥"){m.export(scope:.picked)}
+                        .disabled(!m.canExportPicked)
                     Button("Save As…"){m.export(chooseDestination:true)}
                         .disabled(!m.ready || m.cropEditing)
                 } label:{
@@ -4268,8 +4273,10 @@ struct StorageSaverStudioCommands:Commands {
             Button("Save As…") {model?.export(chooseDestination:true)}
                 .keyboardShortcut("s",modifiers:[.command,.shift])
                 .disabled(model?.ready != true || model?.exporting == true || model?.cropEditing == true)
-            Button("Save All") {model?.export(all:true)}
+            Button("Save All") {model?.export(scope:.all)}
                 .disabled(model?.ready != true || model?.exporting == true || model?.cropEditing == true || model?.filmstrip.entries.isEmpty != false)
+            Button("Save All (P)icked ♥") {model?.export(scope:.picked)}
+                .disabled(model?.canExportPicked != true)
             Button("Set Save Path…") {model?.setSavePath()}
                 .disabled(model == nil || model?.exporting == true)
             Button("Save Folder Defaults…") {model?.saveFolderDefaults()}
