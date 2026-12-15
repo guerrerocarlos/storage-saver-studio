@@ -400,19 +400,41 @@ final class NativeCropCanvas:NSView {
         addTrackingArea(area);tracking=area
     }
     private func updateCursor(_ p:CGPoint) {
-        if CropDragTarget.hit(p,rect:currentCrop.rect,imageSize:imageFrame.size) == .rotate {
-            rotationCursor.set()
-        } else {NSCursor.arrow.set()}
+        let target:CropDragTarget
+        if let drag {
+            target=drag.rotation == nil ? .crop(drag.handle):.rotate
+        } else {
+            target=CropDragTarget.hit(p,rect:currentCrop.rect,imageSize:imageFrame.size)
+        }
+        let position:NSCursor.FrameResizePosition
+        switch target {
+        case .rotate: rotationCursor.set();return
+        case .crop(.move),.crop(.new): NSCursor.arrow.set();return
+        case .crop(.topLeft): position = .topLeft
+        case .crop(.top): position = .top
+        case .crop(.topRight): position = .topRight
+        case .crop(.left): position = .left
+        case .crop(.right): position = .right
+        case .crop(.bottomLeft): position = .bottomLeft
+        case .crop(.bottom): position = .bottom
+        case .crop(.bottomRight): position = .bottomRight
+        }
+        NSCursor.frameResize(position:position,directions:.all).set()
     }
     override func mouseEntered(with event:NSEvent) {if !isDragging {updateCursor(point(event))}}
     override func mouseMoved(with event:NSEvent) {if !isDragging {updateCursor(point(event))}}
     override func mouseExited(with event:NSEvent) {if !isDragging {NSCursor.arrow.set()}}
     override func mouseDown(with event:NSEvent) {
         window?.makeFirstResponder(self)
-        beginDrag(at:point(event),shiftHeld:event.modifierFlags.contains(.shift))
-        if isRotatingDrag {rotationCursor.set()}
+        let p=point(event)
+        beginDrag(at:p,shiftHeld:event.modifierFlags.contains(.shift))
+        updateCursor(p)
     }
-    override func mouseDragged(with event:NSEvent) {dragTo(point(event),shiftHeld:event.modifierFlags.contains(.shift))}
+    override func mouseDragged(with event:NSEvent) {
+        let p=point(event)
+        dragTo(p,shiftHeld:event.modifierFlags.contains(.shift))
+        updateCursor(p)
+    }
     override func mouseUp(with event:NSEvent) {
         if didMove {dragTo(point(event),shiftHeld:event.modifierFlags.contains(.shift))}
         endDrag()

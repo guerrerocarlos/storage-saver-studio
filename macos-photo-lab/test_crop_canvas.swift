@@ -105,6 +105,25 @@ import QuartzCore
             NSEvent.mouseEvent(with:type,location:eventCanvas.convert(point,to:nil),modifierFlags:[],timestamp:0,
                 windowNumber:window.windowNumber,context:nil,eventNumber:0,clickCount:1,pressure:1)!
         }
+        let handles:[(CGPoint,NSCursor.FrameResizePosition)] = [
+            (CGPoint(x:f.minX,y:f.minY),.topLeft), (CGPoint(x:f.midX,y:f.minY),.top),
+            (CGPoint(x:f.maxX,y:f.minY),.topRight), (CGPoint(x:f.minX,y:f.midY),.left),
+            (CGPoint(x:f.maxX,y:f.midY),.right), (CGPoint(x:f.minX,y:f.maxY),.bottomLeft),
+            (CGPoint(x:f.midX,y:f.maxY),.bottom), (CGPoint(x:f.maxX,y:f.maxY),.bottomRight)
+        ]
+        for (point,position) in handles {
+            eventCanvas.mouseMoved(with:event(.mouseMoved,point))
+            precondition(NSCursor.current == .frameResize(position:position,directions:.all))
+        }
+        let outside=CGPoint(x:-10,y:-10)
+        let (topLeft,position)=handles[0]
+        eventCanvas.mouseDown(with:event(.leftMouseDown,topLeft))
+        eventCanvas.mouseDragged(with:event(.leftMouseDragged,outside))
+        precondition(NSCursor.current == .frameResize(position:position,directions:.all))
+        eventCanvas.mouseUp(with:event(.leftMouseUp,outside))
+        precondition(NSCursor.current == .arrow)
+        eventCanvas.configure(image:image,sourceSize:image.size,crop:.identity,grid:true,rotating:false)
+
         eventCanvas.mouseDown(with:event(.leftMouseDown,marginStart))
         eventCanvas.mouseDragged(with:event(.leftMouseDragged,marginEnd))
         eventCanvas.mouseUp(with:event(.leftMouseUp,marginEnd))
