@@ -3228,17 +3228,21 @@ struct ContentView: View {
         navigation.repairSelection()
     }
     private var jpegQualityPicker:some View {
-        Picker("JPEG quality",selection:Binding(
-            get:{Int(min(100,max(1,m.advanced.jpegQuality.rounded())))},
+        let current=Int(min(100,max(1,m.advanced.jpegQuality.rounded())))
+        let values=Set(stride(from:10,through:100,by:10)).union([current]).sorted()
+        return Picker("JPEG quality",selection:Binding(
+            get:{current},
             set:{m.advanced.jpegQuality=Double($0)}
         )) {
-            ForEach(1...100,id:\.self){quality in Text("Q\(quality)").tag(quality)}
+            ForEach(values,id:\.self){quality in Text("Q\(quality)").tag(quality)}
         }.labelsHidden().frame(width:67).controlSize(.small).focusEffectDisabled().pointingCursor()
          .help("JPEG encoder quality from 1 to 100. Higher values preserve more detail.")
     }
     private var avifQuantizerPicker:some View {
-        Picker("AVIF quantizer",selection:$m.advanced.avifQuantizer) {
-            ForEach(0...63,id:\.self){quantizer in Text("QP \(quantizer)").tag(quantizer)}
+        let values=Set(stride(from:0,through:60,by:10))
+            .union([63,m.advanced.avifQuantizer]).sorted(by:>)
+        return Picker("AVIF quantizer",selection:$m.advanced.avifQuantizer) {
+            ForEach(values,id:\.self){quantizer in Text("QP \(quantizer)").tag(quantizer)}
         }.labelsHidden().frame(width:67).controlSize(.small).focusEffectDisabled().pointingCursor()
          .help("AV1 encoder quantizer from 0 to 63. Lower values preserve more detail.")
     }

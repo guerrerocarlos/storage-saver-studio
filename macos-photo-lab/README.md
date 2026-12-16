@@ -119,9 +119,10 @@ The native close, minimize and zoom/full-screen buttons share the top toolbar, w
    remain session-local.
 2. **Reset All** in the adjustments panel restores the identity tone/zero
    RGB baseline, every adjustment, per-format output configurations and
-   4K with JPEG quality Q40 and AVIF quantizer QP 38. The JPEG picker spans Q1–Q100
-   with higher values preserving more detail. The AVIF picker spans QP 0–63
-   with lower values preserving more detail. Current editing settings are remembered
+   4K with JPEG quality Q40 and AVIF quantizer QP 38. Both pickers list options
+   from lowest to highest quality. JPEG offers Q10 through Q100 in steps of 10.
+   AVIF offers QP 63 followed by QP 60 through QP 0 in steps of 10.
+   The current value also appears if it falls between presets. Current editing settings are remembered
    privately across restarts. There is no separate Save Settings toolbar;
    **Save** (⌘S) saves both the photo and its reusable settings.
    Each slider resets independently to its default value. The last selected slider has a background highlight without an outline;
