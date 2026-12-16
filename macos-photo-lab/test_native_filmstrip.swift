@@ -12,6 +12,13 @@ import AppKit
                   original:image,preview:preview,exported:false,phase:preview==nil ? .pending:.complete,
                   rendered:preview != nil,disposition:.unmarked,selected:selected,active:selected)
         }
+        let sample=FilmstripNativeCell(frame:.zero)
+        var pending=item(0)
+        pending.cameraOnly=true
+        sample.update(pending,height:128)
+        precondition(sample.showsSyncBadge && !sample.showsSavedBadge && pending.accessibleTitle.contains("on camera"))
+        sample.update(item(0,id:pending.id),height:128)
+        precondition(!sample.showsSyncBadge && !sample.showsSavedBadge)
         var items=(0..<500).map{item($0)}
         var activity:[Bool]=[],selection:[UUID]=[],revealed:[URL]=[]
         var prefetched:[UUID]=[]

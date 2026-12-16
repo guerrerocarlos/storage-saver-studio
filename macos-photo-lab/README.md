@@ -48,15 +48,51 @@ photo drops through the native window import target. This also covers the
 sidebar, preview footer and empty window areas. Videos and other non-photo files are silently skipped, including in mixed drops with photos.
 
 
+## Sources and folder selection
+
+Use the sidebar button beside the window controls to show or hide Sources.
+**All Photos** returns to the full editing library. **Camera Imports** shows
+library entries in the default camera destination. Switching sources keeps
+the same photo's edits, review marks, virtual copies and export history.
+Navigation, range selection and batch saves follow the current carousel.
+Camera-only items become editable and exportable once copied.
+
+Drop one or more folders anywhere in the window or use **File → Add Folder…**
+(⇧⌘O). Click a mounted external drive to choose folders on it. Studio reads
+photos directly from those folders. Keep the drive connected for editing
+and export. The sidebar remembers folders and their grid selections. Use
+the folder's context menu to remove its shortcut without deleting files.
+
+Selecting a folder shows a grid of the supported photos directly inside it.
+Click a tile to add or remove it, Shift-click to include a range, or use
+**Select All** (⌘A) and **Clear**. Only highlighted photos appear in that
+folder's carousel. Click a carousel thumbnail or **Edit Selected** to edit.
+Click the folder again to reopen and refresh its grid. The grid chooses
+which photos to show. Multi-selection in the carousel still controls
+synchronized edits.
+
 ## Import from a USB camera
 
-Connect the camera, turn it on and choose **File → Import from Camera…** (⌘I).
+Connect the camera and turn it on.
 For a Fujifilm X100VI, set **Network/USB Setting → Connection Mode → USB CARD READER**.
 Allow removable volume access if macOS asks. If the camera stays missing, check
 **System Settings → Privacy & Security → Files & Folders → Storage Saver Studio**,
 then reopen the importer. The camera does not need to appear in Finder.
 Studio uses macOS ImageCaptureCore directly. You can leave Image Capture closed.
 
+Click a camera under **Devices** to start copying all supported photos to
+`~/Pictures/Storage Saver Studio/Camera Imports`. A circular arrows badge
+marks photos still on the camera. Click one to move it to the front of
+the queue after the current transfer. The most recent click wins.
+Studio opens that photo when ready and continues copying one file at a
+time while you edit or switch to a folder. Use the pause and resume
+controls under the camera name. A failed copy pauses the queue for retry.
+Reconnecting and selecting the camera reuses verified local copies.
+The camera originals stay intact. Disconnecting leaves completed copies
+available in the library.
+
+For a selective import or a different destination, use **File → Import
+from Camera…** (⌘I) instead. Pause any background import first.
 Browse thumbnails on the camera, filter by format (for example, RAF), and
 use ⌘-click, Shift-click or **Select All** to select photos. **Import Selected**
 copies only those originals to `~/Pictures/Storage Saver Studio/Camera Imports`

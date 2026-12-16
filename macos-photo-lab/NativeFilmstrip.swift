@@ -21,11 +21,12 @@ struct FilmstripPresentationItem:Equatable {
     let active:Bool
     var aspect:CGFloat?=nil
     var exportedURL:URL?=nil
+    var cameraOnly=false
 
     static func ==(a:Self,b:Self)->Bool {
         a.id==b.id && a.source==b.source && a.name==b.name && a.original===b.original &&
         a.preview===b.preview && a.exported==b.exported && a.phase==b.phase &&
-        a.rendered==b.rendered && a.disposition==b.disposition && a.selected==b.selected && a.active==b.active && a.aspect==b.aspect && a.exportedURL==b.exportedURL
+        a.rendered==b.rendered && a.disposition==b.disposition && a.selected==b.selected && a.active==b.active && a.aspect==b.aspect && a.exportedURL==b.exportedURL && a.cameraOnly==b.cameraOnly
     }
     var normal:NSImage? {preview ?? (rendered ? nil:original)}
     func imageWidth(height:CGFloat)->CGFloat {
@@ -41,7 +42,7 @@ struct FilmstripPresentationItem:Equatable {
             phase:phase,rendered:rendered,disposition:disposition,selected:selected,active:active,aspect:ratio)
     }
     var accessibleTitle:String {
-        var title=name+(exported ? ", exported":", queued")
+        var title=name+(cameraOnly ? ", on camera, waiting to sync":exported ? ", exported":", queued")
         switch phase {
         case .rendering:title += ", rendering"
         case .pending:title += ", pending render"
@@ -78,6 +79,8 @@ final class FilmstripNativeCell:NSView {
     private let caption=NSTextField(labelWithString:"")
     private let mark=NSImageView()
     private let savedBadge=NSImageView()
+    private let syncBadge=NSImageView()
+    var showsSyncBadge:Bool {!syncBadge.isHidden}
     private let dot=NSView()
     private var item:FilmstripPresentationItem?
     private var height:CGFloat=128
@@ -102,7 +105,12 @@ final class FilmstripNativeCell:NSView {
         savedBadge.imageScaling = .scaleProportionallyUpOrDown
         savedBadge.image=Self.savedBadgeImage
         savedBadge.isHidden=true
-        for view in [picture,caption,dot,mark,savedBadge] {addSubview(view)}
+        syncBadge.image=NSImage(systemSymbolName:"arrow.triangle.2.circlepath",accessibilityDescription:"On camera")
+        syncBadge.imageScaling = .scaleProportionallyUpOrDown
+        syncBadge.wantsLayer=true
+        syncBadge.layer?.cornerRadius=10
+        syncBadge.isHidden=true
+        for view in [picture,caption,dot,mark,savedBadge,syncBadge] {addSubview(view)}
         setAccessibilityElement(true);setAccessibilityRole(.button)
         refreshColors()
         themeSubscription=UITheme.observe { [weak self] in self?.refreshColors() }
@@ -118,16 +126,20 @@ final class FilmstripNativeCell:NSView {
         caption.stringValue=next.name
         dot.isHidden=next.phase == .original
         savedBadge.isHidden = !next.exported
+        syncBadge.isHidden = !next.cameraOnly
         mark.isHidden=next.disposition == .unmarked
         mark.image=NSImage(systemSymbolName:next.disposition == .picked ? "heart.fill":"xmark",accessibilityDescription:nil)
         picture.alphaValue=next.disposition == .rejected ? 0.5:1
         setAccessibilityLabel(next.accessibleTitle)
         if !interactive {setAccessibilityRole(.image)}
         toolTip=interactive ? next.name+(next.exported ? " — Exported":" — Queued")+"; hover for original · P: Pick · X: Reject · ⇧ click: Select range · ⌘ click: Toggle selection · Double-click: Show original in Finder · ⇧ or ⌘ double-click: Show latest saved file":nil
+        if next.cameraOnly {toolTip=next.name+" — On camera. Click to import next."}
         updatePicture();needsLayout=true
     }
     private func refreshColors() {
         picture.layer?.backgroundColor=UITheme.native("viewer.background").cgColor
+        syncBadge.contentTintColor=UITheme.native("text.primary")
+        syncBadge.layer?.backgroundColor=UITheme.native("viewer.background").withAlphaComponent(0.8).cgColor
         mark.contentTintColor=UITheme.native("filmstrip.reviewMark")
         savedBadge.contentTintColor=UITheme.native("filmstrip.exportMark")
         let active=item?.active==true
@@ -160,6 +172,7 @@ final class FilmstripNativeCell:NSView {
         let size=showsBoth ? min(preferredSize,max(1,(width-16)/2)):preferredSize
         let cornerX=picture.frame.maxX-6
         let cornerY=picture.frame.maxY-6
+        syncBadge.frame=NSRect(x:picture.frame.minX+4,y:picture.frame.minY+4,width:20,height:20)
         savedBadge.frame=NSRect(x:cornerX-size,y:cornerY-size,width:size,height:size)
         let markRight=savedBadge.isHidden ? cornerX:savedBadge.frame.minX-4
         mark.frame=NSRect(x:markRight-size,y:cornerY-size,width:size,height:size)
@@ -173,13 +186,14 @@ final class FilmstripNativeCell:NSView {
     func clearHover() {setHovered(false)}
     override func prepareForReuse() {
         super.prepareForReuse()
-        hovering=false;item=nil;picture.image=nil;mark.image=nil;savedBadge.isHidden=true
+        hovering=false;item=nil;picture.image=nil;mark.image=nil;savedBadge.isHidden=true;syncBadge.isHidden=true
         caption.stringValue="";toolTip=nil
     }
     override func resetCursorRects() {if interactive {addCursorRect(bounds,cursor:.pointingHand)}}
 
     override func mouseDown(with event:NSEvent) {
         guard interactive,let item=item else{return}
+        if item.cameraOnly {choose?(item.id,.replace);return}
         if event.clickCount>=2 {
             let wantsExport = !event.modifierFlags.intersection([.shift,.command]).isEmpty
             if wantsExport {

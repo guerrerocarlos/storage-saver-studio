@@ -2,6 +2,8 @@ import SwiftUI
 import ImageCaptureCore
 
 enum CameraImport {
+    static let destination = URL.picturesDirectory.appending(path: "Storage Saver Studio/Camera Imports", directoryHint: .isDirectory)
+
     static func accepts(_ name: String) -> Bool {
         !name.hasPrefix(".") && !name.contains("/") && !name.contains("\\") &&
         !name.contains(":") && !name.contains("\0") &&
@@ -86,6 +88,8 @@ final class CameraBrowser: NSObject, ObservableObject, ICDeviceBrowserDelegate, 
     @Published private(set) var active: ICCameraDevice?
     @Published private(set) var photos: [CameraPhoto] = []
     @Published private(set) var status = "Looking for a USB camera…"
+    var onCatalog: ((ICCameraDevice, [CameraPhoto]) -> Void)?
+    var onDisconnect: (() -> Void)?
     private var presented = false
     private var closing = Set<ObjectIdentifier>()
     private var ready = false
@@ -94,10 +98,12 @@ final class CameraBrowser: NSObject, ObservableObject, ICDeviceBrowserDelegate, 
     func start() {
         presented = true
         status = "Looking for a USB camera…"
-        if browser.isBrowsing {
-            if let camera = cameras.first { select(camera) }
-            return
-        }
+        discover()
+        if let camera = cameras.first { select(camera) }
+    }
+
+    func discover() {
+        guard !browser.isBrowsing else { return }
         browser.delegate = self
         browser.browsedDeviceTypeMask = ICDeviceTypeMask(rawValue:
             ICDeviceTypeMask.camera.rawValue | ICDeviceLocationTypeMask.local.rawValue)!
@@ -143,7 +149,8 @@ final class CameraBrowser: NSObject, ObservableObject, ICDeviceBrowserDelegate, 
         device.delegate = nil
         if active === device {
             active = nil
-            select(cameras.first)
+            select(presented ? cameras.first : nil)
+            onDisconnect?()
         }
     }
 
@@ -152,7 +159,7 @@ final class CameraBrowser: NSObject, ObservableObject, ICDeviceBrowserDelegate, 
             if error == nil { device.requestCloseSession() }
             return
         }
-        if let error { status = error.localizedDescription }
+        if let error { status = error.localizedDescription; onDisconnect?() }
     }
 
     func device(_ device: ICDevice, didCloseSessionWithError error: Error?) {
@@ -166,6 +173,7 @@ final class CameraBrowser: NSObject, ObservableObject, ICDeviceBrowserDelegate, 
         ready = false
         photos = []
         status = error?.localizedDescription ?? "Camera session closed."
+        onDisconnect?()
     }
 
     func deviceDidBecomeReady(withCompleteContentCatalog camera: ICCameraDevice) {
@@ -187,6 +195,7 @@ final class CameraBrowser: NSObject, ObservableObject, ICDeviceBrowserDelegate, 
                 guard !Task.isCancelled, let self, self.active === camera else { return }
                 self.photos = photos
                 self.status = photos.isEmpty ? "No supported photos on this camera." : ""
+                self.onCatalog?(camera, photos)
             }
         }
     }
@@ -236,7 +245,7 @@ struct CameraImportSheet: View {
     @ObservedObject var browser: CameraBrowser
     @State private var selection = Set<CameraPhoto.ID>()
     @State private var format = ""
-    @State private var folder = URL.picturesDirectory.appending(path: "Storage Saver Studio/Camera Imports", directoryHint: .isDirectory)
+    @State private var folder = CameraImport.destination
     @State private var progress: String?
     @State private var stopping = false
 

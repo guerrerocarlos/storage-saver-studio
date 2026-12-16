@@ -27,7 +27,8 @@ run export_session VirtualPhotoCopy.swift ExportSession.swift
 run exported_photo_import VirtualPhotoCopy.swift ExportedPhotoImport.swift SettingsWriter.swift PhotoSettings.swift CropGeometry.swift CurveMath.swift FilmstripSession.swift EditHistory.swift
 run comparison_shortcut ComparisonShortcut.swift
 run browser_review_link BrowserReviewLink.swift
-run camera_import CameraImport.swift PhotoSettings.swift CropGeometry.swift CurveMath.swift
+run camera_import CameraImport.swift CameraSync.swift SourceCatalog.swift PhotoSettings.swift CropGeometry.swift CurveMath.swift
+run source_catalog SourceCatalog.swift PhotoSettings.swift CropGeometry.swift CurveMath.swift FilmstripSession.swift VirtualPhotoCopy.swift EditHistory.swift
 run ui_theme UITheme.swift
 run app_updater UITheme.swift ApplicationsShortcut.swift AppUpdater.swift
 run applications_shortcut ApplicationsShortcut.swift

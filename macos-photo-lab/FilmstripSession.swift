@@ -276,10 +276,23 @@ struct FilmstripSession<State:Equatable> {
         return entries[min(nextIndex ?? 0,entries.count-1)].id
     }
 
+    mutating func deactivate(storing state:State,history:EditHistory<State>) {
+        if let previous=selectedID.flatMap({indices[$0]}) {
+            entries[previous].state=state
+            entries[previous].history=history
+            entries[previous].history.boundary()
+        }
+        selectedID=nil;selectedIDs=[];selectionAnchor=nil
+    }
+
+    func originalID(for source:URL)->UUID? {sourceIDs[SourceIdentity(source,nil)]}
+
     mutating func selectOnly(_ id:UUID) {
         if indices[id] != nil {selectedIDs=[id];selectionAnchor=id}
     }
-    mutating func selectAll() {selectedIDs=Set(entries.map(\.id))}
+    mutating func selectAll(in order:[UUID]?=nil) {
+        selectedIDs=order.map{Set($0).intersection(indices.keys)} ?? Set(entries.map(\.id))
+    }
     /// Add or remove a noncontiguous selection. Keep one selected photo
     /// while editing, and return the photo that should be active.
     mutating func toggleSelection(_ id:UUID,active:UUID?)->UUID? {
@@ -313,7 +326,14 @@ struct FilmstripSession<State:Equatable> {
         let next=index+(direction<0 ? -1:1)
         return entries.indices.contains(next) ? entries[next].id:nil
     }
-    mutating func selectRange(to id:UUID) {
+    mutating func selectRange(to id:UUID,in order:[UUID]?=nil) {
+        if let order {
+            let anchor=selectionAnchor ?? selectedID ?? id
+            guard let a=order.firstIndex(of:anchor),let b=order.firstIndex(of:id) else{selectOnly(id);return}
+            selectionAnchor=anchor
+            selectedIDs=Set(order[min(a,b)...max(a,b)]).intersection(indices.keys)
+            return
+        }
         guard let end=indices[id] else{return}
         let anchor=selectionAnchor ?? selectedID ?? id
         guard let start=indices[anchor] else{selectOnly(id);return}
