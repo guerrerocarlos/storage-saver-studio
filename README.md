@@ -4,6 +4,8 @@ Photo editor and compressor for macOS, Windows, Linux and the browser. Import ca
 
 **Sharing and metering:** Cmd+C / Cmd+V transfer photo settings as complete native clipboard data and compact JSON containing only changes from neutral defaults; Shift+Cmd+V merges only those changes; `sss-cli --meter RAW [target_fraction] [highlight_ceiling]` reports RAW exposure statistics without exporting. See [RAW brightness and CLI metering](macos-photo-lab/README.md#raw-brightness-and-cli-metering). A pipeline preset containing `"auto_exposure":{"raw":false,"creative":true,"target":0.2,"highlightCeiling":1.5}` meters the already-developed RAW once and applies per-photo creative EV; RAW development options (including Auto brightness) are independent and the receipt records the measured EV. For a mixed RAW/JPEG batch with an SDR output preset, `--preserve-jpeg-sdr` retains JPEG base appearance without generating or preserving HDR gain maps; RAW inputs use the supplied preset.
 
+On macOS, choose **File → Import from Camera…** (⌘I) to [browse a connected USB camera](macos-photo-lab/README.md#import-from-a-usb-camera) and copy selected originals directly into Studio. This works with the Fujifilm X100VI in USB CARD READER mode.
+
 ## Browser edition
 
 [Storage Saver Studio Web](https://carlosguerrero.com/app/storage-saver-studio) runs offline in one HTML file. Develop RAW photos, compare edits and export JPEG, Ultra HDR JPEG, 10-bit SDR AVIF or PQ HDR AVIF. Choose **Session → Remember session** to keep local copies and edits between visits. The web and native apps share C++ color and highlight processing. Each has its own settings format.

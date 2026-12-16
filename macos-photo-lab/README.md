@@ -48,6 +48,28 @@ photo drops through the native window import target. This also covers the
 sidebar, preview footer and empty window areas. Videos and other non-photo files are silently skipped, including in mixed drops with photos.
 
 
+## Import from a USB camera
+
+Connect the camera, turn it on and choose **File → Import from Camera…** (⌘I).
+For a Fujifilm X100VI, set **Network/USB Setting → Connection Mode → USB CARD READER**.
+Allow removable volume access if macOS asks. If the camera stays missing, check
+**System Settings → Privacy & Security → Files & Folders → Storage Saver Studio**,
+then reopen the importer. The camera does not need to appear in Finder.
+Studio uses macOS ImageCaptureCore directly. You can leave Image Capture closed.
+
+Browse thumbnails on the camera, filter by format (for example, RAF), and
+use ⌘-click, Shift-click or **Select All** to select photos. **Import Selected**
+copies only those originals to `~/Pictures/Storage Saver Studio/Camera Imports`
+or the folder you choose. Videos are skipped. Nothing on the camera is edited
+or deleted. Keep the camera connected until copying finishes. **Stop After This
+Photo** finishes the current file and opens the completed photos.
+
+Studio checks the size of each copy before opening it in the filmstrip.
+An identical file with the same name is reused. Different files with the
+same name get numbered suffixes. Keep the local originals for future edits
+and exports after disconnecting the camera. Removing a photo from the
+filmstrip leaves the local original in place.
+
 ## Browser integration
 
 Use the registered `sss://review?raw=…&processed=…` scheme with percent-encoded absolute local RAW and processed image paths. It selects the RAW in the filmstrip and attaches the processed JPEG as its comparison reference, respecting the photo’s explicit pane preference. No media write, export or network request is triggered.

@@ -1,0 +1,364 @@
+import SwiftUI
+import ImageCaptureCore
+
+enum CameraImport {
+    static func accepts(_ name: String) -> Bool {
+        !name.hasPrefix(".") && !name.contains("/") && !name.contains("\\") &&
+        !name.contains(":") && !name.contains("\0") &&
+        PhotoSource.isPhoto(URL(fileURLWithPath: "/" + name))
+    }
+
+    // PTP objects have no filesystem path. Keep partial downloads out of the
+    // filmstrip and publish on the same volume only after checking the size.
+    static func copy(name: String, bytes: Int64, to folder: URL,
+                     download: (URL) async throws -> String) async throws -> URL {
+        guard accepts(name), bytes > 0 else { throw CocoaError(.fileReadCorruptFile) }
+        let fm = FileManager.default
+        try fm.createDirectory(at: folder, withIntermediateDirectories: true)
+        let staging = folder.appendingPathComponent(".sss-import-" + UUID().uuidString, isDirectory: true)
+        try fm.createDirectory(at: staging, withIntermediateDirectories: false)
+        defer { try? fm.removeItem(at: staging) }
+        let saved = try await download(staging)
+        guard saved == name else { throw CocoaError(.fileReadInvalidFileName) }
+        let source = staging.appendingPathComponent(name)
+        let values = try source.resourceValues(forKeys: [.fileSizeKey, .isRegularFileKey, .isSymbolicLinkKey])
+        guard values.isRegularFile == true, values.isSymbolicLink != true, values.fileSize == Int(bytes) else {
+            throw CocoaError(.fileReadCorruptFile)
+        }
+        let original = folder.appendingPathComponent(name)
+        var target = original
+        var suffix = 1
+        while fm.fileExists(atPath: target.path) {
+            // Reopening the same capture should restore its existing edits.
+            if let existing = try? target.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey]),
+               existing.isRegularFile == true, existing.isSymbolicLink != true, existing.fileSize == Int(bytes),
+               fm.contentsEqual(atPath: source.path, andPath: target.path) { return target }
+            suffix += 1
+            target = folder.appendingPathComponent(original.deletingPathExtension().lastPathComponent + "-\(suffix)")
+                .appendingPathExtension(original.pathExtension)
+        }
+        try fm.moveItem(at: source, to: target)
+        return target
+    }
+}
+
+struct CameraPhoto: Identifiable {
+    let file: ICCameraFile
+    let name: String
+    let date: Date?
+    let bytes: Int64
+    let format: String
+    var id: ObjectIdentifier { ObjectIdentifier(file) }
+
+    init?(_ item: ICCameraItem) {
+        guard let file = item as? ICCameraFile, let name = file.name,
+              CameraImport.accepts(name), file.fileSize > 0 else { return nil }
+        self.file = file
+        self.name = name
+        date = file.fileCreationDate ?? file.fileModificationDate
+        bytes = file.fileSize
+        format = (name as NSString).pathExtension.uppercased()
+    }
+
+    func copy(to folder: URL) async throws -> URL {
+        try await CameraImport.copy(name: name, bytes: bytes, to: folder) { staging in
+            try await withCheckedThrowingContinuation { continuation in
+                let options: [ICDownloadOption: Any] = [
+                    .downloadsDirectoryURL: staging, .saveAsFilename: name,
+                    .deleteAfterSuccessfulDownload: false, .overwrite: false, .sidecarFiles: false
+                ]
+                _ = file.requestDownload(options: options) { saved, error in
+                    if let error { continuation.resume(throwing: error) }
+                    else if let saved { continuation.resume(returning: saved) }
+                    else { continuation.resume(throwing: CocoaError(.fileReadUnknown)) }
+                }
+            }
+        }
+    }
+}
+
+// Start USB discovery on first use and reuse the browser across sheets.
+// Recreating it can lose device notifications from icdd. Only keep a camera
+// session open while the sheet is visible. Delegate events run on main.
+final class CameraBrowser: NSObject, ObservableObject, ICDeviceBrowserDelegate, ICCameraDeviceDelegate {
+    private let browser = ICDeviceBrowser()
+    @Published private(set) var cameras: [ICCameraDevice] = []
+    @Published private(set) var active: ICCameraDevice?
+    @Published private(set) var photos: [CameraPhoto] = []
+    @Published private(set) var status = "Looking for a USB camera…"
+    private var presented = false
+    private var closing = Set<ObjectIdentifier>()
+    private var ready = false
+    private var catalogTask: Task<Void, Never>?
+
+    func start() {
+        presented = true
+        status = "Looking for a USB camera…"
+        if browser.isBrowsing {
+            if let camera = cameras.first { select(camera) }
+            return
+        }
+        browser.delegate = self
+        browser.browsedDeviceTypeMask = ICDeviceTypeMask(rawValue:
+            ICDeviceTypeMask.camera.rawValue | ICDeviceLocationTypeMask.local.rawValue)!
+        browser.start()
+    }
+
+    func stop() {
+        presented = false
+        select(nil)
+    }
+
+    func select(_ camera: ICCameraDevice?) {
+        catalogTask?.cancel()
+        ready = false
+        photos = []
+        let previous = active
+        active = camera
+        if let previous, previous.hasOpenSession, closing.insert(ObjectIdentifier(previous)).inserted {
+            previous.requestCloseSession()
+        }
+        guard let camera else { status = "Camera disconnected."; return }
+        status = "Reading photos from the camera…"
+        if !closing.contains(ObjectIdentifier(camera)) {
+            camera.delegate = self
+            camera.requestOpenSession()
+        }
+    }
+
+    func deviceBrowser(_ browser: ICDeviceBrowser, didAdd device: ICDevice, moreComing: Bool) {
+        guard let camera = device as? ICCameraDevice,
+              camera.transportType == ICDeviceTransport.transportTypeUSB.rawValue else { return }
+        cameras.append(camera)
+        if presented && active == nil { select(camera) }
+    }
+
+    func deviceBrowser(_ browser: ICDeviceBrowser, didRemove device: ICDevice, moreGoing: Bool) {
+        didRemove(device)
+    }
+
+    func didRemove(_ device: ICDevice) {
+        cameras.removeAll { $0 === device }
+        closing.remove(ObjectIdentifier(device))
+        device.delegate = nil
+        if active === device {
+            active = nil
+            select(cameras.first)
+        }
+    }
+
+    func device(_ device: ICDevice, didOpenSessionWithError error: Error?) {
+        guard device === active else {
+            if error == nil { device.requestCloseSession() }
+            return
+        }
+        if let error { status = error.localizedDescription }
+    }
+
+    func device(_ device: ICDevice, didCloseSessionWithError error: Error?) {
+        let requested = closing.remove(ObjectIdentifier(device)) != nil
+        guard device === active else { device.delegate = nil; return }
+        if requested && error == nil {
+            device.requestOpenSession()
+            return
+        }
+        catalogTask?.cancel()
+        ready = false
+        photos = []
+        status = error?.localizedDescription ?? "Camera session closed."
+    }
+
+    func deviceDidBecomeReady(withCompleteContentCatalog camera: ICCameraDevice) {
+        guard camera === active else { return }
+        ready = true
+        refresh(camera)
+    }
+
+    private func refresh(_ camera: ICCameraDevice) {
+        guard camera === active, ready else { return }
+        catalogTask?.cancel()
+        let items = camera.mediaFiles ?? []
+        catalogTask = Task.detached(priority: .userInitiated) { [weak self] in
+            let photos = items.compactMap(CameraPhoto.init).sorted {
+                if $0.date == $1.date { return $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+                return ($0.date ?? .distantPast) > ($1.date ?? .distantPast)
+            }
+            await MainActor.run { [weak self] in
+                guard !Task.isCancelled, let self, self.active === camera else { return }
+                self.photos = photos
+                self.status = photos.isEmpty ? "No supported photos on this camera." : ""
+            }
+        }
+    }
+
+    func cameraDevice(_ camera: ICCameraDevice, didAdd items: [ICCameraItem]) { refresh(camera) }
+    func cameraDevice(_ camera: ICCameraDevice, didRemove items: [ICCameraItem]) { refresh(camera) }
+    func cameraDevice(_ camera: ICCameraDevice, didRenameItems items: [ICCameraItem]) { refresh(camera) }
+    func cameraDevice(_ camera: ICCameraDevice, didReceiveThumbnail thumbnail: CGImage?, for item: ICCameraItem, error: Error?) {}
+    func cameraDevice(_ camera: ICCameraDevice, didReceiveMetadata metadata: [AnyHashable: Any]?, for item: ICCameraItem, error: Error?) {}
+    func cameraDeviceDidChangeCapability(_ camera: ICCameraDevice) {}
+    func cameraDevice(_ camera: ICCameraDevice, didReceivePTPEvent eventData: Data) {}
+    func cameraDeviceDidRemoveAccessRestriction(_ device: ICDevice) {}
+    func cameraDeviceDidEnableAccessRestriction(_ device: ICDevice) {}
+}
+
+private struct CameraPhotoRow: View {
+    let photo: CameraPhoto
+    @State private var image: NSImage?
+
+    var body: some View {
+        HStack(spacing: 14) {
+            ZStack {
+                if let image { Image(nsImage: image).resizable().scaledToFit() }
+                else { Image(systemName: "photo").foregroundStyle(.secondary) }
+            }
+            .frame(width: 96, height: 64)
+            .task(id: photo.id) {
+                guard image == nil, let data = try? await photo.file.requestThumbnailData(options: nil),
+                      !Task.isCancelled else { return }
+                image = NSImage(data: data)
+            }
+            Text(photo.name).lineLimit(1).truncationMode(.middle)
+            Spacer()
+            if let date = photo.date {
+                Text(date, format: .dateTime.year().month().day().hour().minute()).foregroundStyle(.secondary)
+            }
+            Text(ByteCountFormatter.string(fromByteCount: photo.bytes, countStyle: .file))
+                .monospacedDigit().frame(width: 88, alignment: .trailing)
+        }
+        .padding(.vertical, 3)
+    }
+}
+
+struct CameraImportSheet: View {
+    let finish: ([URL], String?) -> Void
+    @Environment(\.dismiss) private var dismiss
+    @ObservedObject var browser: CameraBrowser
+    @State private var selection = Set<CameraPhoto.ID>()
+    @State private var format = ""
+    @State private var folder = URL.picturesDirectory.appending(path: "Storage Saver Studio/Camera Imports", directoryHint: .isDirectory)
+    @State private var progress: String?
+    @State private var stopping = false
+
+    private var visible: [CameraPhoto] {
+        format.isEmpty ? browser.photos : browser.photos.filter { $0.format == format }
+    }
+
+    var body: some View {
+        let rows = visible
+        let chosen = rows.filter { selection.contains($0.id) }
+        VStack(alignment: .leading, spacing: 14) {
+            HStack {
+                Label("Import from Camera", systemImage: "camera").font(.headline)
+                if browser.cameras.count > 1 {
+                    Menu(browser.active?.name ?? "Choose Camera") {
+                        ForEach(browser.cameras, id: \.self) { camera in
+                            Button(camera.name ?? "Camera") { browser.select(camera) }
+                        }
+                    }.frame(maxWidth: 180)
+                } else if let name = browser.active?.name {
+                    Text(name).foregroundStyle(.secondary)
+                }
+                Spacer()
+                Picker("Format", selection: $format) {
+                    Text("All photos (\(browser.photos.count))").tag("")
+                    ForEach(Set(browser.photos.map(\.format)).sorted(), id: \.self) { ext in
+                        Text(ext).tag(ext)
+                    }
+                }.labelsHidden().frame(width: 156)
+                Button("Select All") { selection = Set(rows.map(\.id)) }.disabled(rows.isEmpty)
+            }.disabled(progress != nil)
+            List(rows, selection: $selection) { photo in
+                CameraPhotoRow(photo: photo)
+            }
+            .disabled(progress != nil)
+            .overlay {
+                if rows.isEmpty {
+                    VStack(spacing: 10) {
+                        Image(systemName: "camera").font(.largeTitle)
+                        Text(browser.status).font(.headline)
+                        if browser.active == nil {
+                            Text("Connect and turn on your camera. On Fujifilm, choose USB CARD READER.")
+                            Text("If prompted, allow access to removable volumes in Privacy & Security → Files & Folders.")
+                        } else {
+                            Button("Retry") { browser.select(browser.active) }
+                        }
+                    }.multilineTextAlignment(.center).foregroundStyle(.secondary)
+                }
+            }
+            HStack {
+                Label("Copy to", systemImage: "folder")
+                Text((folder.path as NSString).abbreviatingWithTildeInPath)
+                    .foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle).help(folder.path)
+                Spacer()
+                Button("Choose…") { chooseFolder() }.disabled(progress != nil)
+            }
+            Divider()
+            HStack {
+                if let progress {
+                    ProgressView().controlSize(.small)
+                    Text(progress).lineLimit(1).truncationMode(.middle)
+                    Spacer()
+                    Button(stopping ? "Stopping…" : "Stop After This Photo") { stopping = true }
+                        .disabled(stopping)
+                } else {
+                    VStack(alignment: .leading, spacing: 3) {
+                        if chosen.isEmpty {
+                            Text("Use ⌘-click or Shift-click to select multiple photos.")
+                        } else {
+                            let bytes = chosen.reduce(Int64(0)) { $0 + $1.bytes }
+                            Text("\(chosen.count) selected · \(ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file))")
+                        }
+                        Text("Originals stay on the camera.").foregroundStyle(.secondary)
+                    }.font(.callout)
+                    Spacer()
+                    Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
+                    Button("Import Selected") { Task { await transfer(chosen) } }
+                        .keyboardShortcut(.defaultAction).disabled(chosen.isEmpty)
+                }
+            }.frame(height: 38)
+        }
+        .padding(20).frame(width: 720, height: 550)
+        .interactiveDismissDisabled(progress != nil)
+        .onChange(of: format) { selection.removeAll() }
+        .onChange(of: browser.active) { format = ""; selection.removeAll() }
+        .onChange(of: browser.photos.map(\.id)) {
+            if !format.isEmpty && visible.isEmpty { format = "" }
+            selection.formIntersection(browser.photos.map(\.id))
+        }
+        .onAppear { browser.start() }
+        .onDisappear { browser.stop() }
+    }
+
+    private func chooseFolder() {
+        let panel = NSOpenPanel()
+        panel.title = "Copy Camera Originals"
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = false
+        panel.canCreateDirectories = true
+        panel.directoryURL = folder
+        panel.prompt = "Choose"
+        if panel.runModal() == .OK, let url = panel.url { folder = url }
+    }
+
+    @MainActor private func transfer(_ photos: [CameraPhoto]) async {
+        guard progress == nil, let camera = browser.active else { return }
+        var urls: [URL] = []
+        var failure: String?
+        for photo in photos {
+            if stopping { break }
+            guard camera === browser.active, camera.hasOpenSession else {
+                failure = "Camera disconnected."
+                break
+            }
+            progress = "Copying \(urls.count + 1) of \(photos.count) · \(photo.name)"
+            do { urls.append(try await photo.copy(to: folder)) }
+            catch {
+                failure = "Couldn’t copy \(photo.name). \(error.localizedDescription)"
+                break
+            }
+        }
+        dismiss()
+        finish(urls, failure)
+    }
+}

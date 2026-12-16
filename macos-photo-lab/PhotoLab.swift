@@ -52,6 +52,8 @@ final class PreviewDraftIndicator:ObservableObject {
 }
 
 final class Model: ObservableObject {
+    lazy var cameraBrowser=CameraBrowser()
+    @Published var showingCameraImport=false
     let draftIndicator=PreviewDraftIndicator()
     typealias EditState=PhotoEditState
     lazy var previewZoom:PreviewZoomController = {
@@ -638,7 +640,16 @@ final class Model: ObservableObject {
         // importing from removable or network storage never blocks editing.
         return reopenExports(photos,completion:completion)
     }
-    private func reopenExports(_ urls:[URL],completion:(()->Void)?=nil)->Bool {
+    func finishCameraImport(_ urls:[URL], failure:String?) {
+        if let failure {
+            showError(urls.isEmpty ? failure : failure+" Opened \(urls.count) completed photos.")
+        } else if let folder=urls.first?.deletingLastPathComponent() {
+            showMessage("Imported \(urls.count) from camera to "+folder.path)
+        }
+        // A camera original must never resolve to an unrelated export sidecar.
+        if !urls.isEmpty { _=reopenExports(urls,cameraOriginals:true) }
+    }
+    private func reopenExports(_ urls:[URL],cameraOriginals:Bool=false,completion:(()->Void)?=nil)->Bool {
         let known=filmstrip.entries.map(\.source)+urls
         let associated=filmstrip.entries.compactMap {entry -> (URL,URL)? in
             guard let exported=filmstripThumbnails[entry.id]?.exportedURL else{return nil}
@@ -649,7 +660,7 @@ final class Model: ObservableObject {
             var missing:[ExportedPhotoImport]=[]
             var failures:[String]=[]
             for url in urls {
-                if !ExportedPhotoImport.isExport(url) ||
+                if cameraOriginals || !ExportedPhotoImport.isExport(url) ||
                     (PhotoSource.isRendered(url) && !ExportedPhotoImport.hasAssociation(for:url)) {
                     resolved.append((url,nil));continue
                 }
@@ -2926,6 +2937,9 @@ struct ContentView: View {
          .onChange(of:m.historyRevision){_,_ in graphRevision+=1}
          .environmentObject(navigation)
          .focusedSceneObject(m)
+         .sheet(isPresented:$m.showingCameraImport) {
+             CameraImportSheet(finish:m.finishCameraImport,browser:m.cameraBrowser)
+         }
          .onReceive(Timer.publish(every:2,on:.main,in:.common).autoconnect()){_ in m.checkMissingPhotos()}
          .onReceive(NotificationCenter.default.publisher(for:NSApplication.willTerminateNotification)){_ in m.flushSettings();updater.cleanUp()}
          .handlesExternalEvents(preferring:["*"],allowing:["*"])
@@ -3674,7 +3688,10 @@ struct ContentView: View {
                     VStack(spacing:12) {
                         Image(systemName:"photo.on.rectangle.angled").font(.system(size:40))
                         if m.busy {Text(m.sourceIsRendered ? "Decoding image…":"Developing RAW…")}
-                        else if !m.sizesPending {Text("Drop file here")}
+                        else if !m.sizesPending {
+                            Text("Drop file here")
+                            Button("Import from Camera…") {m.showingCameraImport=true}
+                        }
                     }.foregroundStyle(UITheme.color("text.secondary"))
                 }
             }
@@ -4276,7 +4293,7 @@ struct StorageSaverStudioCommands:Commands {
             }
             Button("Restart Storage Saver Studio") {clipboardModel.restartApplication()}
                 .keyboardShortcut("r",modifiers:[.command,.shift])
-                .disabled(clipboardModel.exporting || clipboardModel.cropEditing)
+                .disabled(clipboardModel.exporting || clipboardModel.cropEditing || clipboardModel.showingCameraImport)
         }
         CommandGroup(replacing:.saveItem) {
             Button("Save") {model?.export()}
@@ -4351,6 +4368,9 @@ struct StorageSaverStudioCommands:Commands {
                 .disabled(clipboardModel.filmstrip.selectedIDs.isEmpty)
         }
         CommandGroup(after:.importExport) {
+            Button("Import from Camera…") {model?.showingCameraImport=true}
+                .keyboardShortcut("i",modifiers:.command)
+                .disabled(model==nil || model?.showingCameraImport==true || model?.cropEditing==true || model?.imageFullscreen==true)
             Button("Load Settings…") {model?.openSettings()}
                 .disabled(model==nil || model?.busy==true || model?.exporting==true)
         }
