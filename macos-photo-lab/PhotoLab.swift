@@ -3227,12 +3227,20 @@ struct ContentView: View {
         navigation.adjustmentsVisible=sidebarMode == .edit
         navigation.repairSelection()
     }
-    func qualityPicker(_ title:String,value:Binding<Double>)->some View {
-        let current=max(1,min(100,Int(value.wrappedValue.rounded())))
-        let values=Array(Set(Array(stride(from:10,through:100,by:10))+[current])).sorted()
-        return Picker(title,selection:Binding(get:{current},set:{value.wrappedValue=Double($0)})) {
-            ForEach(values,id:\.self){q in Text("Q\(q)").tag(q)}
-        }.labelsHidden().frame(width:67).controlSize(.small).focusEffectDisabled().pointingCursor().help(title)
+    private var jpegQualityPicker:some View {
+        Picker("JPEG quality",selection:Binding(
+            get:{Int(min(100,max(1,m.advanced.jpegQuality.rounded())))},
+            set:{m.advanced.jpegQuality=Double($0)}
+        )) {
+            ForEach(1...100,id:\.self){quality in Text("Q\(quality)").tag(quality)}
+        }.labelsHidden().frame(width:67).controlSize(.small).focusEffectDisabled().pointingCursor()
+         .help("JPEG encoder quality from 1 to 100. Higher values preserve more detail.")
+    }
+    private var avifQuantizerPicker:some View {
+        Picker("AVIF quantizer",selection:$m.advanced.avifQuantizer) {
+            ForEach(0...63,id:\.self){quantizer in Text("QP \(quantizer)").tag(quantizer)}
+        }.labelsHidden().frame(width:67).controlSize(.small).focusEffectDisabled().pointingCursor()
+         .help("AV1 encoder quantizer from 0 to 63. Lower values preserve more detail.")
     }
     var chromaPicker:some View {
         Group {
@@ -3268,7 +3276,7 @@ struct ContentView: View {
         HStack(spacing:6) {
             formatSelector
             if m.advanced.outputFamily=="JPEG" {
-                qualityPicker("JPEG quality",value:$m.advanced.jpegQuality)
+                jpegQualityPicker
                 chromaPicker
                 jpegEncodingChecks
             } else {
@@ -3283,7 +3291,7 @@ struct ContentView: View {
                 let sdr=m.advanced.outputSelection=="avif_sdr"
                 if sdr {avifEncodingControls}
                 if !sdr || !(m.advanced.avifLossless ?? false) {
-                    qualityPicker("AVIF quality",value:Binding(get:{m.advanced.avifQuality ?? 40},set:{m.advanced.avifQuality=$0}))
+                    avifQuantizerPicker
                     if sdr {chromaPicker}
                 }
             }

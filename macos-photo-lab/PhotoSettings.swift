@@ -232,6 +232,19 @@ struct AdvancedSettings: Codable, Equatable {
     var headroom=4.0, sceneScale=4.0, threshold=0.65, transition=0.35
     var mapScale=4.0, mapQuality=85.0, mapGamma=1.0, multiChannel=false, encoderPreset=1, displayNits=812.0
     var jpegQuality=40.0, avifQuality:Double?=40.0, longEdge=3840, jpegSubsampling=2, avifChroma:String?="420"
+    var avifQuantizer:Int {
+        // Match libavif's integer conversion while retaining the saved quality scale.
+        get {
+            let quality=Int(min(100,max(0,(avifQuality ?? 40).rounded())))
+            return ((100-quality)*63+50)/100
+        }
+        set {
+            let quantizer=min(63,max(0,newValue))
+            if quantizer != avifQuantizer {
+                avifQuality=Double(((63-quantizer)*100+31)/63)
+            }
+        }
+    }
     var avifBitDepth:Int?=nil
     var avifSpeed:Int?=nil
     // Read old snapshots once. Clear these fields when synchronizing favorites.

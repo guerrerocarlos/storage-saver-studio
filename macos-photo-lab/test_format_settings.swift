@@ -1,6 +1,15 @@
 import Foundation
 @main struct FormatSettingsTests {
     static func main() throws {
+        var compression=AdvancedSettings()
+        precondition(compression.avifQuantizer==38 && compression.jpegQuality==40)
+        compression.avifQuantizer=38
+        precondition(compression.avifQuality==40)
+        for quantizer in 0...63 {
+            compression.avifQuantizer=quantizer
+            precondition(compression.avifQuantizer==quantizer && compression.jpegQuality==40)
+        }
+        precondition(compression.avifQuality==0)
         // All visible adjustment sliders have substantive help, and compact
         // RAW-development labels preserve the existing typed option values.
         let visibleSliders=["Exposure","Contrast","Highlights","Shadows","Saturation","Vibrance","Warmth offset","Tint offset",
