@@ -64,6 +64,9 @@ and export. The sidebar remembers folders and their grid selections. Use
 the folder's context menu to remove its shortcut without deleting files.
 
 Selecting a folder shows a grid of the supported photos directly inside it.
+Use **⌘+** (or **⌘=**) and **⌘−**, or pinch on the trackpad, to resize
+the grid thumbnails. Grid zoom is shared across folders for the session
+and is independent of photo preview zoom.
 Click a tile to add or remove it, Shift-click to include a range, or use
 **Select All** (⌘A) and **Clear**. Only highlighted photos appear in that
 folder's carousel. Click a carousel thumbnail or **Edit Selected** to edit.

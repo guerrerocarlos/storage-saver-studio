@@ -2,6 +2,24 @@ import Foundation
 
 @main struct SourceCatalogTests {
     static func main() async throws {
+        var zoom = FolderGridZoom()
+        let normal = zoom.layout(available: 1200)
+        precondition(normal.columns == 7)
+        zoom.step(inward: true)
+        let larger = zoom.layout(available: 1200)
+        precondition(larger.width > normal.width && larger.columns < normal.columns)
+        zoom.step(inward: false)
+        precondition(zoom.scale == 1)
+        let live = zoom.layout(available: 1200, pinch: 1.4)
+        precondition(zoom.scale == 1 && live.width > normal.width)
+        zoom.magnify(by: 1.4)
+        precondition(zoom.layout(available: 1200) == live)
+        zoom.magnify(by: 10)
+        precondition(zoom.scale == 2.5 && zoom.layout(available: 100).columns == 1)
+        zoom.magnify(by: 0.01)
+        precondition(zoom.scale == 0.5 && zoom.layout(available: 1200).columns > normal.columns)
+        print("Grid zoom steps, live pinch, committed scale and size limits verified")
+
         var order = CameraCopyOrder([0, 1, 3, 4, 7])
         precondition(order.next() == 0)
         order.prioritize(4)

@@ -4,6 +4,33 @@ enum PhotoCollection: Equatable {
     case all, imports, camera, folder(URL)
 }
 
+/// The gesture reports a scale relative to its start. Only commit it once,
+/// so intermediate pinch frames do not compound or invalidate the editor.
+struct FolderGridZoom {
+    static let spacing: CGFloat = 12
+    private(set) var scale: CGFloat = 1
+
+    func scaled(by factor: CGFloat) -> CGFloat {
+        guard factor.isFinite, factor > 0 else { return scale }
+        return min(2.5, max(0.5, scale * factor))
+    }
+
+    mutating func magnify(by factor: CGFloat) { scale = scaled(by: factor) }
+
+    mutating func step(inward: Bool) { magnify(by: inward ? 1.25 : 0.8) }
+
+    func layout(available: CGFloat, pinch: CGFloat = 1) -> (columns: Int, width: CGFloat) {
+        // Match the original adaptive grid at 100%. Fixed widths between
+        // column changes make even small trackpad movements visible.
+        let space = max(1, available)
+        let baseline = max(1, Int((space + Self.spacing) / (150 + Self.spacing)))
+        let normal = min(250, (space + Self.spacing) / CGFloat(baseline) - Self.spacing)
+        let width = min(space, normal * scaled(by: pinch))
+        let columns = max(1, Int(((space + Self.spacing) / (width + Self.spacing)).nextUp))
+        return (columns, width)
+    }
+}
+
 /// Grid membership is independent of the multi-selection used to edit photos together.
 struct PhotoFolder: Codable, Equatable, Identifiable {
     let url: URL

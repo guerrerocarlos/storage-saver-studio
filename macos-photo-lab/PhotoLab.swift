@@ -62,6 +62,12 @@ final class Model: ObservableObject {
     }()
     @Published private(set) var folderFiles:[URL]=[]
     @Published private(set) var gridVisible=false
+    @Published var gridZoom=FolderGridZoom()
+    var canStepZoom:Bool {gridVisible || (photo != nil && !cropEditing)}
+    func stepZoom(inward:Bool) {
+        if gridVisible {gridZoom.step(inward:inward)}
+        else if !cropEditing {previewZoom.step(inward:inward)}
+    }
     @Published private(set) var scanningFolder=false
     @Published private(set) var folderMessage:String?
     @Published private(set) var waitingForCamera:UUID?
@@ -1438,11 +1444,13 @@ final class Model: ObservableObject {
                     if !event.isARepeat {self.exitImageFullscreen()}
                     return nil
                 }
-                // Handle both the physical Shift+= chord and unshifted Cmd+=.
+                // Accept both physical Shift+= and unshifted Cmd+=.
                 if modifiers == .command || modifiers == [.command,.shift],
-                   let key=event.charactersIgnoringModifiers,["=","+"].contains(key),
-                   !self.cropEditing,let view=self.previewZoom.view,view.window===event.window {
-                    self.previewZoom.step(inward:true)
+                   let key=event.charactersIgnoringModifiers,
+                   key=="+" || key=="=" || (key=="-" && modifiers == .command),
+                   self.canStepZoom,event.window===NSApp.keyWindow,
+                   self.gridVisible || self.previewZoom.view?.window===event.window {
+                    self.stepZoom(inward:key != "-")
                     return nil
                 }
                 if event.charactersIgnoringModifiers?.lowercased()=="x",modifiers == .command,
@@ -4624,12 +4632,12 @@ struct StorageSaverStudioCommands:Commands {
                 .keyboardShortcut("x",modifiers:.command)
                 .disabled(model?.photo==nil)
             Divider()
-            Button("Zoom In") {model?.previewZoom.step(inward:true)}
+            Button("Zoom In") {model?.stepZoom(inward:true)}
                 .keyboardShortcut("+",modifiers:.command)
-                .disabled(model?.photo==nil || model?.cropEditing==true)
-            Button("Zoom Out") {model?.previewZoom.step(inward:false)}
+                .disabled(model?.canStepZoom != true)
+            Button("Zoom Out") {model?.stepZoom(inward:false)}
                 .keyboardShortcut("-",modifiers:.command)
-                .disabled(model?.photo==nil || model?.cropEditing==true)
+                .disabled(model?.canStepZoom != true)
             Divider()
             Button("Fit to Window") {model?.previewZoom.select(.fit)}
                 .keyboardShortcut("1",modifiers:.command)

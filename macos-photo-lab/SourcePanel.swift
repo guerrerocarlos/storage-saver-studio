@@ -176,6 +176,38 @@ private struct FolderTile: View {
     }
 }
 
+private struct FolderPhotoGrid: View {
+    let files: [URL]
+    let selected: Set<URL>
+    @Binding var zoom: FolderGridZoom
+    let toggle: (URL) -> Void
+    @GestureState private var pinch: CGFloat = 1
+    @State private var scrollAnchor: URL?
+
+    var body: some View {
+        GeometryReader { viewport in
+            let inset: CGFloat = 14
+            let layout = zoom.layout(available: viewport.size.width - 2 * inset, pinch: pinch)
+            let column = GridItem(.fixed(layout.width), spacing: FolderGridZoom.spacing)
+            ScrollView {
+                LazyVGrid(columns: Array(repeating: column, count: layout.columns), spacing: FolderGridZoom.spacing) {
+                    ForEach(files, id: \.self) { file in
+                        FolderTile(file: file, selected: selected.contains(file)) { toggle(file) }
+                    }
+                }
+                .scrollTargetLayout()
+                .padding(inset)
+            }
+            .scrollPosition(id: $scrollAnchor, anchor: .center)
+            .simultaneousGesture(
+                MagnifyGesture()
+                    .updating($pinch) { value, scale, _ in scale = value.magnification }
+                    .onEnded { zoom.magnify(by: $0.magnification) }
+            )
+        }
+    }
+}
+
 struct SourceBrowserView: View {
     @ObservedObject var model: Model
     @ObservedObject var sync: CameraSync
@@ -200,14 +232,8 @@ struct SourceBrowserView: View {
                         }.disabled(count == 0 || model.collectionIDs.isEmpty)
                     }.padding(14)
                     Divider()
-                    ScrollView {
-                        LazyVGrid(columns: [GridItem(.adaptive(minimum: 150, maximum: 250), spacing: 12)], spacing: 12) {
-                            ForEach(model.folderFiles, id: \.self) { file in
-                                FolderTile(file: file, selected: folder.selected.contains(file)) {
-                                    model.toggleGridPhoto(file, range: NSEvent.modifierFlags.contains(.shift))
-                                }
-                            }
-                        }.padding(14)
+                    FolderPhotoGrid(files: model.folderFiles, selected: folder.selected, zoom: $model.gridZoom) { file in
+                        model.toggleGridPhoto(file, range: NSEvent.modifierFlags.contains(.shift))
                     }
                     .id(folder.id)
                     .overlay {
