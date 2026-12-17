@@ -1,5 +1,11 @@
 # Pending features
 
+## Future experiment — H.264 B-frame denoising
+
+Explore whether [weird-silicon's silicon-bframe experiment](https://github.com/alesha-pro/weird-silicon/tree/main/01-silicon-bframe) can serve as an optional denoising path for rendered SDR photos. It encodes a fixed, small denoising network in H.264 B-frames so a hardware video decoder performs the inference. This is an experiment only; do not integrate it into the default image pipeline without a separate quality and performance evaluation on supported Macs.
+
+The current project is specialized for 8-bit RGB noise, small image tiles and video-decoder output. It is not a drop-in RAW/HDR denoiser or a general accelerator for SSS processing. A prototype would need to measure tile stitching, image quality, full-resolution throughput and behavior on real SSS photos against the existing denoise options. The upstream project is MIT-licensed; preserve attribution if any code or artifacts are adapted. No implementation is planned yet.
+
 ## Version 2.0 — Film simulation and custom LUTs
 
 **Planned for 2.0.** Choose a film look in **Edit**, preview it on the current photo and adjust its strength. The finished looks should work offline with RAW files and rendered images from any camera. A Fujifilm camera is only needed to make the calibration references.
