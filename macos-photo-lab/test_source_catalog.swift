@@ -112,10 +112,21 @@ import Foundation
         precondition(files.map { String($0.path.dropFirst(root.path.count + 1)) } == [
             "A1.HEIC", "A2.RAF", "A10.RAF", "A11.JPG", "nested/deeper/B1.CR3"
         ])
-        let directories = try PhotoFolder.directories(of: root)
-        precondition(directories.map { String($0.path.dropFirst(root.path.count + 1)) } == [
-            "nested", "nested/deeper", "not-a-file.RAF"
-        ])
+        try fm.createSymbolicLink(at: root.appendingPathComponent("loop"), withDestinationURL: root)
+        let listing = try DriveListing.read(root)
+        precondition(listing.items.filter { $0.kind == .folder }.map { $0.url.lastPathComponent } == ["nested", "not-a-file.RAF"])
+        precondition(listing.photos == Array(files.prefix(4)))
+        precondition(listing.items.filter { $0.kind == .other }.map { $0.url.lastPathComponent } == ["sidecar.json", "video.MOV"])
+        let child = listing.items[0].url
+        precondition(listing.canPin(child, in: root))
+        precondition(listing.canPin(root, in: root))
+        precondition(!listing.canPin(files[0], in: root))
+        precondition(!listing.canPin(nested, in: root))
+        let inner = try DriveListing.read(child)
+        precondition(inner.photos.isEmpty && inner.items.map(\.url) == [nested.standardizedFileURL])
+        let deep = try DriveListing.read(nested)
+        precondition(deep.photos == [files[4]] && deep.items.last?.kind == .other)
+        print("Single-level drive navigation, in-place photo URLs and folder-only shortcuts verified")
         var folder = PhotoFolder(url: root)
         folder.toggle(files[1], in: files, anchor: nil)
         folder.toggle(files[3], in: files, anchor: files[1])

@@ -1,7 +1,46 @@
 import Foundation
 
 enum PhotoCollection: Equatable {
-    case all, camera, folder(URL), volume(URL)
+    case all, camera, folder(URL), volume(root: URL, directory: URL)
+
+    var driveRoot: URL? {
+        if case .volume(let root, _) = self { return root }
+        return nil
+    }
+}
+
+/// One Finder-style directory listing. Only the middle run of photo tiles
+/// participates in range selection, editing and export.
+struct DriveListing {
+    struct Entry {
+        enum Kind { case folder, photo, other }
+        let url: URL
+        let kind: Kind
+    }
+    private(set) var items: [Entry] = []
+    private(set) var photos: [URL] = []
+
+    static func read(_ directory: URL) throws -> Self {
+        let keys: Set<URLResourceKey> = [.isDirectoryKey, .isRegularFileKey, .isSymbolicLinkKey, .isPackageKey]
+        let urls = try FileManager.default.contentsOfDirectory(at: directory,
+            includingPropertiesForKeys: Array(keys), options: .skipsHiddenFiles)
+        var folders = [URL](), photos = [URL](), other = [URL]()
+        for url in urls.sorted(by: { $0.lastPathComponent.localizedStandardCompare($1.lastPathComponent) == .orderedAscending }) {
+            guard let values = try? url.resourceValues(forKeys: keys), values.isSymbolicLink != true else { continue }
+            let item = url.standardizedFileURL
+            if values.isDirectory == true && values.isPackage != true { folders.append(item) }
+            else if values.isRegularFile == true && PhotoSource.isPhoto(item) { photos.append(item) }
+            else { other.append(item) }
+        }
+        let items = folders.map { Entry(url: $0, kind: .folder) }
+            + photos.map { Entry(url: $0, kind: .photo) }
+            + other.map { Entry(url: $0, kind: .other) }
+        return Self(items: items, photos: photos)
+    }
+
+    func canPin(_ url: URL, in directory: URL) -> Bool {
+        url == directory || items.contains { $0.kind == .folder && $0.url == url }
+    }
 }
 
 /// The moving end follows mouse ranges as well as keyboard repeats.
@@ -72,7 +111,7 @@ struct FolderGridZoom {
 
 /// Per-window scroll history. Recording a scroll must not republish the editor.
 final class GridScrollHistory {
-    enum Source: Hashable { case all, folder(URL), device(String) }
+    enum Source: Hashable { case all, folder(URL), drive(URL), device(String) }
     private struct Location {
         let item: AnyHashable
         let index: Int
@@ -151,28 +190,6 @@ struct PhotoFolder: Codable, Equatable, Identifiable {
             }
         }
         return photos.sorted {
-            let order = $0.path.localizedStandardCompare($1.path)
-            return order == .orderedSame ? $0.path < $1.path : order == .orderedAscending
-        }
-    }
-
-    static func directories(of folder: URL) throws -> [URL] {
-        let manager = FileManager.default
-        var pending = [folder]
-        var directories: [URL] = []
-        while let directory = pending.popLast() {
-            let children = try manager.contentsOfDirectory(at: directory,
-                includingPropertiesForKeys: [.isDirectoryKey, .isSymbolicLinkKey],
-                options: [.skipsHiddenFiles, .skipsPackageDescendants])
-            for child in children {
-                let values = try child.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey])
-                guard values.isSymbolicLink != true, values.isDirectory == true else { continue }
-                let url = child.standardizedFileURL
-                directories.append(url)
-                pending.append(url)
-            }
-        }
-        return directories.sorted {
             let order = $0.path.localizedStandardCompare($1.path)
             return order == .orderedSame ? $0.path < $1.path : order == .orderedAscending
         }

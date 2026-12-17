@@ -61,11 +61,17 @@ Navigation, range selection and batch saves follow the current carousel.
 Camera-only items become editable and exportable once copied.
 
 Drop one or more folders anywhere in the window or use **File → Add Folder…**
-(⇧⌘O). Click a mounted external drive under **Devices** to browse its folder
-tree. Click a folder to add it to **Folders**, or drag it there to keep it as
-a shortcut. Studio reads photos directly from those folders. Use a drive's
-context menu to unmount and eject it; saved folder shortcuts remain dimmed
-while the drive is offline and become available again when it is reconnected.
+(⇧⌘O). Click an SD card or external drive under **Devices** to browse one
+directory at a time. Double-click a folder to enter it and use the up arrow
+to go back to its parent. Click photos to put them in the carousel or
+double-click a photo to edit it directly on the drive. Double-click other
+files to reveal them in Finder. Click the drive again from the editor to
+return to the same directory.
+
+Drag a folder or the current path into **Folders** to save a shortcut.
+Browsing alone adds no shortcuts and copies no originals. Click the eject
+button beside the drive name to eject it. Saved shortcuts dim while the
+drive is offline and become available again when it is reconnected.
 The sidebar remembers folders and their grid selections. Use a folder's
 context menu to remove its shortcut without deleting files.
 

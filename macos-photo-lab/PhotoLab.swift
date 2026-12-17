@@ -61,10 +61,12 @@ final class Model: ObservableObject {
         return (try? JSONDecoder().decode([PhotoFolder].self,from:data)) ?? []
     }()
     @Published private(set) var folderFiles:[URL]=[]
-    @Published private(set) var volumeDirectories:[URL]=[]
+    @Published private(set) var driveListing=DriveListing()
+    @Published private(set) var activeVolumeIsOffline=false
     @Published private(set) var gridVisible=false
     @Published var gridZoom=FolderGridZoom()
     let gridScroll=GridScrollHistory()
+    let shortcutDrag=FolderShortcutDrag()
     var canStepZoom:Bool {gridVisible || (photo != nil && !cropEditing)}
     func stepZoom(inward:Bool) {
         if gridVisible {gridZoom.step(inward:inward)}
@@ -78,8 +80,8 @@ final class Model: ObservableObject {
     private var extendingCameraRange=false
     @Published var reconnectDevice:String?
     @Published private(set) var allFolderFiles:[[URL]]=[]
-    @Published private(set) var librarySelection=Set<URL>()
-    private var showingEntireLibrary:Bool { collection == .all && librarySelection.isEmpty }
+    @Published private(set) var temporarySelection=Set<URL>()
+    private var showingEntireLibrary:Bool { collection == .all && temporarySelection.isEmpty }
     var libraryGrid:[URL] {
         LibraryGrid.files(folders:allFolderFiles,imported:cameraSync.imported,library:filmstrip.entries.map(\.source))
     }
@@ -96,10 +98,9 @@ final class Model: ObservableObject {
         guard case .folder(let url)=collection else{return nil}
         return folders.first{$0.url==url}
     }
-    var activeVolumeIsOffline:Bool {
-        guard case .volume(let url)=collection else{return false}
-        return !FileManager.default.fileExists(atPath:url.path)
-    }
+    private var usesTemporarySelection:Bool {collection == .all || collection.driveRoot != nil}
+    private var gridFiles:[URL] {collection == .all ? libraryGrid : folderFiles}
+    private var gridSelection:Set<URL> {currentFolder?.selected ?? temporarySelection}
     var browsingSources:Bool {gridVisible || waitingForCamera != nil || (collection == .camera && filmstrip.selectedID == nil)}
     private func saveFolders() {
         let snapshot=folders
@@ -111,15 +112,12 @@ final class Model: ObservableObject {
     // Keep editable entries in one library. A source supplies the visible order
     // for rendering, keyboard navigation, range selection and batch exports.
     var collectionIDs:[UUID] {
-        if case .volume = collection { return [] }
         if showingEntireLibrary {return filmstrip.chronologicalIDs}
         if collection == .camera {
             let slots=cameraSync.selectedSlots
             return filmstrip.cameraOrder(slots.map{($0.id,$0.local,$0.capture.date,$0.capture.name)})
         }
-        let chosen=collection == .all ? librarySelection : currentFolder?.selected ?? []
-        let files=collection == .all ? libraryGrid : folderFiles
-        return filmstrip.orderedSelection(chosen.intersection(files))
+        return filmstrip.orderedSelection(gridSelection.intersection(gridFiles))
     }
     private func sourcePresentation(_ id:UUID)->FilmstripPresentationItem? {
         if let entry=filmstrip.entry(id:id) {return filmstripPresentationItem(entry)}
@@ -183,12 +181,13 @@ final class Model: ObservableObject {
         scanGeneration=UUID()
         folderRange = .init();folderMessage=nil;scanningFolder=false
         gridVisible=true
-        librarySelection=[]
+        temporarySelection=[]
         collection=next
-        volumeDirectories=[]
+        driveListing=DriveListing()
+        activeVolumeIsOffline=false
+        folderFiles=[]
         markFilmstripPresentation(urgent:true)
         if case .folder(let folder)=next {
-            folderFiles=[]
             scanningFolder=true
             let token=scanGeneration
             availabilityQueue.async {
@@ -204,17 +203,18 @@ final class Model: ObservableObject {
                     }
                 }
             }
-        } else if case .volume(let volume)=next {
-            cameraSync.reset()
+        } else if case .volume(_,let directory)=next {
             scanningFolder=true
             let token=scanGeneration
             availabilityQueue.async {
-                let result=Result{try PhotoFolder.directories(of:volume)}
+                let result=Result{try DriveListing.read(directory)}
                 DispatchQueue.main.async {
                     guard token==self.scanGeneration else{return}
                     self.scanningFolder=false
                     switch result {
-                    case .success(let directories): self.volumeDirectories=directories
+                    case .success(let listing):
+                        self.driveListing=listing
+                        self.folderFiles=listing.photos
                     case .failure(let error): self.folderMessage=error.localizedDescription
                     }
                 }
@@ -237,13 +237,32 @@ final class Model: ObservableObject {
         }
     }
 
+    func browseDrive(_ root:URL) {
+        if collection.driveRoot == root,!gridVisible,!cropEditing,!imageFullscreen {
+            clearActivePhoto()
+            gridVisible=true
+            markFilmstripPresentation(urgent:true)
+        } else {
+            showCollection(.volume(root:root,directory:root))
+        }
+    }
+
     func volumeAvailabilityChanged(_ url:URL,mounted:Bool) {
-        guard case .volume(let active)=collection,active.path==url.path else{return}
+        cameraSync.volumeChanged(url,mounted:mounted)
+        if let root=collection.driveRoot,root.path==url.path {
+            if mounted {showCollection(.volume(root:root,directory:root));return}
+            activeVolumeIsOffline=true
+            driveListing=DriveListing()
+            temporarySelection=[]
+        } else if let folder=currentFolder?.url,folder.path==url.path || folder.path.hasPrefix(url.path+"/") {
+            if mounted {showCollection(.folder(folder));return}
+        } else {return}
         scanGeneration=UUID()
+        folderRegistration?.cancel()
         scanningFolder=false
-        volumeDirectories=[]
-        folderMessage=mounted ? nil:"This drive is offline."
-        if mounted { showCollection(.volume(active)) }
+        folderFiles=[]
+        folderMessage="This drive is offline."
+        markFilmstripPresentation(urgent:true)
     }
 
     func editDeviceFile(_ id:UUID) {
@@ -339,9 +358,9 @@ final class Model: ObservableObject {
         guard reconnectDevice==nil else{return}
         if collection == .camera {cameraSync.extendSelection(direction);return}
         guard !scanningFolder else{return}
-        if collection == .all {
-            guard let next=folderRange.step(direction,in:libraryGrid,selected:librarySelection) else{return}
-            librarySelection=next
+        if usesTemporarySelection {
+            guard let next=folderRange.step(direction,in:gridFiles,selected:temporarySelection) else{return}
+            temporarySelection=next
         } else {
             guard let folder=currentFolder,let i=folders.firstIndex(where:{$0.url==folder.url}),
                   let next=folderRange.step(direction,in:folderFiles,selected:folder.selected) else{return}
@@ -352,15 +371,15 @@ final class Model: ObservableObject {
     }
     func toggleGridPhoto(_ file:URL,range:Bool) {
         let anchor=range ? folderRange.anchor:nil
-        folderRange = .init(anchor ?? file,through:file,preserving:collection == .all ? librarySelection:currentFolder?.selected ?? [])
-        if collection == .all {
+        folderRange = .init(anchor ?? file,through:file,preserving:gridSelection)
+        if usesTemporarySelection {
             if let folderAnchor=anchor {
-                let files=libraryGrid
+                let files=gridFiles
                 if let start=files.firstIndex(of:folderAnchor),let end=files.firstIndex(of:file) {
-                    librarySelection.formUnion(files[min(start,end)...max(start,end)])
+                    temporarySelection.formUnion(files[min(start,end)...max(start,end)])
                 }
             } else {
-                if !librarySelection.insert(file).inserted {librarySelection.remove(file)}
+                if !temporarySelection.insert(file).inserted {temporarySelection.remove(file)}
             }
             registerGridSelection()
             return
@@ -376,9 +395,9 @@ final class Model: ObservableObject {
 
     func includeGridFiles(_ files:[URL],editFirst:Bool=false) {
         guard gridVisible,let first=files.first else{return}
-        folderRange = .init(first,through:files.last,preserving:collection == .all ? librarySelection:currentFolder?.selected ?? [])
-        if collection == .all {
-            librarySelection.formUnion(files)
+        folderRange = .init(first,through:files.last,preserving:gridSelection)
+        if usesTemporarySelection {
+            temporarySelection.formUnion(files)
         } else if let folder=currentFolder,let index=folders.firstIndex(where:{$0.url==folder.url}) {
             folders[index].selected.formUnion(files)
             saveFolders()
@@ -386,9 +405,9 @@ final class Model: ObservableObject {
         registerGridSelection(editing:editFirst ? first:nil)
     }
     func selectGrid(_ all:Bool) {
-        if collection == .all {
+        if usesTemporarySelection {
             folderRange = .init()
-            librarySelection=all ? Set(libraryGrid):[]
+            temporarySelection=all ? Set(gridFiles):[]
             registerGridSelection()
             return
         }
@@ -402,8 +421,8 @@ final class Model: ObservableObject {
     private func registerGridSelection(editing:URL?=nil) {
         markFilmstripPresentation(urgent:true)
         folderRegistration?.cancel()
-        let selected=collection == .all ? librarySelection : currentFolder?.selected ?? []
-        let files=collection == .all ? libraryGrid : folderFiles
+        let selected=gridSelection
+        let files=gridFiles
         let needed=files.filter{$0 != editing && selected.contains($0) && filmstrip.originalID(for:$0)==nil}
         guard editing != nil || !needed.isEmpty else{return}
         let source=scanGeneration
@@ -1139,7 +1158,7 @@ final class Model: ObservableObject {
             return
         }
         if !showingEntireLibrary || gridVisible {
-            scanGeneration=UUID();gridVisible=false;collection = .all;librarySelection=[];waitingForCamera=nil
+            scanGeneration=UUID();gridVisible=false;collection = .all;temporarySelection=[];waitingForCamera=nil
         }
         let result=filmstrip.appendVariants(items.map{($0.source,$0.imported?.sidecar.virtualCopy)},initialState:editState,dates:dates)
         indexMissingDates(result.added)
@@ -1318,6 +1337,9 @@ final class Model: ObservableObject {
             folders[index].selected.subtract(originals)
             saveFolders()
         }
+        if undoable,collection.driveRoot != nil {
+            temporarySelection.subtract(filmstrip.entries.filter{missing.contains($0.id) && $0.virtualCopy==nil}.map(\.source))
+        }
         if undoable,collection == .camera {
             cameraSync.setMembership(Set(filmstrip.entries.filter{missing.contains($0.id) && $0.virtualCopy==nil}.map(\.source)),included:false)
         }
@@ -1376,11 +1398,14 @@ final class Model: ObservableObject {
             folders[index].selected.formUnion(action.removal.entries.filter{result.restored.contains($0.id) && $0.source.deletingLastPathComponent()==folder}.map(\.source))
             saveFolders()
         }
+        if collection.driveRoot != nil {
+            temporarySelection.formUnion(action.removal.entries.filter{result.restored.contains($0.id) && folderFiles.contains($0.source)}.map(\.source))
+        }
         if collection == .camera {
             cameraSync.setMembership(Set(action.removal.entries.filter{result.restored.contains($0.id)}.map(\.source)),included:true)
         }
         if !showingEntireLibrary,!filmstrip.selectedIDs.isSubset(of:Set(collectionIDs)) {
-            gridVisible=false;collection = .all;librarySelection=[];waitingForCamera=nil;scanGeneration=UUID()
+            gridVisible=false;collection = .all;temporarySelection=[];waitingForCamera=nil;scanGeneration=UUID()
         }
         if let preferred=result.preferred {selectFilmstrip(preferred,preserveSelection:true)}
         for entry in filmstrip.entries where result.restored.contains(entry.id) && entry.id != filmstrip.selectedID && entry.id != result.preferred {
@@ -3503,14 +3528,12 @@ struct ContentView: View {
          }
          .onReceive(NSWorkspace.shared.notificationCenter.publisher(for:NSWorkspace.didMountNotification)) {
              if let url=$0.userInfo?[NSWorkspace.volumeURLUserInfoKey] as? URL {
-                 m.cameraSync.volumeChanged(url,mounted:true)
-                 m.volumeAvailabilityChanged(url,mounted:true)
+                  m.volumeAvailabilityChanged(url,mounted:true)
              }
          }
          .onReceive(NSWorkspace.shared.notificationCenter.publisher(for:NSWorkspace.didUnmountNotification)) {
              if let url=$0.userInfo?[NSWorkspace.volumeURLUserInfoKey] as? URL {
-                 m.cameraSync.volumeChanged(url,mounted:false)
-                 m.volumeAvailabilityChanged(url,mounted:false)
+                  m.volumeAvailabilityChanged(url,mounted:false)
              }
          }
          .onReceive(Timer.publish(every:2,on:.main,in:.common).autoconnect()){_ in m.checkMissingPhotos()}
