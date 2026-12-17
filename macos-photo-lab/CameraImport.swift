@@ -81,7 +81,7 @@ struct CameraPhoto: Identifiable {
 
 // Start USB discovery on first use and reuse the browser across sheets.
 // Recreating it can lose device notifications from icdd. Only keep a camera
-// session open while the sheet is visible. Delegate events run on main.
+// session open for the active source or importer. Delegate events run on main.
 final class CameraBrowser: NSObject, ObservableObject, ICDeviceBrowserDelegate, ICCameraDeviceDelegate {
     private let browser = ICDeviceBrowser()
     @Published private(set) var cameras: [ICCameraDevice] = []
@@ -90,6 +90,7 @@ final class CameraBrowser: NSObject, ObservableObject, ICDeviceBrowserDelegate, 
     @Published private(set) var status = "Looking for a USB camera…"
     var onCatalog: ((ICCameraDevice, [CameraPhoto]) -> Void)?
     var onDisconnect: (() -> Void)?
+    var onConnect: ((ICCameraDevice) -> Void)?
     private var presented = false
     private var closing = Set<ObjectIdentifier>()
     private var ready = false
@@ -137,6 +138,7 @@ final class CameraBrowser: NSObject, ObservableObject, ICDeviceBrowserDelegate, 
               camera.transportType == ICDeviceTransport.transportTypeUSB.rawValue else { return }
         cameras.append(camera)
         if presented && active == nil { select(camera) }
+        else if !presented { onConnect?(camera) }
     }
 
     func deviceBrowser(_ browser: ICDeviceBrowser, didRemove device: ICDevice, moreGoing: Bool) {
@@ -241,6 +243,7 @@ private struct CameraPhotoRow: View {
 
 struct CameraImportSheet: View {
     let finish: ([URL], String?) -> Void
+    let sync: CameraSync
     @Environment(\.dismiss) private var dismiss
     @ObservedObject var browser: CameraBrowser
     @State private var selection = Set<CameraPhoto.ID>()
@@ -361,7 +364,12 @@ struct CameraImportSheet: View {
                 break
             }
             progress = "Copying \(urls.count + 1) of \(photos.count) · \(photo.name)"
-            do { urls.append(try await photo.copy(to: folder)) }
+            do {
+                let capture = photo.capture(device: camera.studioID)
+                let url = try await photo.copy(to: folder)
+                urls.append(url)
+                await sync.record(capture, url: url, name: camera.name)
+            }
             catch {
                 failure = "Couldn’t copy \(photo.name). \(error.localizedDescription)"
                 break

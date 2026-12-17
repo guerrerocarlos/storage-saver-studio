@@ -51,9 +51,11 @@ sidebar, preview footer and empty window areas. Videos and other non-photo files
 ## Sources and folder selection
 
 Use the sidebar button beside the window controls to show or hide Sources.
-**All Photos** returns to the full editing library. **Camera Imports** shows
-library entries in the default camera destination. Switching sources keeps
-the same photo's edits, review marks, virtual copies and export history.
+**All Photos** opens a zoomable grid with folder shortcuts, photos in
+in-place folders, imported originals from all devices and other library
+files. Each file appears once. Click a folder to browse it or a photo to
+edit it. Switching sources keeps the same photo's edits, review marks,
+virtual copies and export history.
 Navigation, range selection and batch saves follow the current carousel.
 Camera-only items become editable and exportable once copied.
 
@@ -62,6 +64,11 @@ Drop one or more folders anywhere in the window or use **File → Add Folder…*
 photos directly from those folders. Keep the drive connected for editing
 and export. The sidebar remembers folders and their grid selections. Use
 the folder's context menu to remove its shortcut without deleting files.
+
+For a removable drive, enable **Import Selected** in the folder grid or its
+sidebar context menu to cache previews and copy checked originals to this
+Mac. Turn it off to work directly from the folder again. The two modes keep
+separate selections. Existing local copies stay on disk in either mode.
 
 Selecting a folder shows a grid of the supported photos directly inside it.
 Use **⌘+** (or **⌘=**) and **⌘−**, or pinch on the trackpad, to resize
@@ -83,22 +90,28 @@ Allow removable volume access if macOS asks. If the camera stays missing, check
 then reopen the importer. The camera does not need to appear in Finder.
 Studio uses macOS ImageCaptureCore directly. You can leave Image Capture closed.
 
-Click a camera under **Devices** to open its zoomable grid. All supported
-photos also appear in the carousel. Click the device again while editing
-to return to the grid. Studio copies the photos in the background to
-`~/Pictures/Storage Saver Studio/Camera Imports`. A circular arrows badge
-marks photos still on the camera. Click a grid tile or carousel thumbnail
-to edit a local photo or move a camera-only photo to the front of
-the queue after the current transfer. The most recent click wins.
-Studio opens that photo when ready and continues copying one file at a
-time while you edit or switch to a folder. Use the pause and resume
-controls under the camera name. A failed copy pauses the queue for retry.
-Reconnecting and selecting the camera reuses verified local copies.
-The camera originals stay intact. Disconnecting leaves completed copies
-available in the library.
+Each camera has its own entry under **Devices**, even when disconnected.
+Click it to open the grid. Studio caches previews for the entire card in
+`~/Library/Application Support/Storage Saver Studio/Device Previews`.
+Leave the device attached while **Caching previews…** is visible.
+A circular arrows badge marks originals still on the device.
 
-For a selective import or a different destination, use **File → Import
-from Camera…** (⌘I) instead. Pause any background import first.
+Cameras always use **Import Selected**. Click to toggle a photo, Shift-click
+for a range, or use **Select All** or **Clear**. Only checked photos appear
+in that device’s carousel. Studio copies selected originals one at a time to
+`~/Pictures/Storage Saver Studio/Camera Imports`. Click the carousel or
+**Edit Selected** to start editing. Clicking a pending thumbnail prioritizes
+it after the current transfer. Use the sidebar to pause or resume copying.
+Unchecking removes a queued transfer. A copy already in progress can finish.
+Unchecking never deletes an original, preview, local copy or saved edit.
+
+With the camera disconnected, local copies remain editable. Other previews
+appear at half brightness. Select one for a prompt to reconnect the device
+with the original card. Studio recognizes previously imported files and
+reuses verified local copies when you select them again.
+
+For a different destination, use **File → Import from Camera…** (⌘I).
+Pause any background import first.
 Browse thumbnails on the camera, filter by format (for example, RAF), and
 use ⌘-click, Shift-click or **Select All** to select photos. **Import Selected**
 copies only those originals to `~/Pictures/Storage Saver Studio/Camera Imports`

@@ -71,6 +71,11 @@ final class Model: ObservableObject {
     @Published private(set) var scanningFolder=false
     @Published private(set) var folderMessage:String?
     @Published private(set) var waitingForCamera:UUID?
+    @Published var reconnectDevice:String?
+    @Published private(set) var allFolderFiles:[[URL]]=[]
+    var libraryGrid:[URL] {
+        LibraryGrid.files(folders:allFolderFiles,imported:cameraSync.imported,library:filmstrip.entries.map(\.source))
+    }
     @Published var sourcesVisible=UserDefaults.standard.object(forKey:"sourcesVisible") as? Bool ?? true {
         didSet {UserDefaults.standard.set(sourcesVisible,forKey:"sourcesVisible")}
     }
@@ -78,7 +83,6 @@ final class Model: ObservableObject {
     private var scanGeneration=UUID()
     private var loadGeneration=UUID()
     private var folderRegistration:Task<Void,Never>?
-    private var lastLibraryID:UUID?
     private let folderWriter=DispatchQueue(label:"Studio.folder-preferences",qos:.utility)
     var currentFolder:PhotoFolder? {
         guard case .folder(let url)=collection else{return nil}
@@ -96,13 +100,10 @@ final class Model: ObservableObject {
     // for rendering, keyboard navigation, range selection and batch exports.
     var collectionIDs:[UUID] {
         if collection == .all {return filmstrip.entries.map(\.id)}
-        if collection == .imports {
-            return filmstrip.entries.filter{$0.source.deletingLastPathComponent()==CameraImport.destination}.map(\.id)
-        }
         let grouped=Dictionary(grouping:filmstrip.entries,by: \.source)
         if collection == .camera {
             var seen=Set<URL>()
-            return cameraSync.slots.flatMap { slot -> [UUID] in
+            return cameraSync.selectedSlots.flatMap { slot -> [UUID] in
                 guard let url=slot.local else{return [slot.id]}
                 guard seen.insert(url).inserted else{return []}
                 return grouped[url]?.map(\.id) ?? []
@@ -116,7 +117,7 @@ final class Model: ObservableObject {
         guard collection == .camera,let index=cameraSync.indices[id] else{return nil}
         let slot=cameraSync.slots[index]
         let active=waitingForCamera==id
-        return .init(id:id,source:URL(string:"camera://pending/"+id.uuidString)!,name:slot.photo.name,
+        return .init(id:id,source:URL(string:"camera://pending/"+id.uuidString)!,name:slot.capture.name,
             original:cameraSync.thumbnail(id),preview:nil,exported:false,phase:.original,rendered:false,
             disposition:.unmarked,selected:active,active:active,cameraOnly:true)
     }
@@ -130,22 +131,21 @@ final class Model: ObservableObject {
             if self.waitingForCamera==id {self.objectWillChange.send()}
         }
         cameraSync.notice = { [weak self] message in self?.showError(message) }
+        cameraSync.reconnect = { [weak self] name in self?.reconnectDevice=name }
         cameraSync.disconnected = { [weak self] in
-            guard let self else{return}
-            if self.collection == .camera {
-                if self.filmstrip.selectedID != nil {
-                    self.collection = .imports
-                    self.markFilmstripPresentation(urgent:true)
-                } else {self.showCollection(.imports)}
+            guard let self,self.collection == .camera else{return}
+            if self.waitingForCamera != nil {
+                self.waitingForCamera=nil
+                self.gridVisible=true
+                self.reconnectDevice=self.cameraSync.active?.name
             }
-            self.showMessage("Camera disconnected. Completed copies are in Camera Imports.")
+            self.markFilmstripPresentation(urgent:true)
         }
         cameraSync.discover()
     }
 
     private func clearActivePhoto() {
         historyBoundary()
-        if collection == .all,let id=filmstrip.selectedID {lastLibraryID=id}
         pendingFilmstripSelection=nil
         waitingForCamera=nil
         filmstrip.deactivate(storing:editState,history:history)
@@ -162,10 +162,16 @@ final class Model: ObservableObject {
     }
     func showCollection(_ next:PhotoCollection) {
         guard !cropEditing,!imageFullscreen else{return}
+        if case .folder(let url)=next,folders.first(where:{$0.url==url})?.importSelected==true {
+            guard cameraSync.ready else{return}
+            cameraSync.openFolder(url)
+            showCollection(.camera)
+            return
+        }
         clearActivePhoto()
         scanGeneration=UUID()
         folderAnchor=nil;folderMessage=nil;scanningFolder=false
-        gridVisible=next.opensGrid
+        gridVisible=true
         collection=next
         markFilmstripPresentation(urgent:true)
         if case .folder(let folder)=next {
@@ -188,22 +194,50 @@ final class Model: ObservableObject {
         } else if next == .camera {
             cameraChanged()
         } else {
-            let ids=collectionIDs
-            if let first=next == .all ? lastLibraryID.flatMap({ids.contains($0) ? $0:nil}) ?? ids.first : ids.first {
-                selectFilmstrip(first)
+            let token=scanGeneration
+            let paths=folders.filter{$0.importSelected != true}.map(\.url)
+            allFolderFiles=[]
+            scanningFolder=true
+            availabilityQueue.async {
+                let files=paths.compactMap{try? PhotoFolder.contents(of:$0)}
+                DispatchQueue.main.async {
+                    guard self.scanGeneration==token else{return}
+                    self.scanningFolder=false
+                    self.allFolderFiles=files
+                }
             }
         }
     }
 
-    func openCamera(_ camera:ICCameraDevice) {
-        guard !cropEditing,!imageFullscreen else{return}
-        cameraSync.open(camera)
+    func openLibraryFile(_ url:URL) {
+        let token=UUID()
+        scanGeneration=token
+        scanningFolder=false
+        Task { @MainActor in
+            await registerOriginals([url])
+            guard scanGeneration==token,gridVisible,collection == .all,let id=filmstrip.originalID(for:url) else{return}
+            openCarouselItem(id)
+        }
+    }
+
+    func setImportSelected(_ enabled:Bool,for url:URL) {
+        guard !cropEditing,!imageFullscreen,let i=folders.firstIndex(where:{$0.url==url}) else{return}
+        folders[i].importSelected=enabled
+        saveFolders()
+        if !enabled && cameraSync.active?.folder==url {cameraSync.reset()}
+        showCollection(.folder(url))
+    }
+
+    func openCamera(_ id:String) {
+        guard cameraSync.ready,!cropEditing,!imageFullscreen else{return}
+        if let device=cameraBrowser.cameras.first(where:{$0.studioID==id}) {cameraSync.open(device)}
+        else {cameraSync.openOffline(id)}
         showCollection(.camera)
     }
     func openManualImport() {
         guard !cameraSync.transferring else {showMessage("Pause camera sync and let the current copy finish first.");return}
         if cameraSync.pending && !cameraSync.paused {showMessage("Pause camera sync before importing manually.");return}
-        if collection == .camera {showCollection(.imports)}
+        if collection == .camera {showCollection(.all)}
         cameraSync.reset()
         showingCameraImport=true
     }
@@ -259,8 +293,9 @@ final class Model: ObservableObject {
         if open,let first=paths.first {showCollection(.folder(first))}
     }
     func removeFolder(_ url:URL) {
-        if collection == .folder(url) {showCollection(.all)}
+        let wasActive=collection == .folder(url) || (collection == .camera && cameraSync.active?.folder==url)
         folders.removeAll{$0.url==url}
+        if wasActive || (collection == .all && gridVisible) {showCollection(.all)}
         saveFolders()
     }
     func toggleGridPhoto(_ file:URL,range:Bool) {
@@ -271,6 +306,7 @@ final class Model: ObservableObject {
         registerFolderSelection()
     }
     func selectGrid(_ all:Bool) {
+        if collection == .camera {cameraSync.selectAll(all);return}
         guard case .folder(let folder)=collection,let index=folders.firstIndex(where:{$0.url==folder}) else{return}
         folders[index].selected=all ? Set(folderFiles):[]
         folderAnchor=nil
@@ -989,7 +1025,7 @@ final class Model: ObservableObject {
             DispatchQueue.main.asyncAfter(deadline:.now()+0.2) {self.applyReopenedExports(items,hdrSources:hdrSources,folderDefaults:folderDefaults,completion:completion)}
             return
         }
-        if collection != .all {
+        if collection != .all || gridVisible {
             scanGeneration=UUID();gridVisible=false;collection = .all;waitingForCamera=nil
         }
         let result=filmstrip.appendVariants(items.map{($0.source,$0.imported?.sidecar.virtualCopy)},initialState:editState)
@@ -1151,6 +1187,12 @@ final class Model: ObservableObject {
             folders[index].selected.subtract(originals)
             saveFolders()
         }
+        if undoable,collection == .camera {
+            cameraSync.setMembership(Set(filmstrip.entries.filter{missing.contains($0.id) && $0.virtualCopy==nil}.map(\.source)),included:false)
+        }
+        if !undoable {
+            cameraSync.missingCopies(Set(filmstrip.entries.filter{missing.contains($0.id)}.map(\.source)))
+        }
         let replacement=filmstrip.remove(missing)
         for id in missing {
             cancelBackgroundPreview(id)
@@ -1172,6 +1214,7 @@ final class Model: ObservableObject {
             UserDefaults.standard.removeObject(forKey:"lastRaw")
             if let next=replacement,collection == .all || collectionIDs.contains(next) {selectFilmstrip(next)}
             else if let first=collectionIDs.first {openCarouselItem(first)}
+            else if collection == .camera {gridVisible=true}
         }
         publishHistoryAvailability()
         persistSettings()
@@ -1198,6 +1241,9 @@ final class Model: ObservableObject {
         if case .folder(let folder)=collection,let index=folders.firstIndex(where:{$0.url==folder}) {
             folders[index].selected.formUnion(action.removal.entries.filter{result.restored.contains($0.id) && $0.source.deletingLastPathComponent()==folder}.map(\.source))
             saveFolders()
+        }
+        if collection == .camera {
+            cameraSync.setMembership(Set(action.removal.entries.filter{result.restored.contains($0.id)}.map(\.source)),included:true)
         }
         if collection != .all,!filmstrip.selectedIDs.isSubset(of:Set(collectionIDs)) {
             gridVisible=false;collection = .all;waitingForCamera=nil;scanGeneration=UUID()
@@ -1257,7 +1303,7 @@ final class Model: ObservableObject {
         if filmstrip.setReference(reference,for:id) {persistSettings()}
     }
     func selectAllPhotos() {
-        if gridVisible {selectGrid(true);return}
+        if gridVisible && collection != .all {selectGrid(true);return}
         if waitingForCamera==nil {filmstrip.selectAll(in:collection == .all ? nil:collectionIDs)}
     }
     func switchPhoto(_ direction:Int) {
@@ -1729,7 +1775,7 @@ final class Model: ObservableObject {
             showError("Unable to restart Storage Saver Studio: "+error.localizedDescription)
         }
     }
-    func flushSettings(){flushScrollAdjustment?();finishSliderDraft();persistSettings();settingsWriter.flush();folderWriter.sync {}}
+    func flushSettings(){flushScrollAdjustment?();finishSliderDraft();persistSettings();settingsWriter.flush();folderWriter.sync {};cameraSync.flush()}
     private func filmstripSnapshot()->PersistedFilmstrip {
         let records=filmstrip.entries.map {entry in
             let thumbnail=filmstripThumbnails[entry.id]
@@ -3251,7 +3297,19 @@ struct ContentView: View {
          .environmentObject(navigation)
          .focusedSceneObject(m)
          .sheet(isPresented:$m.showingCameraImport) {
-             CameraImportSheet(finish:m.finishCameraImport,browser:m.cameraBrowser)
+             CameraImportSheet(finish:m.finishCameraImport,sync:m.cameraSync,browser:m.cameraBrowser)
+         }
+         .alert("Connect " + (m.reconnectDevice ?? "device"),isPresented:Binding(
+             get:{m.reconnectDevice != nil},set:{if !$0 {m.reconnectDevice=nil}})) {
+             Button("OK",role:.cancel){m.reconnectDevice=nil}
+         } message: {
+             Text("Connect the device containing the original and select the photo again to import it. Saved previews are still available.")
+         }
+         .onReceive(NSWorkspace.shared.notificationCenter.publisher(for:NSWorkspace.didMountNotification)) {
+             if let url=$0.userInfo?[NSWorkspace.volumeURLUserInfoKey] as? URL {m.cameraSync.volumeChanged(url,mounted:true)}
+         }
+         .onReceive(NSWorkspace.shared.notificationCenter.publisher(for:NSWorkspace.didUnmountNotification)) {
+             if let url=$0.userInfo?[NSWorkspace.volumeURLUserInfoKey] as? URL {m.cameraSync.volumeChanged(url,mounted:false)}
          }
          .onReceive(Timer.publish(every:2,on:.main,in:.common).autoconnect()){_ in m.checkMissingPhotos()}
          .onReceive(NotificationCenter.default.publisher(for:NSApplication.willTerminateNotification)){_ in m.flushSettings();updater.cleanUp()}

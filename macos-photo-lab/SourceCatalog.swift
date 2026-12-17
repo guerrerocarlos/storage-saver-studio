@@ -1,14 +1,7 @@
 import Foundation
 
 enum PhotoCollection: Equatable {
-    case all, imports, camera, folder(URL)
-
-    var opensGrid: Bool {
-        switch self {
-        case .camera, .folder: return true
-        case .all, .imports: return false
-        }
-    }
+    case all, camera, folder(URL)
 }
 
 /// The gesture reports a scale relative to its start. Only commit it once,
@@ -42,6 +35,7 @@ struct FolderGridZoom {
 struct PhotoFolder: Codable, Equatable, Identifiable {
     let url: URL
     var selected: Set<URL> = []
+    var importSelected: Bool?
     var id: URL { url }
 
     static func contents(of folder: URL) throws -> [URL] {
@@ -158,6 +152,11 @@ actor CameraReceipts {
         return Receipt(url: url, modified: date, fileNumber: number.uint64Value)
     }
 
+    func knownCameras() -> [String: [Capture]] {
+        read()
+        return Dictionary(grouping: (records ?? [:]).keys.filter { !$0.device.hasPrefix("folder:") }, by: \.device)
+    }
+
     func existing(_ captures: [Capture]) -> [Int: URL] {
         read()
         var result: [Int: URL] = [:]
@@ -170,11 +169,76 @@ actor CameraReceipts {
     }
 
     func record(_ capture: Capture, url: URL) throws {
-        guard !capture.device.isEmpty, capture.date != nil,
+        guard !capture.device.isEmpty,
               let value = receipt(url, bytes: capture.bytes) else { return }
         read()
         records?[capture] = value
         try FileManager.default.createDirectory(at: manifest.deletingLastPathComponent(), withIntermediateDirectories: true)
         try JSONEncoder().encode(records).write(to: manifest, options: .atomic)
+    }
+}
+
+/// Device identity and grid membership survive disconnects. The transient
+/// ImageCaptureCore objects are kept separately and never serialized.
+struct DeviceCatalog: Codable, Identifiable {
+    typealias Capture = CameraReceipts.Capture
+    struct Slot: Codable, Identifiable {
+        let id: UUID
+        let capture: Capture
+        var local: URL?
+    }
+
+    let id: String
+    var name: String
+    var folder: URL?
+    var slots: [Slot] = []
+    var selected: Set<UUID> = []
+
+    static func key(for folder: URL) -> String { "folder:" + folder.standardizedFileURL.path }
+
+    // Keep earlier cards visible. Only a matching capture from the current
+    // catalog can be downloaded, even when the camera reuses filenames.
+    mutating func merge(_ captures: [Capture]) {
+        var previous = Dictionary(uniqueKeysWithValues: slots.map { ($0.capture, $0) })
+        var seen = Set<Capture>()
+        var merged = captures.compactMap { capture -> Slot? in
+            guard capture.device == id, seen.insert(capture).inserted else { return nil }
+            return previous.removeValue(forKey: capture) ?? Slot(id: UUID(), capture: capture)
+        }
+        merged.append(contentsOf: slots.filter { previous[$0.capture] != nil })
+        slots = merged
+    }
+
+    func pendingIndices(available: Set<UUID>, copying: UUID?) -> [Int] {
+        slots.indices.filter {
+            let slot = slots[$0]
+            return selected.contains(slot.id) && slot.local == nil && slot.id != copying && available.contains(slot.id)
+        }
+    }
+
+    // Offline photos stay clickable so the caller can explain how to import.
+    @discardableResult
+    mutating func choose(_ ids: [UUID], available: Set<UUID>) -> Bool {
+        let wanted = Set(ids)
+        let allowed = slots.filter { wanted.contains($0.id) && ($0.local != nil || available.contains($0.id)) }
+        selected.formUnion(allowed.map(\.id))
+        return allowed.count == wanted.count
+    }
+
+    static func scan(_ folder: URL, device: String) throws -> [(Capture, URL)] {
+        let volume = try folder.resourceValues(forKeys: [.volumeUUIDStringKey]).volumeUUIDString ?? ""
+        return try PhotoFolder.contents(of: folder).compactMap { url in
+            guard let values = try? url.resourceValues(forKeys: [.fileSizeKey, .contentModificationDateKey, .isSymbolicLinkKey]),
+                  values.isSymbolicLink != true, let bytes = values.fileSize, bytes > 0 else { return nil }
+            return (Capture(device: device, folder: volume, name: url.lastPathComponent,
+                            bytes: Int64(bytes), date: values.contentModificationDate), url)
+        }
+    }
+}
+
+enum LibraryGrid {
+    static func files(folders: [[URL]], imported: [URL], library: [URL]) -> [URL] {
+        var seen = Set<URL>()
+        return (folders.flatMap { $0 } + imported + library).filter { seen.insert($0).inserted }
     }
 }

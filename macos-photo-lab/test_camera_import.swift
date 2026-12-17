@@ -1,4 +1,4 @@
-import Foundation
+import AppKit
 
 @main struct CameraImportTests {
     static func main() async throws {
@@ -46,6 +46,71 @@ import Foundation
         }
         let remaining = try fm.contentsOfDirectory(atPath: folder.path)
         precondition(Set(remaining) == [name, "DSCF0001-2.RAF"])
+        try await selectedImports(folder)
         print("Camera import tests passed")
+    }
+
+    @MainActor static func selectedImports(_ root: URL) async throws {
+        func wait(_ ready: () -> Bool, line: UInt = #line) async throws {
+            for _ in 0..<500 {
+                if ready() { return }
+                try await Task.sleep(nanoseconds: 10_000_000)
+            }
+            preconditionFailure("Import timed out at line \(line)")
+        }
+        let folder = root.appendingPathComponent("card", isDirectory: true)
+        let destination = root.appendingPathComponent("local", isDirectory: true)
+        let support = root.appendingPathComponent("app", isDirectory: true)
+        let fm = FileManager.default
+        try fm.createDirectory(at: folder, withIntermediateDirectories: true)
+        let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 40, pixelsHigh: 32,
+                                  bitsPerSample: 8, samplesPerPixel: 3, hasAlpha: false,
+                                  isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)!
+        let data = rep.representation(using: .jpeg, properties: [:])!
+        for name in ["one.jpg", "two.jpg", "three.jpg"] {
+            try data.write(to: folder.appendingPathComponent(name))
+        }
+        let sync = CameraSync(root: support, destination: destination)
+        await sync.restore()
+        sync.openFolder(folder)
+        try await wait { !sync.scanning && sync.slots.count == 3 }
+        let ids = sync.slots.map(\.id)
+        try await wait { ids.allSatisfy { sync.thumbnail($0) != nil } }
+        precondition(!sync.pending && !fm.fileExists(atPath: destination.path))
+        sync.pause()
+        sync.toggle(ids[0], range: false)
+        sync.toggle(ids[1], range: false)
+        sync.toggle(ids[1], range: false)
+        sync.resume()
+        try await wait { !sync.pending && sync.slots[0].local != nil }
+        let files = try fm.contentsOfDirectory(atPath: destination.path)
+        precondition(files == ["one.jpg"] && sync.selected == [ids[0]])
+        sync.toggle(ids[0], range: false)
+        precondition(sync.selected.isEmpty && sync.slots[0].local != nil)
+        sync.flush()
+        try fm.moveItem(at: folder, to: root.appendingPathComponent("unmounted"))
+        let reopened = CameraSync(root: support, destination: destination)
+        await reopened.restore()
+        var prompt: String?
+        reopened.reconnect = { prompt = $0 }
+        reopened.openFolder(folder)
+        try await wait { !reopened.scanning }
+        precondition(reopened.available.isEmpty && reopened.slots.map(\.id) == ids)
+        reopened.requestGridThumbnails(ids)
+        try await wait { ids.allSatisfy { reopened.thumbnail($0) != nil } }
+        reopened.toggle(ids[1], range: false)
+        precondition(prompt == "card" && reopened.selected.isEmpty && !reopened.pending)
+        reopened.toggle(ids[0], range: false)
+        precondition(reopened.selected == [ids[0]] && !reopened.pending)
+        try fm.moveItem(at: root.appendingPathComponent("unmounted"), to: folder)
+        reopened.openFolder(folder)
+        try await wait { !reopened.scanning }
+        precondition(reopened.available == Set(ids) && reopened.selected == [ids[0]])
+        reopened.toggle(ids[1], range: false)
+        try await wait { !reopened.pending && reopened.slots[1].local != nil }
+        let after = try fm.contentsOfDirectory(atPath: destination.path)
+        precondition(Set(after) == ["one.jpg", "three.jpg"])
+        reopened.flush()
+        print("Preview caching, selective copying, cancellation, offline prompts and reconnect verified")
     }
 }

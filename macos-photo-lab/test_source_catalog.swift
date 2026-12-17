@@ -2,9 +2,6 @@ import Foundation
 
 @main struct SourceCatalogTests {
     static func main() async throws {
-        precondition(PhotoCollection.camera.opensGrid)
-        precondition(PhotoCollection.folder(URL(fileURLWithPath: "/")).opensGrid)
-        precondition(!PhotoCollection.all.opensGrid && !PhotoCollection.imports.opensGrid)
         let a = UUID(), b = UUID(), c = UUID(), d = UUID()
         var thumbnails = CameraThumbnailRequests()
         thumbnails.setGrid([a, b, c])
@@ -18,7 +15,7 @@ import Foundation
         thumbnails.setGrid([a, b, c])
         thumbnails.setGrid([])
         precondition(thumbnails.next() == a && thumbnails.isEmpty)
-        print("Camera and folder grid routing and shared thumbnail requests verified")
+        print("Shared carousel and grid thumbnail requests verified")
 
         var zoom = FolderGridZoom()
         let normal = zoom.layout(available: 1200)
@@ -84,6 +81,26 @@ import Foundation
         let ledger = root.appendingPathComponent("records.json")
         let capture = CameraReceipts.Capture(device: "A", folder: "100", name: "A1.HEIC", bytes: 2, date: Date())
         let second = CameraReceipts.Capture(device: "B", folder: "100", name: "A1.HEIC", bytes: 2, date: capture.date)
+        var device = DeviceCatalog(id: "A", name: "Camera")
+        let otherCapture = CameraReceipts.Capture(device: "A", folder: "101", name: "A1.HEIC", bytes: 2, date: Date())
+        device.merge([capture, second, capture, otherCapture])
+        precondition(device.slots.count == 2 && device.selected.isEmpty)
+        let old = device.slots[0].id, new = device.slots[1].id
+        precondition(device.pendingIndices(available: [old,new], copying: nil).isEmpty)
+        precondition(!device.choose([old], available: []) && device.selected.isEmpty)
+        precondition(device.choose([old,new], available: [old,new]))
+        precondition(device.pendingIndices(available: [old,new], copying: old) == [1])
+        device.slots[0].local = files[0]
+        device.selected = []
+        precondition(device.choose([old], available: []) && device.pendingIndices(available: [], copying: nil).isEmpty)
+        device.merge([otherCapture])
+        precondition(device.slots.map(\.id) == [new, old] && device.slots[1].local == files[0])
+        let restoredDevice = try JSONDecoder().decode(DeviceCatalog.self,from: JSONEncoder().encode(device))
+        precondition(restoredDevice.selected == [old] && restoredDevice.slots[0].id == new)
+        let union = LibraryGrid.files(folders: [files, files], imported: [files[0],ledger], library: files)
+        precondition(union == files + [ledger])
+        print("Per-device selection, offline availability, stable card identities and combined grid verified")
+
         try await CameraReceipts(manifest: ledger).record(capture, url: files[0])
         let reopened = CameraReceipts(manifest: ledger)
         let matches = await reopened.existing([capture, second])
