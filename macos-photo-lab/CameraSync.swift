@@ -43,7 +43,9 @@ actor DevicePreviews {
             ?? file.flatMap { CGImageSourceCreateWithURL($0 as CFURL, nil) }
         let options: [CFString: Any] = [kCGImageSourceCreateThumbnailFromImageIfAbsent: true,
             kCGImageSourceCreateThumbnailWithTransform: true, kCGImageSourceThumbnailMaxPixelSize: 512]
-        guard let source, let bitmap = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else { return nil }
+        let bitmap = source.flatMap { CGImageSourceCreateThumbnailAtIndex($0, 0, options as CFDictionary) }
+            ?? file.flatMap { NativePipeline.embeddedThumbnailBitmap($0) }
+        guard let bitmap else { return nil }
         return try store(id, image: bitmap)
     }
 

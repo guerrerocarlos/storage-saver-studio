@@ -2,7 +2,7 @@
 
 ## [1.3.0] - 2026-12-17
 
-- Browse local folders and connected USB cameras, including the Fujifilm X100VI and Canon EOS R. Camera previews are cached for offline browsing, while selected originals import in the background with the active photo prioritized.
+- Browse local folders and connected USB cameras, including the Fujifilm X100VI and Canon EOS R. Camera previews are cached for offline browsing, while selected originals import in the background with the active photo prioritized. Locally copied CR3 files use their embedded RAW thumbnail if ImageIO cannot provide one.
 - Zoom photo grids with keyboard shortcuts or a trackpad pinch. Drag-select ranges, extend selections with Shift-arrow, double-click to edit, and return to each grid's remembered scroll position.
 - Browse combined **All Photos** and per-device grids. Remove devices with their cached previews, see offline status inline, and reuse camera previews in the carousel.
 - Set Picked or Rejected marks with P/Z and X, then clear them with U. Review marks appear in the grid and carousel. The carousel sorts oldest to newest, with the newest photo on the right.

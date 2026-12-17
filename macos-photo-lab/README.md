@@ -120,7 +120,8 @@ Studio requests each preview through both ImageCaptureCore thumbnail
 interfaces, since cameras differ in how they return thumbnails. Leave the
 device attached while **Caching previews…** is visible. RAW camera previews
 come from the camera’s embedded thumbnail; Studio does not need to import or
-develop the full original to show them.
+develop the full original to show them. For locally copied RAWs, Studio also
+extracts the embedded preview directly if ImageCaptureCore did not provide one.
 A circular arrows badge marks originals still on the device.
 The carousel uses cached grid previews immediately, including while originals
 are queued and after a restart. Edited or exported thumbnails take priority
