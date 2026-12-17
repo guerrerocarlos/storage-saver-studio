@@ -299,6 +299,7 @@ private struct PhotoGridTile: View {
     let name: String
     let file: URL?
     var cameraPreview: NSImage? = nil
+    var deviceManaged = false
     var offline = false
     var disposition:PhotoDisposition = .unmarked
     let selected: Bool
@@ -343,7 +344,7 @@ private struct PhotoGridTile: View {
         .accessibilityValue(offline ? "Offline" : file == nil ? "On device" : "")
         .accessibilityAddTraits(selected ? .isSelected : [])
         .task(id: file) {
-            guard let file else { return }
+            guard !deviceManaged, let file else { return }
             let image = await FolderThumbnails.shared.load(file)
             if !Task.isCancelled { thumbnail = image }
         }
@@ -361,7 +362,7 @@ private struct CameraGridTile: View {
     @State private var preview: NSImage?
 
     var body: some View {
-        PhotoGridTile(name: slot.capture.name, file: slot.local, cameraPreview: preview,
+        PhotoGridTile(name: slot.capture.name, file: slot.local, cameraPreview: preview, deviceManaged: true,
                       offline: offline, disposition:disposition, selected: selected, toggle: toggle)
             .onAppear { preview = sync.thumbnail(slot.id) }
             .onReceive(sync.thumbnailReady) { id in
@@ -831,7 +832,7 @@ struct SourceBrowserView: View {
                     .id(device.id)
                     .overlay {
                         if device.slots.isEmpty {
-                            Text(sync.scanning ? "Reading photos…" : sync.error ?? (browser.status.isEmpty
+                            Text(sync.scanning ? (browser.status.isEmpty || device.folder != nil ? "Reading photos…" : browser.status) : sync.error ?? (browser.status.isEmpty
                                  ? "No supported photos on this device." : browser.status)).foregroundStyle(.secondary)
                         }
                     }

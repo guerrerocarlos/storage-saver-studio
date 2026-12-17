@@ -11,7 +11,7 @@ extension ICCameraDevice {
 
 extension CameraPhoto {
     func capture(device: String) -> CameraReceipts.Capture {
-        .init(device: device, folder: file.parentFolder?.name ?? "", name: name, bytes: bytes, date: date)
+        .init(device: device, folder: parent, name: name, bytes: bytes, date: date)
     }
 }
 
@@ -22,10 +22,20 @@ actor DevicePreviews {
         self.root = root
     }
 
+    static func decode(_ data: Data) -> CGImage? {
+        guard let source = CGImageSourceCreateWithData(data as CFData, nil) else { return nil }
+        return CGImageSourceCreateThumbnailAtIndex(source, 0, [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceShouldCacheImmediately: true,
+            kCGImageSourceThumbnailMaxPixelSize: 384
+        ] as CFDictionary)
+    }
+
     func read(_ id: UUID) -> NSImage? {
         let path = root.appendingPathComponent(id.uuidString + ".jpg")
-        guard let bytes = try? Data(contentsOf: path) else { return nil }
-        return NSImage(data: bytes)
+        guard let bytes = try? Data(contentsOf: path), let image = Self.decode(bytes) else { return nil }
+        return NSImage(cgImage: image, size: .zero)
     }
 
     func remove(_ ids: Set<UUID>) throws {
@@ -39,17 +49,33 @@ actor DevicePreviews {
     }
 
     func store(_ id: UUID, data: Data?, file: URL?) throws -> NSImage? {
-        let source = data.flatMap { CGImageSourceCreateWithData($0 as CFData, nil) }
-            ?? file.flatMap { CGImageSourceCreateWithURL($0 as CFURL, nil) }
-        let options: [CFString: Any] = [kCGImageSourceCreateThumbnailFromImageIfAbsent: true,
-            kCGImageSourceCreateThumbnailWithTransform: true, kCGImageSourceThumbnailMaxPixelSize: 512]
-        let bitmap = source.flatMap { CGImageSourceCreateThumbnailAtIndex($0, 0, options as CFDictionary) }
-            ?? file.flatMap { NativePipeline.embeddedThumbnailBitmap($0) }
+        let bitmap = data.flatMap(Self.decode) ?? file.flatMap { url -> CGImage? in
+            if let embedded = NativePipeline.embeddedThumbnailBitmap(url) { return embedded }
+            guard let source = CGImageSourceCreateWithURL(url as CFURL, nil) else { return nil }
+            return CGImageSourceCreateThumbnailAtIndex(source, 0, [
+                kCGImageSourceCreateThumbnailFromImageIfAbsent: true,
+                kCGImageSourceCreateThumbnailWithTransform: true,
+                kCGImageSourceThumbnailMaxPixelSize: 384
+            ] as CFDictionary)
+        }
         guard let bitmap else { return nil }
         return try store(id, image: bitmap)
     }
 
-    func store(_ id: UUID, image: CGImage) throws -> NSImage? {
+    func store(_ id: UUID, image original: CGImage) throws -> NSImage? {
+        // The delegate and embedded-preview fallbacks can ignore the requested size.
+        let edge = max(original.width, original.height)
+        let image: CGImage
+        if edge > 384 {
+            let width = max(1, original.width * 384 / edge), height = max(1, original.height * 384 / edge)
+            guard let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8,
+                bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue) else { return nil }
+            context.interpolationQuality = .medium
+            context.draw(original, in: CGRect(x: 0, y: 0, width: width, height: height))
+            guard let scaled = context.makeImage() else { return nil }
+            image = scaled
+        } else { image = original }
         guard let bytes = NSBitmapImageRep(cgImage: image).representation(using: .jpeg,
                   properties: [.compressionFactor: 0.87]) else { return nil }
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
@@ -97,8 +123,11 @@ final class CameraSync: ObservableObject {
     var selected: Set<UUID> { active?.selected ?? [] }
     var pending: Bool { transferring || order.count > 0 }
     var selectedSlots: [Slot] {
-        let ids = selected
-        return slots.filter { ids.contains($0.id) && ($0.local != nil || available.contains($0.id)) }
+        guard let device = active else { return [] }
+        return device.selectedIndices(using: indices).compactMap { index in
+            let slot = device.slots[index]
+            return slot.local != nil || available.contains(slot.id) ? slot : nil
+        }
     }
     var imported: [URL] {
         catalogs.values.sorted { $0.name < $1.name }.flatMap { $0.slots.compactMap(\.local) }
@@ -120,21 +149,6 @@ final class CameraSync: ObservableObject {
 
     func discover() {
         browser.onCatalog = { [weak self] camera, photos in self?.catalog(camera, photos) }
-        browser.onThumbnail = { [weak self] camera, item, image in
-            guard let self, camera === self.camera, let image,
-                  let id = self.live.first(where: { $0.value.file === item })?.key else { return }
-            let token = self.generation
-            Task { @MainActor in
-                guard token == self.generation, self.indices[id] != nil, self.thumbnail(id) == nil else { return }
-                do {
-                    guard let cached = try await self.previews.store(id, image: image), token == self.generation else { return }
-                    self.thumbnails.setObject(cached, forKey: id as NSUUID)
-                    if self.thumbnailRequests.inCarousel(id) { self.carouselPreviews[id] = cached }
-                    self.thumbnailReady.send(id)
-                    if self.selected.contains(id) || self.thumbnailRequests.inCarousel(id) { self.thumbnailChanged?(id) }
-                } catch { self.notice?("Cannot cache device preview. " + error.localizedDescription) }
-            }
-        }
         browser.onDisconnect = { [weak self] in
             guard let self, self.camera != nil else { return }
             self.endSession()
@@ -185,7 +199,17 @@ final class CameraSync: ObservableObject {
         }
     }
 
+    // A burst of selections should serialize one catalog, not one per click.
+    private var pendingSave: DispatchWorkItem?
     private func save() {
+        pendingSave?.cancel()
+        let work = DispatchWorkItem { [weak self] in self?.writeCatalog() }
+        pendingSave = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(250), execute: work)
+    }
+
+    private func writeCatalog() {
+        pendingSave = nil
         let snapshot = catalogs, url = manifest
         writer.async { [weak self] in
             do {
@@ -196,7 +220,10 @@ final class CameraSync: ObservableObject {
             }
         }
     }
-    func flush() { writer.sync {} }
+    func flush() {
+        if let pendingSave { pendingSave.cancel(); writeCatalog() }
+        writer.sync {}
+    }
 
     private func indexLocalPreviews() {
         localPreviews.removeAll(keepingCapacity: true)
@@ -243,6 +270,8 @@ final class CameraSync: ObservableObject {
         generation = UUID()
         thumbnailTask?.cancel()
         thumbnailTask = nil
+        gridDelay?.cancel()
+        gridDelay = nil
         thumbnailRequests = CameraThumbnailRequests()
         carouselPreviews.removeAll()
         warm.removeAll()
@@ -301,7 +330,7 @@ final class CameraSync: ObservableObject {
             do {
                 let files = try await Task.detached(priority: .utility) { try DeviceCatalog.scan(folder, device: id) }.value
                 guard generation == token else { return }
-                await install(files.map(\.0), photos: [:], files: Dictionary(uniqueKeysWithValues: files), token: token)
+                await install(photos: [], files: files, token: token)
             } catch {
                 guard generation == token else { return }
                 scanning = false
@@ -320,32 +349,49 @@ final class CameraSync: ObservableObject {
     }
 
     private func catalog(_ device: ICCameraDevice, _ photos: [CameraPhoto]) {
-        guard device === camera, scanning else { return }
+        guard device === camera else { return }
+        // An initially locked phone can report an empty catalog before access.
+        guard scanning || (live.isEmpty && !photos.isEmpty) else { return }
+        scanning = true
         let token = generation
-        let captures = photos.map { $0.capture(device: device.studioID) }
-        let map = Dictionary(zip(captures, photos), uniquingKeysWith: { first, _ in first })
-        Task { @MainActor in await install(captures, photos: map, files: [:], token: token) }
+        Task { @MainActor in await install(photos: photos, files: [], token: token) }
     }
 
-    @MainActor private func install(_ captures: [Capture], photos: [Capture: CameraPhoto],
-                                    files: [Capture: URL], token: UUID) async {
-        guard generation == token, var device = active else { return }
-        device.merge(captures)
-        let found = await receipts.existing(device.slots.map(\.capture))
+    @MainActor private func install(photos: [CameraPhoto], files: [(Capture, URL)], token: UUID) async {
+        guard generation == token, scanning, let previous = active else { return }
+        // Only use metadata captured during enumeration here. Avoid doing
+        // thousands of ImageCaptureCore property lookups on the UI thread.
+        let result = await Task.detached(priority: .userInitiated) { [receipts] in
+            var device = previous
+            let captures = photos.isEmpty ? files.map(\.0) : photos.map { $0.capture(device: previous.id) }
+            var live: [UUID: CameraPhoto] = [:], mounted: [UUID: URL] = [:]
+            device.merge(captures) { i, id in
+                if photos.isEmpty { mounted[id] = files[i].1 } else { live[id] = photos[i] }
+            }
+            let found = await receipts.existing(device.slots.map(\.capture))
+            var index = [UUID: Int](minimumCapacity: device.slots.count)
+            for i in device.slots.indices {
+                device.slots[i].local = found[i]
+                index[device.slots[i].id] = i
+            }
+            return (device, index, live, mounted, Set(live.keys).union(mounted.keys))
+        }.value
         guard generation == token, scanning else { return }
+        var device = result.0
         device.selected = selected
-        for (i, slot) in device.slots.enumerated() {
-            device.slots[i].local = found[i]
-            live[slot.id] = photos[slot.capture]
-            mounted[slot.id] = files[slot.capture]
-        }
-        available = Set(live.keys).union(mounted.keys)
+        indices = result.1
+        live = result.2
+        mounted = result.3
+        available = result.4
         catalogs[device.id] = device
-        indexSlots()
         indexLocalPreviews()
         scanning = false
-        warm = device.slots.map(\.id).reversed()
+        // Keep automatic offline coverage for small cards. A large device
+        // does no speculative I/O, including on a reconnect with disk hits.
+        warm = device.slots.count <= Self.thumbnailLimit ? device.slots.map(\.id).reversed() : []
         cachingPreviews = !warm.isEmpty
+        if visibleDevice == device.id { thumbnailRequests.setGrid(visibleGrid) }
+        thumbnailRequests.refresh()
         save()
         updateQueue()
         loadThumbnails()
@@ -355,7 +401,7 @@ final class CameraSync: ObservableObject {
     @discardableResult
     func include(_ ids: [UUID]) -> Bool {
         guard let key = activeID, var device = active, let first = ids.first else { return false }
-        let allowed = device.choose(ids, available: available)
+        let allowed = device.choose(ids, available: available, indices: indices)
         if allowed { gridRange = .init(first, through: ids.last, preserving: selected) }
         if !allowed { reconnect?(device.name) }
         if device.selected != selected {
@@ -369,10 +415,10 @@ final class CameraSync: ObservableObject {
         guard let key = activeID, let index = indices[id], var device = active else { return }
         var allowed = true
         if range, let anchor = gridRange.anchor, let start = indices[anchor] {
-            allowed = device.choose(device.slots[min(start,index)...max(start,index)].map(\.id), available: available)
+            allowed = device.choose(device.slots[min(start,index)...max(start,index)].map(\.id), available: available, indices: indices)
             if allowed { gridRange = .init(anchor, through: id, preserving: selected) }
         } else {
-            if device.selected.remove(id) == nil { allowed = device.choose([id], available: available) }
+            if device.selected.remove(id) == nil { allowed = device.choose([id], available: available, indices: indices) }
             if allowed { gridRange = .init(id, preserving: selected) }
         }
         if !allowed { reconnect?(device.name) }
@@ -386,7 +432,7 @@ final class CameraSync: ObservableObject {
               let next = range.step(direction, in: device.slots.map(\.id), selected: device.selected),
               let target = range.keyboardTarget, let index = indices[target] else { return }
         if scanning && device.slots[index].local == nil { return }
-        if !device.choose([target], available: available) { reconnect?(device.name); return }
+        if !device.choose([target], available: available, indices: indices) { reconnect?(device.name); return }
         gridRange = range
         device.selected = next
         catalogs[key] = device
@@ -397,7 +443,7 @@ final class CameraSync: ObservableObject {
         guard let key = activeID, var device = active else { return }
         gridRange = .init()
         if all {
-            if !device.choose(device.slots.map(\.id), available: available) { reconnect?(device.name) }
+            if !device.choose(device.slots.map(\.id), available: available, indices: indices) { reconnect?(device.name) }
         } else { device.selected = [] }
         catalogs[key] = device
         selectionChanged()
@@ -440,7 +486,7 @@ final class CameraSync: ObservableObject {
     }
 
     private func updateQueue() {
-        order = CameraCopyOrder(active?.pendingIndices(available: available, copying: copying) ?? [])
+        order = CameraCopyOrder(active?.pendingIndices(available: available, copying: copying, indices: indices) ?? [])
         changed?()
         run()
     }
@@ -507,7 +553,8 @@ final class CameraSync: ObservableObject {
         catch { notice?("Copy saved. Could not record camera history. " + error.localizedDescription) }
         let key = capture.device
         // A copy in flight may finish after its catalog has been removed.
-        let index = catalogs[key]?.slots.firstIndex(where: { $0.capture == capture })
+        let index = slotID.flatMap { activeID == key ? indices[$0] : nil }
+            ?? catalogs[key]?.slots.firstIndex(where: { $0.capture == capture })
         if let slotID {
             guard let index, catalogs[key]?.slots[index].id == slotID else { return }
         }
@@ -526,12 +573,20 @@ final class CameraSync: ObservableObject {
             localPreviews[url] = slot.id
         }
         localCaptureDates[url] = capture.date
+        // The device may have supplied no thumbnail. Retry just this tile
+        // from its local copy if it is still on screen.
+        if let slotID, thumbnail(slotID) == nil {
+            thumbnailRequests.localCopyReady(slotID)
+            loadThumbnails()
+        }
         save()
     }
 
+    private static let thumbnailLimit = 128
     private let thumbnails: NSCache<NSUUID, NSImage> = {
         let cache = NSCache<NSUUID, NSImage>()
-        cache.countLimit = 128
+        cache.countLimit = CameraSync.thumbnailLimit
+        cache.totalCostLimit = 48 * 1024 * 1024
         return cache
     }()
     private var thumbnailTask: Task<Void, Never>?
@@ -539,8 +594,7 @@ final class CameraSync: ObservableObject {
     let thumbnailReady = PassthroughSubject<UUID, Never>()
     private var thumbnailRequests = CameraThumbnailRequests()
     private var warm: [UUID] = []
-    // Keep just the visible neighborhood resident while the rest of a large
-    // card cycles through the bounded grid cache.
+    // Pin the visible carousel independently of grid cache eviction.
     private var carouselPreviews: [UUID: NSImage] = [:]
     func thumbnail(_ id: UUID) -> NSImage? { carouselPreviews[id] ?? thumbnails.object(forKey: id as NSUUID) }
     func previewID(for url: URL) -> UUID? { localPreviews[url] }
@@ -554,12 +608,26 @@ final class CameraSync: ObservableObject {
         loadThumbnails()
     }
 
+    private var gridDelay: Task<Void, Never>?
+    private var visibleGrid: [UUID] = []
+    private var visibleDevice: String?
+
     func requestGridThumbnails(_ ids: [UUID]) {
-        thumbnailRequests.setGrid(ids)
-        loadThumbnails()
+        visibleGrid = ids
+        visibleDevice = activeID
+        gridDelay?.cancel()
+        // Drop stale requests immediately, but wait for scrolling to settle
+        // before spending USB bandwidth on a new screenful.
+        thumbnailRequests.setGrid([])
+        guard !ids.isEmpty else { return }
+        gridDelay = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .milliseconds(70))
+            guard !Task.isCancelled, let self else { return }
+            self.thumbnailRequests.setGrid(ids)
+            self.loadThumbnails()
+        }
     }
 
-    // Visible photos take precedence, then continue through the entire card.
     private func loadThumbnails() {
         guard thumbnailTask == nil, !thumbnailRequests.isEmpty || !warm.isEmpty else { return }
         let token = generation
@@ -575,22 +643,22 @@ final class CameraSync: ObservableObject {
                 // Other devices' verified local copies can use disk previews
                 // without activating their catalog or opening a camera session.
                 var image = await previews.read(id)
-                if image == nil, token == generation, let index = indices[id] {
+                guard token == generation else { return }
+                if image == nil, let index = indices[id],
+                   cachingPreviews || thumbnailRequests.wants(id) {
                     let source = slots[index].local ?? mounted[id]
                     do {
                         if let source { image = try await previews.store(id, data: nil, file: source) }
-                        if image == nil, token == generation, let photo = live[id] {
-                            // Some cameras return no data through the block API
-                            // and deliver their preview through the device delegate.
-                            photo.file.requestThumbnail()
-                            if let data = try? await photo.file.requestThumbnailData(options: nil), token == generation {
-                                image = try await previews.store(id, data: data, file: nil)
-                            }
+                        if image == nil, token == generation, let photo = live[id],
+                           cachingPreviews || thumbnailRequests.wants(id),
+                           let bitmap = await browser.thumbnail(photo), token == generation {
+                            image = try await previews.store(id, image: bitmap)
                         }
                     } catch { notice?("Cannot cache device preview. " + error.localizedDescription) }
                 }
                 guard token == generation, indices[id] != nil || thumbnailRequests.inCarousel(id), let image else { continue }
-                thumbnails.setObject(image, forKey: id as NSUUID)
+                let cost = image.representations.first.map { $0.pixelsWide * $0.pixelsHigh * 4 } ?? 0
+                thumbnails.setObject(image, forKey: id as NSUUID, cost: cost)
                 if thumbnailRequests.inCarousel(id) { carouselPreviews[id] = image }
                 thumbnailReady.send(id)
                 if selected.contains(id) || thumbnailRequests.inCarousel(id) { thumbnailChanged?(id) }

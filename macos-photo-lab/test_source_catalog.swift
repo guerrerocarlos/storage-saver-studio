@@ -29,6 +29,11 @@ import Foundation
         thumbnails.setGrid([a, b, c])
         thumbnails.setGrid([])
         precondition(thumbnails.next() == a && thumbnails.isEmpty)
+        thumbnails.localCopyReady(b)
+        precondition(thumbnails.isEmpty)
+        thumbnails.localCopyReady(a)
+        thumbnails.localCopyReady(a)
+        precondition(thumbnails.next() == a && thumbnails.isEmpty)
         print("Shared carousel and grid thumbnail requests verified")
 
         var drag = PhotoGridDrag(start: 7)
@@ -153,16 +158,19 @@ import Foundation
         let second = CameraReceipts.Capture(device: "B", folder: "100", name: "A1.HEIC", bytes: 2, date: capture.date)
         var device = DeviceCatalog(id: "A", name: "Camera")
         let otherCapture = CameraReceipts.Capture(device: "A", folder: "101", name: "A1.HEIC", bytes: 2, date: Date())
-        device.merge([capture, second, capture, otherCapture])
+        var matchedSlots = [Int: UUID]()
+        device.merge([capture, second, capture, otherCapture]) { matchedSlots[$0] = $1 }
         precondition(device.slots.count == 2 && device.selected.isEmpty)
         let old = device.slots[0].id, new = device.slots[1].id
-        precondition(device.pendingIndices(available: [old,new], copying: nil).isEmpty)
-        precondition(!device.choose([old], available: []) && device.selected.isEmpty)
-        precondition(device.choose([old,new], available: [old,new]))
-        precondition(device.pendingIndices(available: [old,new], copying: old) == [1])
+        precondition(matchedSlots == [0: old, 3: new])
+        let indices = [old: 0, new: 1]
+        precondition(device.pendingIndices(available: [old,new], copying: nil, indices: indices).isEmpty)
+        precondition(!device.choose([old], available: [], indices: indices) && device.selected.isEmpty)
+        precondition(device.choose([old,new], available: [old,new], indices: indices))
+        precondition(device.pendingIndices(available: [old,new], copying: old, indices: indices) == [1])
         device.slots[0].local = files[0]
         device.selected = []
-        precondition(device.choose([old], available: []) && device.pendingIndices(available: [], copying: nil).isEmpty)
+        precondition(device.choose([old], available: [], indices: indices) && device.pendingIndices(available: [], copying: nil, indices: indices).isEmpty)
         device.merge([otherCapture])
         precondition(device.slots.map(\.id) == [new, old] && device.slots[1].local == files[0])
         let restoredDevice = try JSONDecoder().decode(DeviceCatalog.self,from: JSONEncoder().encode(device))

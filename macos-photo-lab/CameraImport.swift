@@ -50,6 +50,7 @@ struct CameraPhoto: Identifiable {
     let date: Date?
     let bytes: Int64
     let format: String
+    let parent: String
     var id: ObjectIdentifier { ObjectIdentifier(file) }
 
     init?(_ item: ICCameraItem) {
@@ -57,6 +58,7 @@ struct CameraPhoto: Identifiable {
               CameraImport.accepts(name), file.fileSize > 0 else { return nil }
         self.file = file
         self.name = name
+        parent = file.parentFolder?.name ?? ""
         date = file.fileCreationDate ?? file.fileModificationDate
         bytes = file.fileSize
         format = (name as NSString).pathExtension.uppercased()
@@ -89,7 +91,8 @@ final class CameraBrowser: NSObject, ObservableObject, ICDeviceBrowserDelegate, 
     @Published private(set) var photos: [CameraPhoto] = []
     @Published private(set) var status = "Looking for a USB camera…"
     var onCatalog: ((ICCameraDevice, [CameraPhoto]) -> Void)?
-    var onThumbnail: ((ICCameraDevice, ICCameraItem, CGImage?) -> Void)?
+    private var thumbnailRequest: (item: ICCameraItem, token: UUID, completion: CheckedContinuation<CGImage?, Never>)?
+    private var thumbnailTimeout: Task<Void, Never>?
     var onDisconnect: (() -> Void)?
     var onConnect: ((ICCameraDevice) -> Void)?
     private var presented = false
@@ -119,6 +122,7 @@ final class CameraBrowser: NSObject, ObservableObject, ICDeviceBrowserDelegate, 
 
     func select(_ camera: ICCameraDevice?) {
         catalogTask?.cancel()
+        finishThumbnail(nil)
         ready = false
         photos = []
         let previous = active
@@ -173,6 +177,7 @@ final class CameraBrowser: NSObject, ObservableObject, ICDeviceBrowserDelegate, 
             return
         }
         catalogTask?.cancel()
+        finishThumbnail(nil)
         ready = false
         photos = []
         status = error?.localizedDescription ?? "Camera session closed."
@@ -182,42 +187,119 @@ final class CameraBrowser: NSObject, ObservableObject, ICDeviceBrowserDelegate, 
     func deviceDidBecomeReady(withCompleteContentCatalog camera: ICCameraDevice) {
         guard camera === active else { return }
         ready = true
-        refresh(camera)
+        refresh(camera, immediate: true)
     }
 
-    private func refresh(_ camera: ICCameraDevice) {
+    private func refresh(_ camera: ICCameraDevice, immediate: Bool = false) {
         guard camera === active, ready else { return }
         catalogTask?.cancel()
-        let items = camera.mediaFiles ?? []
-        catalogTask = Task.detached(priority: .userInitiated) { [weak self] in
-            let photos = items.compactMap(CameraPhoto.init).sorted {
-                if $0.date == $1.date { return $0.name.localizedStandardCompare($1.name) == .orderedAscending }
-                return ($0.date ?? .distantPast) > ($1.date ?? .distantPast)
-            }
-            await MainActor.run { [weak self] in
-                guard !Task.isCancelled, let self, self.active === camera else { return }
-                self.photos = photos
-                self.status = photos.isEmpty ? "No supported photos on this camera." : ""
-                self.onCatalog?(camera, photos)
+        if camera.isAccessRestrictedAppleDevice {
+            status = "Unlock the device and trust this Mac to see photos."
+            return
+        }
+        // ImageCaptureCore can report many changes in quick succession.
+        catalogTask = Task { @MainActor [weak self] in
+            if !immediate { try? await Task.sleep(for: .milliseconds(200)) }
+            guard !Task.isCancelled, self?.active === camera else { return }
+            let items = camera.mediaFiles ?? []
+            self?.catalogTask = Task.detached(priority: .userInitiated) { [weak self] in
+                var photos: [CameraPhoto] = []
+                for item in items {
+                    if Task.isCancelled { return }
+                    if let photo = CameraPhoto(item) { photos.append(photo) }
+                }
+                photos.sort {
+                    if $0.date == $1.date { return $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+                    return ($0.date ?? .distantPast) > ($1.date ?? .distantPast)
+                }
+                let sorted = photos
+                await MainActor.run { [weak self] in
+                    guard !Task.isCancelled, let self, self.active === camera else { return }
+                    self.photos = sorted
+                    self.status = sorted.isEmpty ? "No supported photos on this camera." : ""
+                    self.onCatalog?(camera, sorted)
+                }
             }
         }
+    }
+
+    // The grid already has one worker. List rows in the manual importer can
+    // start together, so serialize their requests and skip recycled rows.
+    private var thumbnailBusy = false
+    private var waiters: [CheckedContinuation<Void, Never>] = []
+
+    @MainActor func thumbnail(_ photo: CameraPhoto) async -> CGImage? {
+        if thumbnailBusy {
+            await withCheckedContinuation { waiters.append($0) }
+        }
+        thumbnailBusy = true
+        defer {
+            if waiters.isEmpty { thumbnailBusy = false }
+            else { waiters.removeFirst().resume() }
+        }
+        let file = photo.file
+        guard !Task.isCancelled, let camera = active, file.device === camera else { return nil }
+        defer { file.flushThumbnailCache() }
+        if let image = await request(file, delegate: false) { return image }
+        guard !Task.isCancelled, active === camera else { return nil }
+        return await request(file, delegate: true)
+    }
+
+    // Some cameras supply only a delegate thumbnail. A missing callback
+    // must not strand the worker, and a late one cannot finish a newer item.
+    @MainActor private func request(_ file: ICCameraFile, delegate: Bool) async -> CGImage? {
+        let token = UUID()
+        return await withCheckedContinuation { continuation in
+            thumbnailRequest = (file, token, continuation)
+            thumbnailTimeout = Task { @MainActor [weak self] in
+                try? await Task.sleep(for: .seconds(3))
+                if self?.thumbnailRequest?.token == token { self?.finishThumbnail(nil) }
+            }
+            if delegate {
+                file.requestThumbnail()
+            } else {
+                let receive: @MainActor @Sendable (Data?) async -> Void = { [weak self] data in
+                    guard let self, self.thumbnailRequest?.token == token else { return }
+                    let image = await Task.detached(priority: .utility) { data.flatMap(DevicePreviews.decode) }.value
+                    if self.thumbnailRequest?.token == token { self.finishThumbnail(image) }
+                }
+                file.requestThumbnailData(options: nil) { data, _ in
+                    Task { await receive(data) }
+                }
+            }
+        }
+    }
+
+    private func finishThumbnail(_ image: CGImage?) {
+        thumbnailTimeout?.cancel()
+        thumbnailTimeout = nil
+        let request = thumbnailRequest
+        thumbnailRequest = nil
+        request?.completion.resume(returning: image)
     }
 
     func cameraDevice(_ camera: ICCameraDevice, didAdd items: [ICCameraItem]) { refresh(camera) }
     func cameraDevice(_ camera: ICCameraDevice, didRemove items: [ICCameraItem]) { refresh(camera) }
     func cameraDevice(_ camera: ICCameraDevice, didRenameItems items: [ICCameraItem]) { refresh(camera) }
     func cameraDevice(_ camera: ICCameraDevice, didReceiveThumbnail thumbnail: CGImage?, for item: ICCameraItem, error: Error?) {
-        guard error == nil, let thumbnail else { return }
-        onThumbnail?(camera, item, thumbnail)
+        guard camera === active, thumbnailRequest?.item === item else { item.flushThumbnailCache(); return }
+        finishThumbnail(error == nil ? thumbnail : nil)
     }
     func cameraDevice(_ camera: ICCameraDevice, didReceiveMetadata metadata: [AnyHashable: Any]?, for item: ICCameraItem, error: Error?) {}
     func cameraDeviceDidChangeCapability(_ camera: ICCameraDevice) {}
     func cameraDevice(_ camera: ICCameraDevice, didReceivePTPEvent eventData: Data) {}
-    func cameraDeviceDidRemoveAccessRestriction(_ device: ICDevice) {}
-    func cameraDeviceDidEnableAccessRestriction(_ device: ICDevice) {}
+    func cameraDeviceDidRemoveAccessRestriction(_ device: ICDevice) {
+        guard let camera = active, device === camera else { return }
+        status = "Reading photos from the camera…"
+        refresh(camera)
+    }
+    func cameraDeviceDidEnableAccessRestriction(_ device: ICDevice) {
+        if device === active { status = "Unlock the device and trust this Mac to see photos." }
+    }
 }
 
 private struct CameraPhotoRow: View {
+    let browser: CameraBrowser
     let photo: CameraPhoto
     @State private var image: NSImage?
 
@@ -229,10 +311,11 @@ private struct CameraPhotoRow: View {
             }
             .frame(width: 96, height: 64)
             .task(id: photo.id) {
-                guard image == nil, let data = try? await photo.file.requestThumbnailData(options: nil),
-                      !Task.isCancelled else { return }
-                image = NSImage(data: data)
+                try? await Task.sleep(for: .milliseconds(70))
+                guard !Task.isCancelled, image == nil, let bitmap = await browser.thumbnail(photo), !Task.isCancelled else { return }
+                image = NSImage(cgImage: bitmap, size: .zero)
             }
+            .onDisappear { image = nil }
             Text(photo.name).lineLimit(1).truncationMode(.middle)
             Spacer()
             if let date = photo.date {
@@ -285,7 +368,7 @@ struct CameraImportSheet: View {
                 Button("Select All") { selection = Set(rows.map(\.id)) }.disabled(rows.isEmpty)
             }.disabled(progress != nil)
             List(rows, selection: $selection) { photo in
-                CameraPhotoRow(photo: photo)
+                CameraPhotoRow(browser: browser, photo: photo)
             }
             .disabled(progress != nil)
             .overlay {

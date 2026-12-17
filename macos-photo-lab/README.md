@@ -116,7 +116,8 @@ synchronized edits.
 
 ## Import from a USB camera
 
-Connect the camera and turn it on.
+Connect the camera and turn it on. For an iPhone, connect via USB,
+unlock it and trust this Mac if prompted. Select the device in **Devices**.
 For a Fujifilm X100VI, set **Network/USB Setting → Connection Mode → USB CARD READER**.
 Allow removable volume access if macOS asks. If the camera stays missing, check
 **System Settings → Privacy & Security → Files & Folders → Storage Saver Studio**,
@@ -125,11 +126,19 @@ Studio uses macOS ImageCaptureCore directly. You can leave Image Capture closed.
 
 Each camera has its own entry under **Devices**, with **Offline** beside
 its name when disconnected.
-Click it to open the grid. Studio caches previews for the entire card in
-`~/Library/Application Support/Storage Saver Studio/Device Previews`.
-Studio requests each preview through both ImageCaptureCore thumbnail
-interfaces, since cameras differ in how they return thumbnails. Leave the
-device attached while **Caching previews…** is visible. RAW camera previews
+Studio reads the device's photo catalog to populate the grid. For libraries
+over 128 photos, Studio loads thumbnails on demand, one at a time. The
+carousel has priority, then the visible grid after scrolling settles.
+Scrolling past a photo skips its queued request. Previously viewed previews
+are reused from `~/Library/Application Support/Storage Saver Studio/Device Previews`.
+Photos without a cached preview may show a placeholder when offline.
+For up to 128 photos, Studio also fills the remaining previews in the
+background while **Caching previews…** is visible. The shared device
+thumbnail cache targets 48 MiB and 128 images. Visible tiles and the
+carousel can retain their own references.
+
+Studio tries the second ImageCaptureCore thumbnail interface only if the
+first fails to supply a usable preview. RAW camera previews
 come from the camera’s embedded thumbnail; Studio does not need to import or
 develop the full original to show them. For locally copied RAWs, Studio also
 extracts the embedded preview directly if ImageCaptureCore did not provide one.

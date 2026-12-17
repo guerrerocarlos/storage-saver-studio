@@ -212,6 +212,13 @@ struct CameraThumbnailRequests {
     private var pending: [UUID] = []
     var isEmpty: Bool { pending.isEmpty }
     func inCarousel(_ id: UUID) -> Bool { carousel.contains(id) }
+    func wants(_ id: UUID) -> Bool { inCarousel(id) || grid.contains(id) }
+
+    mutating func localCopyReady(_ id: UUID) {
+        guard wants(id), !pending.contains(id) else { return }
+        if inCarousel(id) { pending.append(id) }
+        else { pending.insert(id, at: 0) }
+    }
 
     mutating func remove(_ ids: Set<UUID>) {
         carousel.removeAll(where: ids.contains)
@@ -231,7 +238,7 @@ struct CameraThumbnailRequests {
         refresh()
     }
 
-    private mutating func refresh() {
+    mutating func refresh() {
         var seen = Set<UUID>()
         pending = (carousel + grid).filter { seen.insert($0).inserted }.reversed()
     }
@@ -246,7 +253,10 @@ struct CameraCopyOrder {
     private var priority: Int?
     var count: Int { remaining.count }
 
-    init(_ indices: [Int]) { remaining = Set(indices) }
+    init(_ indices: [Int]) {
+        remaining = Set(indices)
+        cursor = indices.min() ?? 0
+    }
 
     mutating func prioritize(_ index: Int) {
         priority = remaining.contains(index) ? index : nil
@@ -352,31 +362,45 @@ struct DeviceCatalog: Codable, Identifiable {
 
     // Keep earlier cards visible. Only a matching capture from the current
     // catalog can be downloaded, even when the camera reuses filenames.
-    mutating func merge(_ captures: [Capture]) {
+    mutating func merge(_ captures: [Capture], onMatch: (Int, UUID) -> Void = { _, _ in }) {
         var previous = Dictionary(uniqueKeysWithValues: slots.map { ($0.capture, $0) })
         var seen = Set<Capture>()
-        var merged = captures.compactMap { capture -> Slot? in
+        var merged = captures.enumerated().compactMap { index, capture -> Slot? in
             guard capture.device == id, seen.insert(capture).inserted else { return nil }
-            return previous.removeValue(forKey: capture) ?? Slot(id: UUID(), capture: capture)
+            let slot = previous.removeValue(forKey: capture) ?? Slot(id: UUID(), capture: capture)
+            onMatch(index, slot.id)
+            return slot
         }
         merged.append(contentsOf: slots.filter { previous[$0.capture] != nil })
         slots = merged
     }
 
-    func pendingIndices(available: Set<UUID>, copying: UUID?) -> [Int] {
-        slots.indices.filter {
+    func selectedIndices(using indices: [UUID: Int]) -> [Int] {
+        if selected.count < slots.count / 4 {
+            return selected.compactMap { indices[$0] }.sorted()
+        }
+        return slots.indices.filter { selected.contains(slots[$0].id) }
+    }
+
+    func pendingIndices(available: Set<UUID>, copying: UUID?, indices: [UUID: Int]) -> [Int] {
+        selectedIndices(using: indices).filter {
             let slot = slots[$0]
-            return selected.contains(slot.id) && slot.local == nil && slot.id != copying && available.contains(slot.id)
+            return slot.local == nil && slot.id != copying && available.contains(slot.id)
         }
     }
 
     // Offline photos stay clickable so the caller can explain how to import.
     @discardableResult
-    mutating func choose(_ ids: [UUID], available: Set<UUID>) -> Bool {
-        let wanted = Set(ids)
-        let allowed = slots.filter { wanted.contains($0.id) && ($0.local != nil || available.contains($0.id)) }
-        selected.formUnion(allowed.map(\.id))
-        return allowed.count == wanted.count
+    mutating func choose(_ ids: [UUID], available: Set<UUID>, indices: [UUID: Int]) -> Bool {
+        var allowed = true
+        for id in ids {
+            guard let i = indices[id], slots[i].local != nil || available.contains(id) else {
+                allowed = false
+                continue
+            }
+            selected.insert(id)
+        }
+        return allowed
     }
 
     static func scan(_ folder: URL, device: String) throws -> [(Capture, URL)] {

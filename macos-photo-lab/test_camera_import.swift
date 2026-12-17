@@ -138,6 +138,11 @@ import AppKit
         await reopened.record(capture, url: other, name: "Test camera")
         let otherID = reopened.previewID(for: other)!
         let disk = DevicePreviews(root: support.appendingPathComponent("Device Previews"))
+        let oversized = CGContext(data: nil, width: 1920, height: 1080, bitsPerComponent: 8,
+                                  bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(),
+                                  bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)!.makeImage()!
+        let scaled = try await disk.store(otherID, image: oversized)
+        precondition(scaled?.size == NSSize(width: 384, height: 216))
         _ = try await disk.store(otherID, data: data, file: nil)
         reopened.requestThumbnails([otherID])
         try await wait { reopened.thumbnail(for: other) != nil }
@@ -165,19 +170,58 @@ import AppKit
         let verified = await receipts.existing([capture])
         let original = try Data(contentsOf: firstURL)
         precondition(verified[0] == other && original == data && fm.fileExists(atPath: folder.path))
-        // Warm more than the 128-entry grid budget while the first pending
-        // thumbnail is still visible in the carousel.
-        for n in 0..<140 { try data.write(to: folder.appendingPathComponent("extra-\(n).jpg")) }
+        // Simulate a large device without private photos or a USB camera.
+        for n in 0..<4093 { try data.write(to: folder.appendingPathComponent("extra-\(n).jpg")) }
+        let started = ContinuousClock.now
         restored.openFolder(folder)
-        try await wait { !restored.scanning && restored.slots.count == 143 }
+        try await wait { !restored.scanning && restored.slots.count == 4096 }
+        let scanTime = started.duration(to: .now)
+        let previewRoot = support.appendingPathComponent("Device Previews")
+        func cached() throws -> Set<String> { Set(try fm.contentsOfDirectory(atPath: previewRoot.path)) }
+        let initial = try cached()
+        precondition(initial.isEmpty && !restored.cachingPreviews && !restored.pending)
         let visibleID = restored.slots[0].id
         restored.requestThumbnails([visibleID])
         try await wait { restored.thumbnail(visibleID) != nil }
         let visibleImage = restored.thumbnail(visibleID)
-        try await wait { !restored.cachingPreviews }
+        for start in stride(from: 30, to: 4000, by: 30) {
+            restored.requestGridThumbnails(restored.slots[start..<(start+24)].map(\.id))
+        }
+        let lastScreen = restored.slots.suffix(24).map(\.id)
+        restored.requestGridThumbnails(lastScreen)
+        try await wait { lastScreen.allSatisfy { restored.thumbnail($0) != nil } }
+        let written = try cached()
+        precondition(written == Set(([visibleID] + lastScreen).map { $0.uuidString + ".jpg" }))
+        print("4,096 photos scanned in \(scanTime). Only \(written.count) previews written for 24 visible tiles and one carousel item")
+        restored.requestGridThumbnails(restored.slots[100..<120].map(\.id))
+        restored.requestGridThumbnails([])
+        try await Task.sleep(for: .milliseconds(120))
+        let afterLeaving = try cached()
+        precondition(afterLeaving == written)
+        restored.pause()
+        precondition(restored.include([visibleID, restored.slots[3000].id]))
+        precondition(restored.selectedSlots.map(\.id) == [visibleID, restored.slots[3000].id])
+        restored.selectAll(false)
+        let afterScrolling = try fm.contentsOfDirectory(atPath: destination.path)
+        precondition(Set(afterScrolling) == Set(after + ["test.jpg"]))
         precondition(restored.thumbnail(visibleID) === visibleImage && restored.slots[0].local == nil)
         precondition(restored.slots.contains { $0.local == firstURL } && !restored.pending)
         restored.flush()
+        // No device preview was available for this visible photo. Completing
+        // the copy should fill the placeholder without another scroll event.
+        let offline = CameraSync(root: support, destination: destination)
+        await offline.restore()
+        offline.openOffline(DeviceCatalog.key(for: folder))
+        let unseen = offline.slots[2000]
+        offline.requestThumbnails([unseen.id, visibleID])
+        try await wait { offline.thumbnail(visibleID) != nil }
+        precondition(offline.thumbnail(unseen.id) == nil)
+        let local = destination.appendingPathComponent(unseen.capture.name)
+        try data.write(to: local)
+        await offline.record(unseen.capture, url: local, slotID: unseen.id)
+        try await wait { offline.thumbnail(unseen.id) != nil }
+        offline.flush()
+        print("A visible photo with no device thumbnail recovered from its local copy")
         print("Device removal, scoped cache cleanup, carousel reuse and retained originals verified")
         print("Preview caching, selective copying, cancellation, offline prompts and reconnect verified")
     }
