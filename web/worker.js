@@ -275,6 +275,7 @@ async function render(job, preview) {
   };
 }
 async function save(jobs) {
+  let completed=0;
   const entries = Object.create(null);
   for (const job of jobs) {
     const { file, output } = job;
@@ -290,6 +291,7 @@ async function save(jobs) {
       }
     }
     const name = photoName(job, entries);
+    postMessage({progress:++completed});
     if (jobs.length === 1 && !output.sidecar) return { blob, name };
     entries[name] = new Uint8Array(await blob.arrayBuffer());
     if (output.sidecar)

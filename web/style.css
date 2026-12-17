@@ -1397,17 +1397,19 @@ body.drag #stage:after {
   background: white;
 }
 
-#export.saving { position: relative; }
+#export.saving { position: relative; padding-right: 58px; }
 #export.saving > * { visibility: hidden; }
 #export.saving::after {
   content: "";
   position: absolute;
   width: 14px;
   height: 14px;
-  left: calc(50% - 8px);
+  left: 12px;
   top: calc(50% - 8px);
   border: 2px solid #ffffff40;
   border-top-color: white;
   border-radius: 50%;
   animation: spin 750ms linear infinite;
 }
+
+#export.saving::before { content: attr(data-progress); margin-left: 22px; font-variant-numeric: tabular-nums; }

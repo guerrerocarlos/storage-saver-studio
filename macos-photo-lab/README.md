@@ -459,3 +459,4 @@ in one pass, preserving independently inserted virtual copies and edits.
 
 During an export, the Save button shows a spinner until all files finish. A notice at the top of the live view confirms completion or reports any failed saves.
 The destination folder opens in Finder when saving finishes, including repeat saves to the session folder.
+The Save spinner includes a processed/total image count. Failed images count as processed and are reported in the completion notice.

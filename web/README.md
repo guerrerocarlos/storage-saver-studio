@@ -101,3 +101,4 @@ The bundled sample JPEGs come from [Unsplash](https://unsplash.com/license). Eac
 - [1519681393784-d120267933ba](https://images.unsplash.com/photo-1519681393784-d120267933ba?w=1920&q=85&fm=jpg)
 
 During an export, the Save button shows a spinner until all files finish. A notice at the top of the live view confirms completion or reports any failed saves.
+The Save spinner includes a processed/total image count. Failed images count as processed and are reported in the completion notice.

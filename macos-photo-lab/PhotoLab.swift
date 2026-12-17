@@ -2186,6 +2186,8 @@ final class Model: ObservableObject {
     }
     @Published var busy = false
     @Published var ready = false
+    @Published var exportCompleted=0
+    @Published var exportTotal=0
     @Published var exporting = false
     @Published var lastOutput: URL?
     @Published var lastJPEG: URL?
@@ -2817,6 +2819,7 @@ final class Model: ObservableObject {
                 key:RenderKey(source:source,controls:state.controls,advanced:state.advanced.renderIdentity),
                 family:family,virtualCopy:item.entry.virtualCopy,overwrite:exportSession.target(source:source,folder:url,family:family,copyID:item.entry.virtualCopy?.id))
         }
+        exportCompleted=0;exportTotal=jobs.count
         exporting=true;status="Saving output…"
         for job in jobs {filmstripThumbnails[job.id,default:FilmstripThumbnail()].renderState.exportActivity = .pending}
         exportQueue.async {
@@ -2824,6 +2827,7 @@ final class Model: ObservableObject {
             let threads=PerformanceBudget.exportCPUThreads(workers:workers)
             let results=BoundedBatch.run(jobs,workers:workers){job -> Result<URL,Error> in
                     DispatchQueue.main.async {self.filmstripThumbnails[job.id,default:FilmstripThumbnail()].renderState.exportActivity = .rendering}
+                    defer {DispatchQueue.main.async {self.exportCompleted+=1}}
                     do {
                         let worker=try Worker(quality:.utility,cpuBudget:threads)
                         let editorSettings=try JSONSerialization.jsonObject(with:JSONEncoder().encode(job.snapshot))
@@ -3874,7 +3878,11 @@ struct ContentView: View {
                     ZStack {
                         Text("Save").font(.system(size:13,weight:.medium)).opacity(m.exporting ? 0:1)
                         if m.exporting {
-                            ProgressView().controlSize(.small).accessibilityLabel("Saving photos")
+                            HStack(spacing:6) {
+                                ProgressView().controlSize(.small)
+                                Text("\(m.exportCompleted)/\(m.exportTotal)").monospacedDigit()
+                            }.font(.system(size:13,weight:.medium))
+                             .accessibilityLabel("Processed \(m.exportCompleted) of \(m.exportTotal) photos")
                         }
                     }
                         .padding(.horizontal,14)

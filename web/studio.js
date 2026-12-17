@@ -258,6 +258,7 @@ function strip() {
     by(id).disabled = !active;
   by("export").classList.toggle("saving", saving);
   by("export").setAttribute("aria-busy", saving);
+  by("export").dataset.progress = saveCompleted + "/" + saveTotal;
   by("export").disabled = !active || saving || !!crop;
   by("saveAll").disabled = !active || saving || !!crop;
   statusDot();
@@ -1709,10 +1710,12 @@ function summary() {
   by("settings").title =
     frame.width + " × " + frame.height + " · Output settings";
 }
+let saveCompleted = 0, saveTotal = 0;
 let saving = false,
   editing = false;
 async function save(items) {
   if (!items.length || saving || crop) return;
+  saveCompleted=0;saveTotal=items.length;
   saving = true;
   strip();
   const jobs = items.map(job);
@@ -1760,6 +1763,11 @@ async function save(items) {
     note("Export failed. Try a smaller size.", 0);
   };
   exporter.onmessage = async ({ data }) => {
+    if (data.progress != null) {
+      saveCompleted = data.progress;
+      by("export").dataset.progress = saveCompleted + "/" + saveTotal;
+      return;
+    }
     if (data.error) {
       finish();
       return note(data.error, 0);
