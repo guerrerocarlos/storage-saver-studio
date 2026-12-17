@@ -1,5 +1,15 @@
 # Changelog
 
+## [1.3.0] - 2026-12-17
+
+- Browse local folders and connected USB cameras, including the Fujifilm X100VI and Canon EOS R. Camera previews are cached for offline browsing, while selected originals import in the background with the active photo prioritized.
+- Zoom photo grids with keyboard shortcuts or a trackpad pinch. Drag-select ranges, extend selections with Shift-arrow, double-click to edit, and return to each grid's remembered scroll position.
+- Browse combined **All Photos** and per-device grids. Remove devices with their cached previews, see offline status inline, and reuse camera previews in the carousel.
+- Set Picked or Rejected marks with P/Z and X, then clear them with U. Review marks appear in the grid and carousel. The carousel sorts oldest to newest, with the newest photo on the right.
+- Save batches from the grid, including **Save all except rejected**. The Save control shows export progress and a processed count, reports the finished destination and opens it in Finder. The displayed file-size estimate uses the export encoder.
+- Reset crop with Command-click. Crop frames adapt to image orientation and show directional resize cursors.
+- See JPEG quality and AVIF quantizer values in encoder-native units, sorted by increasing output quality. The toolbar shows the installed version and available Homebrew updates.
+
 ## [1.2.2] - 2026-12-14
 
 - The macOS Luminance curve starts with larger endpoint dots and Bézier handles aligned to the curve. Click to select a point and drag each handle in either direction.
