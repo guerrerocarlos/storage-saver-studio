@@ -73,6 +73,26 @@ import Foundation
         precondition(modern.resolve(known:[other],associated:[])==other.standardizedFileURL)
         var filmstrip=FilmstripSession<PhotoEditState>()
         var initial=legacy.state;initial.controls.exposure=0
+        do {
+            var photos=FilmstripSession<PhotoEditState>(inherit:{ $0.inheritedEdits })
+            var disabled=initial
+            disabled.advanced.autoBright=false
+            disabled.controls.exposure=0.7
+            let keys=photos.append([raw,other],initialState:disabled).ids
+            photos.applyImportedState(disabled,to:keys[0],at:0)
+            let history=EditHistory<PhotoEditState>()
+            let saved=photos.select(keys[0],storing:initial,history:history)
+            precondition(saved?.state.advanced.autoBright==false)
+            let batch=photos.exportItems(activeState:disabled,scope:.all)
+            precondition(!batch[0].state.advanced.autoBright && batch[1].state.advanced.autoBright)
+            let fresh=photos.select(keys[1],storing:disabled,history:history)!
+            precondition(fresh.state.advanced.autoBright && fresh.state.controls.exposure==0.7)
+            let returned=photos.select(keys[0],storing:fresh.state,history:history)
+            precondition(returned?.state.advanced.autoBright==false)
+            let reset=disabled.resettingAdjustments(profile:nil)
+            let rawOptions=reset.advanced.dictionary["raw_options"] as! [String:Any]
+            precondition(AdvancedSettings.defaults.autoBright && rawOptions["auto_bright"] as? Bool==true)
+        }
         let id=filmstrip.append([other],initialState:initial).ids[0]
         filmstrip.applyImportedState(legacy.state,to:id,at:0)
         let selected=filmstrip.select(id,storing:initial,history:EditHistory<PhotoEditState>())

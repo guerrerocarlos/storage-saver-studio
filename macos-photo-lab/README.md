@@ -100,6 +100,17 @@ Click it to open the grid. Studio caches previews for the entire card in
 `~/Library/Application Support/Storage Saver Studio/Device Previews`.
 Leave the device attached while **Caching previews…** is visible.
 A circular arrows badge marks originals still on the device.
+The carousel uses cached grid previews immediately, including while originals
+are queued and after a restart. Edited or exported thumbnails take priority
+as soon as they’re available.
+
+Right-click a camera or removable drive under **Devices**, choose **Remove
+Device…** and confirm to clear its cached previews and stop queued imports.
+A transfer already in progress may finish. Studio keeps your originals,
+imported photos, edits and saved folder shortcuts. The device appears again
+when reconnected or when Studio restarts with it attached. To forget just
+one **Import Selected** folder and its previews, right-click it under
+**Folders** and choose **Remove from Sidebar**.
 
 Cameras always use **Import Selected**. Dragging starts imports only on
 release. Double-click a camera-only photo to prioritize its import and open
@@ -137,7 +148,12 @@ Use the registered `sss://review?raw=…&processed=…` scheme with percent-enco
 
 ## RAW brightness and CLI metering
 
-For automatic RAW brightness in the editor, use LibRaw’s **Auto brightness** toggle under RAW Development. The independent creative Exposure and RAW exposure sliders remain available. The experimental Auto Exposure buttons and calibration sliders are no longer exposed in the editor. Existing presets and CLI metering remain compatible: `sss-cli --meter RAW [target_fraction] [highlight_ceiling]` (defaults 0.0325 and 1.2) reports the recommended EV, median linear luminance and bright-channel P99 without exporting.
+LibRaw’s **Auto brightness** starts on for new RAW photos and turns back on
+when you reset adjustments. Turning it off under **RAW Development** applies
+to the selected photos. Previously edited photos, sidecars and explicit folder
+defaults retain their saved settings.
+
+The independent creative Exposure and RAW exposure sliders remain available. The experimental Auto Exposure buttons and calibration sliders are no longer exposed in the editor. Existing presets and CLI metering remain compatible: `sss-cli --meter RAW [target_fraction] [highlight_ceiling]` (defaults 0.0325 and 1.2) reports the recommended EV, median linear luminance and bright-channel P99 without exporting.
 
 **Copy and paste settings:** Cmd+C on a photo copies its complete adjustments, curves and output choices as native clipboard data, and a compact version-2 JSON text containing only differences from neutral defaults. Cmd+V replaces settings on selected destination photos with undo support; Shift+Cmd+V merges only explicitly shared fields into each photo, leaving omitted values intact; normal text-field copy/paste is unchanged. Clicking a carousel thumbnail exits any stale slider text editing; copy and paste follow the highlighted carousel selection even when another RAW is still developing. The shared floating notice area at the top center of the edited image confirms copy/paste, settings and saved destinations without changing the live preview size. Informational notices disappear automatically; errors stay until dismissed or replaced by a newer notice, and their details can be copied. Dialogs that require a decision remain dialogs. The native snapshot and text are published together as one pasteboard item. Paste the same JSON into a text editor or chat for sharing. The text omits duplicated pipeline data, default values and the active codec favorite; non-default curves and inactive codec choices remain shareable. Paste compact JSON back into Studio to reconstruct defaults plus changes; legacy version-1 JSON remains accepted. For a complete CLI pipeline preset use an exported sidecar. Legacy global Auto Exposure calibration values are retained for clipboard compatibility and included in the compact JSON only when non-default (target fraction and highlight-ceiling factor); regular v2 paste restores missing calibration values to defaults, merge-paste leaves them intact. Legacy full clipboard text without calibration leaves the current calibration alone. Neither clipboard format includes source paths or image bytes. Reset All resets creative, RAW and curve adjustments per selected photo, preserving output format, encoding, resolution, HDR state/settings, both codec favorites and the global metering calibration.
 

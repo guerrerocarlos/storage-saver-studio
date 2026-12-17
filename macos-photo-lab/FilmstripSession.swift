@@ -95,6 +95,13 @@ struct FilmstripSession<State:Equatable> {
         var displayName:String {virtualCopy?.displayName(for:source) ?? source.lastPathComponent}
         var history=EditHistory<State>()
     }
+    private let inherit:(State)->State
+    init(inherit:@escaping (State)->State = { $0 }) { self.inherit=inherit }
+    private func effectiveState(_ entry:Entry,active:State)->State {
+        if entry.id==selectedID {return active}
+        return entry.opened ? entry.state:inherit(active)
+    }
+
     private(set) var entries:[Entry]=[]
     private(set) var selectedID:UUID?
     private(set) var selectedIDs:Set<UUID>=[]
@@ -156,7 +163,7 @@ struct FilmstripSession<State:Equatable> {
         var pairs:[(original:Entry,copy:Entry)]=[]
         entries=entries.flatMap {entry -> [Entry] in
             guard selectedIDs.contains(entry.id) else{return [entry]}
-            let state=entry.id==selectedID || !entry.opened ? activeState:entry.state
+            let state=effectiveState(entry,active:activeState)
             let copy=Entry(id:UUID(),source:entry.source,state:state,opened:true,virtualCopy:VirtualPhotoCopy(createdAt:time),reference:entry.reference,referencePaneEnabled:entry.referencePaneEnabled)
             pairs.append((entry,copy))
             return [entry,copy]
@@ -347,7 +354,7 @@ struct FilmstripSession<State:Equatable> {
             ?? selectedID.flatMap{selectedIDs.contains($0) ? $0:nil}
             ?? entries.first(where:{selectedIDs.contains($0.id)})?.id
         guard let entry=self.entry(id:id) else{return nil}
-        return (entry,entry.id==selectedID || !entry.opened ? activeState:entry.state)
+        return (entry,effectiveState(entry,active:activeState))
     }
 
     /// Apply a synchronized edit to every selected photo except the active one.
@@ -356,7 +363,7 @@ struct FilmstripSession<State:Equatable> {
                                        transform:(State)->State)->[Entry] {
         var changed:[Entry]=[]
         for i in entries.indices where selectedIDs.contains(entries[i].id) && entries[i].id != selectedID {
-            let before=entries[i].opened ? entries[i].state:state
+            let before=effectiveState(entries[i],active:state)
             let after=transform(before)
             guard after != before || !entries[i].opened else{continue}
             entries[i].opened=true
@@ -376,7 +383,7 @@ struct FilmstripSession<State:Equatable> {
             case .picked: return entry.disposition == .picked
             }
         }.map {
-            ($0, $0.id==selectedID || !$0.opened ? activeState:$0.state)
+            ($0, effectiveState($0,active:activeState))
         }
     }
 
@@ -389,7 +396,7 @@ struct FilmstripSession<State:Equatable> {
             entries[previous].history=savedHistory
         }
         if !entries[target].opened {
-            entries[target].state=state
+            entries[target].state=inherit(state)
             entries[target].opened=true
         }
         selectedID=id

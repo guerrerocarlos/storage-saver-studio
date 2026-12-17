@@ -28,6 +28,16 @@ actor DevicePreviews {
         return NSImage(data: bytes)
     }
 
+    func remove(_ ids: Set<UUID>) throws {
+        var failure: Error?
+        for id in ids {
+            do { try FileManager.default.removeItem(at: root.appendingPathComponent(id.uuidString + ".jpg")) }
+            catch CocoaError.fileNoSuchFile { continue }
+            catch { failure = error }
+        }
+        if let failure { throw failure }
+    }
+
     func store(_ id: UUID, data: Data?, file: URL?) throws -> NSImage? {
         let source = data.flatMap { CGImageSourceCreateWithData($0 as CFData, nil) }
             ?? file.flatMap { CGImageSourceCreateWithURL($0 as CFURL, nil) }
@@ -64,6 +74,9 @@ final class CameraSync: ObservableObject {
     private(set) var indices: [UUID: Int] = [:]
     private(set) var camera: ICCameraDevice?
     @Published private(set) var catalogs: [String: DeviceCatalog] = [:]
+    @Published private(set) var hiddenCameras = Set<String>()
+    @Published private(set) var hiddenVolumes = Set<URL>()
+    private var localPreviews: [URL: UUID] = [:]
     @Published private(set) var activeID: String?
     @Published private(set) var ready = false
     @Published private(set) var scanning = false
@@ -106,6 +119,7 @@ final class CameraSync: ObservableObject {
         }
         browser.onConnect = { [weak self] device in
             guard let self, self.ready else { return }
+            self.hiddenCameras.remove(device.studioID)
             if let name = device.name, self.catalogs[device.studioID] != nil {
                 self.catalogs[device.studioID]?.name = name
                 self.save()
@@ -119,15 +133,18 @@ final class CameraSync: ObservableObject {
     @MainActor func restore() async {
         do {
             let url = manifest
-            var saved = try await Task.detached(priority: .utility) {
-                guard FileManager.default.fileExists(atPath: url.path) else { return [String: DeviceCatalog]() }
+            let restored = try await Task.detached(priority: .utility) { () -> [String: DeviceCatalog]? in
+                guard FileManager.default.fileExists(atPath: url.path) else { return nil }
                 return try JSONDecoder().decode([String: DeviceCatalog].self, from: Data(contentsOf: url))
             }.value
-            // Migrate copies made before the sidebar kept device catalogs.
-            for (id, captures) in await receipts.knownCameras() where saved[id] == nil {
-                var device = DeviceCatalog(id: id, name: "USB Camera")
-                device.merge(captures.sorted { ($0.date ?? .distantPast) > ($1.date ?? .distantPast) })
-                saved[id] = device
+            var saved = restored ?? [:]
+            // Only migrate pre-catalog installs. Receipts also outlive removed devices.
+            if restored == nil {
+                for (id, captures) in await receipts.knownCameras() {
+                    var device = DeviceCatalog(id: id, name: "USB Camera")
+                    device.merge(captures.sorted { ($0.date ?? .distantPast) > ($1.date ?? .distantPast) })
+                    saved[id] = device
+                }
             }
             for (id, var device) in saved {
                 let found = await receipts.existing(device.slots.map(\.capture))
@@ -136,6 +153,7 @@ final class CameraSync: ObservableObject {
                 saved[id] = device
             }
             catalogs = saved
+            indexLocalPreviews()
             ready = true
             save()
             changed?()
@@ -157,11 +175,49 @@ final class CameraSync: ObservableObject {
     }
     func flush() { writer.sync {} }
 
+    private func indexLocalPreviews() {
+        localPreviews.removeAll(keepingCapacity: true)
+        for device in catalogs.values {
+            for slot in device.slots {
+                if let url = slot.local { localPreviews[url] = slot.id }
+            }
+        }
+    }
+
+    @MainActor func removeVolume(_ volume: URL) async {
+        hiddenVolumes.insert(volume)
+        let keys = catalogs.values.compactMap { device -> String? in
+            guard let folder = device.folder,
+                  folder.path == volume.path || folder.path.hasPrefix(volume.path + "/") else { return nil }
+            return device.id
+        }
+        await removeDevices(Set(keys))
+    }
+
+    @MainActor func removeDevices(_ keys: Set<String>) async {
+        guard ready, !keys.isEmpty else { return }
+        if let activeID, keys.contains(activeID) { reset() }
+        let ids = Set(keys.compactMap { catalogs[$0] }.flatMap { $0.slots.map(\.id) })
+        hiddenCameras.formUnion(keys.filter { !$0.hasPrefix("folder:") })
+        for key in keys { catalogs.removeValue(forKey: key) }
+        indexLocalPreviews()
+        thumbnailRequests.remove(ids)
+        for id in ids {
+            carouselPreviews[id] = nil
+            thumbnails.removeObject(forKey: id as NSUUID)
+        }
+        save()
+        changed?()
+        do { try await previews.remove(ids) }
+        catch { notice?("Couldn’t delete all cached device previews. " + error.localizedDescription) }
+    }
+
     private func endSession() {
         generation = UUID()
         thumbnailTask?.cancel()
         thumbnailTask = nil
         thumbnailRequests = CameraThumbnailRequests()
+        carouselPreviews.removeAll()
         warm.removeAll()
         cachingPreviews = false
         live = [:]; mounted = [:]; available = []
@@ -230,6 +286,7 @@ final class CameraSync: ObservableObject {
     }
 
     func volumeChanged(_ url: URL, mounted: Bool) {
+        hiddenVolumes.remove(url)
         guard let folder = active?.folder, folder.path.hasPrefix(url.path + "/") || folder == url else { return }
         if mounted { openFolder(folder) }
         else { endSession(); disconnected?() }
@@ -258,6 +315,7 @@ final class CameraSync: ObservableObject {
         available = Set(live.keys).union(mounted.keys)
         catalogs[device.id] = device
         indexSlots()
+        indexLocalPreviews()
         scanning = false
         warm = device.slots.map(\.id).reversed()
         cachingPreviews = !warm.isEmpty
@@ -315,6 +373,7 @@ final class CameraSync: ObservableObject {
     }
 
     func missingCopies(_ urls: Set<URL>) {
+        for url in urls { localPreviews[url] = nil }
         for (id, var device) in catalogs {
             let missing = device.slots.indices.filter { device.slots[$0].local.map(urls.contains) == true }
             if missing.isEmpty { continue }
@@ -386,7 +445,7 @@ final class CameraSync: ObservableObject {
                     else if let file = mounted[slot.id] {
                         url = try await Self.copyFile(file, capture: slot.capture, to: destination)
                     } else { continue }
-                    await record(slot.capture, url: url)
+                    await record(slot.capture, url: url, slotID: slot.id)
                     await register?([url])
                     guard token == generation else { return }
                     copying = nil
@@ -402,15 +461,25 @@ final class CameraSync: ObservableObject {
         }
     }
 
-    @MainActor func record(_ capture: Capture, url: URL, name: String? = nil) async {
+    @MainActor func record(_ capture: Capture, url: URL, name: String? = nil, slotID: UUID? = nil) async {
         do { try await receipts.record(capture, url: url) }
         catch { notice?("Copy saved. Could not record camera history. " + error.localizedDescription) }
         let key = capture.device
+        // A copy in flight may finish after its catalog has been removed.
+        let index = catalogs[key]?.slots.firstIndex(where: { $0.capture == capture })
+        if let slotID {
+            guard let index, catalogs[key]?.slots[index].id == slotID else { return }
+        }
+        if slotID == nil { hiddenCameras.remove(key) }
         if catalogs[key] == nil { catalogs[key] = DeviceCatalog(id: key, name: name ?? "USB Camera") }
-        if let i = catalogs[key]?.slots.firstIndex(where: { $0.capture == capture }) {
+        if let i = index {
+            if let old = catalogs[key]?.slots[i].local { localPreviews[old] = nil }
             catalogs[key]?.slots[i].local = url
+            localPreviews[url] = catalogs[key]?.slots[i].id
         } else {
-            catalogs[key]?.slots.append(Slot(id: UUID(), capture: capture, local: url))
+            let slot = Slot(id: UUID(), capture: capture, local: url)
+            catalogs[key]?.slots.append(slot)
+            localPreviews[url] = slot.id
         }
         save()
     }
@@ -425,9 +494,17 @@ final class CameraSync: ObservableObject {
     let thumbnailReady = PassthroughSubject<UUID, Never>()
     private var thumbnailRequests = CameraThumbnailRequests()
     private var warm: [UUID] = []
-    func thumbnail(_ id: UUID) -> NSImage? { thumbnails.object(forKey: id as NSUUID) }
+    // Keep just the visible neighborhood resident while the rest of a large
+    // card cycles through the bounded grid cache.
+    private var carouselPreviews: [UUID: NSImage] = [:]
+    func thumbnail(_ id: UUID) -> NSImage? { carouselPreviews[id] ?? thumbnails.object(forKey: id as NSUUID) }
+    func previewID(for url: URL) -> UUID? { localPreviews[url] }
+    func thumbnail(for url: URL) -> NSImage? { localPreviews[url].flatMap(thumbnail) }
 
     func requestThumbnails(_ ids: [UUID]) {
+        var visible: [UUID: NSImage] = [:]
+        for id in ids { visible[id] = thumbnail(id) }
+        carouselPreviews = visible
         thumbnailRequests.setCarousel(ids)
         loadThumbnails()
     }
@@ -449,22 +526,26 @@ final class CameraSync: ObservableObject {
                 }
             }
             while token == generation, let id = thumbnailRequests.next() ?? warm.popLast() {
-                guard let index = indices[id], thumbnail(id) == nil else { continue }
-                let local = slots[index].local
+                guard thumbnail(id) == nil else { continue }
+                // Other devices' verified local copies can use disk previews
+                // without activating their catalog or opening a camera session.
                 var image = await previews.read(id)
-                if image == nil, token == generation {
-                    let source = local ?? mounted[id]
+                if image == nil, token == generation, let index = indices[id] {
+                    let source = slots[index].local ?? mounted[id]
                     do {
                         if let source { image = try await previews.store(id, data: nil, file: source) }
                         if image == nil, token == generation, let photo = live[id] {
-                            if let data = try? await photo.file.requestThumbnailData(options: nil) { image = try await previews.store(id, data: data, file: nil) }
+                            if let data = try? await photo.file.requestThumbnailData(options: nil), token == generation {
+                                image = try await previews.store(id, data: data, file: nil)
+                            }
                         }
                     } catch { notice?("Cannot cache device preview. " + error.localizedDescription) }
                 }
-                guard token == generation, let image else { continue }
+                guard token == generation, indices[id] != nil || thumbnailRequests.inCarousel(id), let image else { continue }
                 thumbnails.setObject(image, forKey: id as NSUUID)
+                if thumbnailRequests.inCarousel(id) { carouselPreviews[id] = image }
                 thumbnailReady.send(id)
-                if selected.contains(id) { thumbnailChanged?(id) }
+                if selected.contains(id) || thumbnailRequests.inCarousel(id) { thumbnailChanged?(id) }
             }
         }
     }

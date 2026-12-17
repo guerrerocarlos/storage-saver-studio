@@ -169,7 +169,7 @@ extern "C" PLImage *pl_from_linear_rgba(const float *rgba,int w,int h,float scal
 static PLImage *developImage(const char *path,const char *options,int edge,int *fw,int *fh,bool miniature){
     @autoreleasepool{try{
         configureLibRawThreads();NSDictionary *d=json(options);auto rawOwner=std::make_unique<LibRaw>();auto &raw=*rawOwner;checkRaw(raw.open_file(path));auto &p=raw.imgdata.params;
-        NSString *wb=str(d,@"wb",@"camera");p.use_camera_wb=[wb isEqual:@"camera"];p.use_auto_wb=[wb isEqual:@"auto"];p.output_color=1;p.gamm[0]=1;p.gamm[1]=1;p.output_bps=16;p.no_auto_bright=!num(d,@"auto_bright");p.highlight=num(d,@"highlight_mode",2);p.fbdd_noiserd=num(d,@"fbdd");p.med_passes=num(d,@"median");p.threshold=num(d,@"noise");p.user_qual=num(d,@"demosaic",-1);p.adjust_maximum_thr=num(d,@"raw_maximum",.75);p.aber[0]=num(d,@"ca_red",1);p.aber[2]=num(d,@"ca_blue",1);p.exp_shift=exp2(num(d,@"raw_ev"));p.exp_correc=num(d,@"raw_ev")!=0;p.exp_preser=num(d,@"raw_preserve");
+        NSString *wb=str(d,@"wb",@"camera");p.use_camera_wb=[wb isEqual:@"camera"];p.use_auto_wb=[wb isEqual:@"auto"];p.output_color=1;p.gamm[0]=1;p.gamm[1]=1;p.output_bps=16;p.no_auto_bright=!num(d,@"auto_bright",1);p.highlight=num(d,@"highlight_mode",2);p.fbdd_noiserd=num(d,@"fbdd");p.med_passes=num(d,@"median");p.threshold=num(d,@"noise");p.user_qual=num(d,@"demosaic",-1);p.adjust_maximum_thr=num(d,@"raw_maximum",.75);p.aber[0]=num(d,@"ca_red",1);p.aber[2]=num(d,@"ca_blue",1);p.exp_shift=exp2(num(d,@"raw_ev"));p.exp_correc=num(d,@"raw_ev")!=0;p.exp_preser=num(d,@"raw_preserve");
         auto sizes=raw.imgdata.sizes;
         // Half-size development is an approximation only for small
         // display-only miniatures. Restrict it to ordinary, even Bayer

@@ -9,6 +9,12 @@ struct PhotoEditState:Codable,Equatable {
     var profile:UUID?
     var editTouched:Bool
     var curvesTouched:Bool
+    /// Auto brightness starts fresh even when other edits carry over.
+    var inheritedEdits:Self {
+        var next=self
+        next.advanced.autoBright=AdvancedSettings.defaultAutoBright
+        return next
+    }
     /// Reset creative and RAW adjustments without changing the output recipe
     /// or either format's independent HDR/encoding configuration.
     func resettingAdjustments(profile:UUID?)->Self {

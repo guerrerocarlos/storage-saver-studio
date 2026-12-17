@@ -108,7 +108,7 @@ final class Model: ObservableObject {
             return cameraSync.selectedSlots.flatMap { slot -> [UUID] in
                 guard let url=slot.local else{return [slot.id]}
                 guard seen.insert(url).inserted else{return []}
-                return grouped[url]?.map(\.id) ?? []
+                return grouped[url]?.map(\.id) ?? [slot.id]
             }
         }
         let chosen=collection == .all ? librarySelection : currentFolder?.selected ?? []
@@ -122,15 +122,17 @@ final class Model: ObservableObject {
         let active=waitingForCamera==id
         return .init(id:id,source:URL(string:"camera://pending/"+id.uuidString)!,name:slot.capture.name,
             original:cameraSync.thumbnail(id),preview:nil,exported:false,phase:.original,rendered:false,
-            disposition:.unmarked,selected:active,active:active,cameraOnly:true)
+            disposition:.unmarked,selected:active,active:active,cameraOnly:slot.local==nil)
     }
 
     private func configureSources() {
         cameraSync.register = { [weak self] urls in await self?.registerOriginals(urls) }
         cameraSync.changed = { [weak self] in self?.cameraChanged() }
         cameraSync.thumbnailChanged = { [weak self] id in
-            guard let self,self.collection == .camera else{return}
+            guard let self else{return}
             self.markFilmstripPresentation()
+            if let owner=self.switchPreview?.owner,let entry=self.filmstrip.entry(id:owner),
+               self.cameraSync.previewID(for:entry.source)==id {self.offerCachedSwitchPreview(for:owner)}
             if self.waitingForCamera==id {self.objectWillChange.send()}
         }
         cameraSync.notice = { [weak self] message in self?.showError(message) }
@@ -240,15 +242,15 @@ final class Model: ObservableObject {
         showingCameraImport=true
     }
     private func cameraChanged() {
-        guard collection == .camera else{return}
         markFilmstripPresentation(urgent:true)
+        scheduleViewport()
+        guard collection == .camera else{return}
+        guard cameraSync.activeID != nil else {showCollection(.all);return}
         // Only an explicit request may leave the grid when a copy finishes.
         if let id=waitingForCamera,let index=cameraSync.indices[id],
            let url=cameraSync.slots[index].local,let local=filmstrip.originalID(for:url) {
-            if let thumb=cameraSync.thumbnail(id) {filmstripThumbnails[local,default:FilmstripThumbnail()].original=thumb}
             openCarouselItem(local)
         }
-        scheduleViewport()
     }
 
     func openCarouselItem(_ id:UUID,selection:FilmstripClickSelection = .replace) {
@@ -257,10 +259,13 @@ final class Model: ObservableObject {
                 if let local=filmstrip.originalID(for:url) {
                     openCarouselItem(local,selection:selection)
                 } else {
-                    // An explicit carousel removal keeps the file on disk.
+                    // The copy can arrive just before library registration.
+                    gridVisible=false
+                    clearActivePhoto()
+                    waitingForCamera=id
                     Task { @MainActor in
                         await registerOriginals([url])
-                        guard collection == .camera,gridVisible,cameraSync.indices[id] != nil,
+                        guard collection == .camera,waitingForCamera==id,cameraSync.indices[id] != nil,
                               let local=filmstrip.originalID(for:url) else{return}
                         openCarouselItem(local,selection:selection)
                     }
@@ -270,7 +275,7 @@ final class Model: ObservableObject {
             gridVisible=false
             if waitingForCamera != id {clearActivePhoto();waitingForCamera=id}
             cameraSync.prioritize(id)
-            cameraSync.requestThumbnails([id]+viewportIDs)
+            requestCarouselPreviews(viewportIDs)
             markFilmstripPresentation(urgent:true)
             return
         }
@@ -417,7 +422,7 @@ final class Model: ObservableObject {
         var rendered:Bool {renderState.everRendered}
     }
     let filmstripPresentation=FilmstripPresentationStore()
-    @Published private(set) var filmstrip=FilmstripSession<EditState>() {
+    @Published private(set) var filmstrip=FilmstripSession<EditState>(inherit:{ $0.inheritedEdits }) {
         didSet {markFilmstripPresentation(urgent:true)}
     }
     // Thumbnail completions are not Model.objectWillChange events.
@@ -478,7 +483,9 @@ final class Model: ObservableObject {
         else if let image=thumb?.exported {offerSwitchPreview(image,quality:.exportedThumbnail,for:id)}
         else if let original=previewCache.original(id) {
             offerSwitchPreview(bitmapImage(original.image),quality:.developedOriginal,for:id)
-        } else if let image=thumb?.original {offerSwitchPreview(image,quality:.originalThumbnail,for:id)}
+        } else if let image=thumb?.original ?? filmstrip.entry(id:id).flatMap({cachedGridPreview($0.source)}) {
+            offerSwitchPreview(image,quality:.originalThumbnail,for:id)
+        }
     }
     private func prepareSwitchPreview(_ entry:FilmstripSession<EditState>.Entry) {
         let id=entry.id
@@ -570,12 +577,24 @@ final class Model: ObservableObject {
     private var cacheThumbnailRequests=Set<UUID>()
     private func wantedThumbnail(_ id:UUID)->Bool {id==filmstrip.selectedID || id==pendingFilmstripSelection || viewportSet.contains(id)}
     private var thumbnailMotion:Bool {filmstripScrolling || sliderDraft != nil || staticCarouselPaused}
+    private func cachedGridPreview(_ url:URL)->NSImage? {
+        cameraSync.thumbnail(for:url) ?? FolderThumbnails.cached(url)
+    }
+    private func requestCarouselPreviews(_ ids:[UUID]) {
+        let slots=ids.compactMap { id -> UUID? in
+            if let entry=filmstrip.entry(id:id) {return cameraSync.previewID(for:entry.source)}
+            return cameraSync.indices[id] == nil ? nil:id
+        }
+        cameraSync.requestThumbnails([waitingForCamera].compactMap{$0}+slots)
+    }
     private func filmstripPresentationItem(_ entry:FilmstripSession<EditState>.Entry)->FilmstripPresentationItem {
         let thumbnail=filmstripThumbnails[entry.id] ?? FilmstripThumbnail()
+        let cached=thumbnail.original == nil || (thumbnail.rendered && thumbnail.preview == nil) ? cachedGridPreview(entry.source):nil
         return .init(id:entry.id,source:entry.source,name:entry.displayName,
-            original:thumbnail.original,preview:thumbnail.preview ?? thumbnail.exported,exported:thumbnail.exportedURL != nil,
+            original:thumbnail.original ?? cached,preview:thumbnail.preview ?? thumbnail.exported,exported:thumbnail.exportedURL != nil,
             phase:thumbnail.renderState.visiblePhase,rendered:thumbnail.rendered,disposition:entry.disposition,
-            selected:filmstrip.selectedIDs.contains(entry.id),active:filmstrip.selectedID==entry.id,aspect:thumbnail.aspectRatio,exportedURL:thumbnail.exportedURL)
+            selected:filmstrip.selectedIDs.contains(entry.id),active:filmstrip.selectedID==entry.id,aspect:thumbnail.aspectRatio,exportedURL:thumbnail.exportedURL,
+            cachedPreview:cached)
     }
     private func markFilmstripPresentation(urgent:Bool=false) {
         filmstripPresentationDirty=true
@@ -695,8 +714,8 @@ final class Model: ObservableObject {
         for action in actions {action()}
         // Only demand the visible neighborhood and active photo. Metadata
         // remains resident even if all of a photo's decoded images are evicted.
-        if collection == .camera {cameraSync.requestThumbnails([waitingForCamera].compactMap{$0}+viewportIDs)}
         let ids=([filmstrip.selectedID].compactMap{$0}+viewportIDs)
+        requestCarouselPreviews(ids)
         for id in ids.reversed() {thumbnailBudget.touch(id)}
         var seen=Set<UUID>()
         for id in ids where seen.insert(id).inserted {
@@ -1625,6 +1644,9 @@ final class Model: ObservableObject {
             for dir in dirs {
                 if let data=try? Data(contentsOf:dir.appendingPathComponent("settings.json")),var item=try? JSONDecoder().decode(SavedSettings.self,from:data) {
                     item.advanced.migrateCurves()
+                    if item.id==SavedSettings.defaultID || item.id==SavedSettings.learnedID {
+                        item.advanced.autoBright=AdvancedSettings.defaultAutoBright
+                    }
                     profiles.append(item)
                     profileLocations[item.id]=dir
                 }

@@ -19,6 +19,20 @@ struct SourcePanel: View {
     @ObservedObject var browser: CameraBrowser
     @ObservedObject var sync: CameraSync
     @State private var volumes: [URL] = []
+    private struct Removal {
+        let name: String
+        let action: @MainActor () async -> Void
+    }
+    @State private var removal: Removal?
+    private var visibleVolumes: [URL] { volumes.filter { !sync.hiddenVolumes.contains($0) } }
+    private var visibleCameras: [ICCameraDevice] {
+        browser.cameras.filter { !sync.hiddenCameras.contains($0.studioID) }
+    }
+
+    private func removeButton(_ name: String, action: @escaping @MainActor () async -> Void) -> some View {
+        Button("Remove Device…", role: .destructive) { removal = Removal(name: name, action: action) }
+            .disabled(!sync.ready || model.cropEditing || model.imageFullscreen)
+    }
 
     private func heading(_ title: String) -> some View {
         Text(title).font(.caption.weight(.semibold)).tracking(0.7)
@@ -45,18 +59,21 @@ struct SourcePanel: View {
                 heading("LIBRARY")
                 row("All Photos", icon: "photo.stack", selected: model.collection == .all) { model.showCollection(.all) }
                 heading("DEVICES")
-                ForEach(browser.cameras, id: \.self) { device in
+                ForEach(visibleCameras, id: \.self) { device in
                     cameraRow(id: device.studioID, name: device.name ?? "USB Camera", connected: true)
                 }
                 ForEach(offlineCameras) { saved in
                     cameraRow(id: saved.id, name: saved.name, connected: false)
                 }
-                ForEach(volumes, id: \.self) { volume in
+                ForEach(visibleVolumes, id: \.self) { volume in
                     row(volume.lastPathComponent, icon: "externaldrive", selected: false) {
                         model.chooseFolders(at: volume)
                     }.help("Choose a folder on " + volume.path)
+                    .contextMenu {
+                        removeButton(volume.lastPathComponent) { await sync.removeVolume(volume) }
+                    }
                 }
-                if volumes.isEmpty && browser.cameras.isEmpty && offlineCameras.isEmpty {
+                if visibleVolumes.isEmpty && visibleCameras.isEmpty && offlineCameras.isEmpty {
                     Text("No devices connected").font(.caption).foregroundStyle(.secondary).padding(9)
                 }
                 HStack {
@@ -75,7 +92,15 @@ struct SourcePanel: View {
                         Toggle("Import Selected", isOn: Binding(get: { folder.importSelected == true },
                             set: { model.setImportSelected($0, for: folder.url) })).disabled(!sync.ready)
                         Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([folder.url]) }
-                        Button("Remove from Sidebar") { model.removeFolder(folder.url) }
+                        Button("Remove from Sidebar") {
+                            let key = DeviceCatalog.key(for: folder.url)
+                            if sync.catalogs[key] != nil {
+                                removal = Removal(name: folder.url.lastPathComponent) {
+                                    model.removeFolder(folder.url)
+                                    await sync.removeDevices([key])
+                                }
+                            } else { model.removeFolder(folder.url) }
+                        }
                     }
                     if sync.active?.folder == folder.url { importStatus }
                 }
@@ -86,6 +111,16 @@ struct SourcePanel: View {
             }.padding(.horizontal, 9).padding(.bottom, 16)
         }
         .background(UITheme.color("window.chrome"))
+        .alert("Remove “\(removal?.name ?? "")” from the sidebar?",
+               isPresented: Binding(get: { removal != nil }, set: { if !$0 { removal = nil } }),
+               presenting: removal) { target in
+            Button("Cancel", role: .cancel) {}
+            Button("Remove", role: .destructive) {
+                Task { @MainActor in await target.action() }
+            }
+        } message: { _ in
+            Text("Studio will delete cached previews for this source and stop queued imports. Originals, imported copies and edits will be kept.")
+        }
         .onAppear { refreshVolumes() }
         .onReceive(NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.didMountNotification)) { _ in refreshVolumes() }
         .onReceive(NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.didUnmountNotification)) { _ in refreshVolumes() }
@@ -103,6 +138,9 @@ struct SourcePanel: View {
             model.openCamera(id)
         }.disabled(!sync.ready)
         .help(connected ? "Browse photos and import only selected originals" : "Offline · Browse cached previews and local copies")
+        .contextMenu {
+            removeButton(name) { await sync.removeDevices([id]) }
+        }
         if !connected {
             Text("Offline").font(.caption).foregroundStyle(.secondary).padding(.leading, 34)
         }
@@ -145,21 +183,23 @@ struct SourcePanel: View {
 }
 
 // Serialize grid decode so a fast scroll cannot start many simultaneous RAW developments.
-private actor FolderThumbnails {
+actor FolderThumbnails {
     static let shared = FolderThumbnails()
-    private let cache: NSCache<NSURL, NSImage> = {
+    private static let cache: NSCache<NSURL, NSImage> = {
         let cache = NSCache<NSURL, NSImage>()
         cache.totalCostLimit = 48 * 1024 * 1024
         return cache
     }()
 
+    static func cached(_ url: URL) -> NSImage? { cache.object(forKey: url as NSURL) }
+
     func load(_ url: URL) -> NSImage? {
         guard !Task.isCancelled else { return nil }
-        if let cached = cache.object(forKey: url as NSURL) { return cached }
+        if let cached = Self.cached(url) { return cached }
         guard let options = AdvancedSettings.defaults.dictionary["raw_options"] as? [String: Any],
               let bitmap = try? NativePipeline.thumbnailBitmap(url, options: options) else { return nil }
         let image = NSImage(cgImage: bitmap, size: NSSize(width: bitmap.width, height: bitmap.height))
-        cache.setObject(image, forKey: url as NSURL, cost: bitmap.bytesPerRow * bitmap.height)
+        Self.cache.setObject(image, forKey: url as NSURL, cost: bitmap.bytesPerRow * bitmap.height)
         return image
     }
 }

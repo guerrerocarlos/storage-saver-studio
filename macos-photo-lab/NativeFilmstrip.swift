@@ -22,13 +22,14 @@ struct FilmstripPresentationItem:Equatable {
     var aspect:CGFloat?=nil
     var exportedURL:URL?=nil
     var cameraOnly=false
+    var cachedPreview:NSImage?=nil
 
     static func ==(a:Self,b:Self)->Bool {
         a.id==b.id && a.source==b.source && a.name==b.name && a.original===b.original &&
-        a.preview===b.preview && a.exported==b.exported && a.phase==b.phase &&
+        a.preview===b.preview && a.cachedPreview===b.cachedPreview && a.exported==b.exported && a.phase==b.phase &&
         a.rendered==b.rendered && a.disposition==b.disposition && a.selected==b.selected && a.active==b.active && a.aspect==b.aspect && a.exportedURL==b.exportedURL && a.cameraOnly==b.cameraOnly
     }
-    var normal:NSImage? {preview ?? (rendered ? nil:original)}
+    var normal:NSImage? {preview ?? (rendered ? nil:original) ?? cachedPreview}
     func imageWidth(height:CGFloat)->CGFloat {
         let size=(original ?? normal)?.size ?? NSSize(width:3,height:2)
         return max(32,min(height*3,height*(aspect ?? size.width/max(1,size.height))))

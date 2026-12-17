@@ -64,6 +64,13 @@ struct CameraThumbnailRequests {
     private var grid: [UUID] = []
     private var pending: [UUID] = []
     var isEmpty: Bool { pending.isEmpty }
+    func inCarousel(_ id: UUID) -> Bool { carousel.contains(id) }
+
+    mutating func remove(_ ids: Set<UUID>) {
+        carousel.removeAll(where: ids.contains)
+        grid.removeAll(where: ids.contains)
+        pending.removeAll(where: ids.contains)
+    }
 
     mutating func setCarousel(_ ids: [UUID]) {
         guard carousel != ids else { return }

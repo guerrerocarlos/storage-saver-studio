@@ -814,7 +814,7 @@ final class Worker {
             let meter=try NativePipeline.autoExposure(full.resized(mw,mh),target:target,highlightCeiling:ceiling)
             var light=dictionary(preset,"live_light");light["exposure"]=meter.ev
             effective["live_light"]=light
-            metering=["raw_ev":number(options,"raw_ev",0),"raw_auto_brightness":options["auto_bright"] as? Bool ?? false,
+            metering=["raw_ev":number(options,"raw_ev",0),"raw_auto_brightness":options["auto_bright"] as? Bool ?? AdvancedSettings.defaultAutoBright,
                       "creative_ev":meter.ev,"creative_median":meter.median,"creative_peak":meter.peak,
                       "meter_ms":milliseconds(meterStart),"raw_developments":1,"target":target,"highlightCeiling":ceiling]
         }

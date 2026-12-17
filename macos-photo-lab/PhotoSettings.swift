@@ -226,7 +226,8 @@ struct AdvancedSettings: Codable, Equatable {
     var activeCoefficients:[[Double]]? {isDefault ? defaultCoefficients:coefficients}
     var wb="camera", demosaic = -1, highlightMode=2, fbdd=0
     var noise=0.0, median=0.0, rawEV=0.0, rawPreserve=0.0, rawMaximum=0.75
-    var caRed=1.0, caBlue=1.0, autoBright=false
+    static let defaultAutoBright=true
+    var caRed=1.0, caBlue=1.0, autoBright=Self.defaultAutoBright
     var hueSaturation=[Double](repeating:0,count:12), hueLuminance=[Double](repeating:0,count:12), hueShift=[Double](repeating:0,count:12)
     var sharpen=0.0, smooth=0.0
     var headroom=4.0, sceneScale=4.0, threshold=0.65, transition=0.35

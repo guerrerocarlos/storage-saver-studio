@@ -19,6 +19,19 @@ import AppKit
         precondition(sample.showsSyncBadge && !sample.showsSavedBadge && pending.accessibleTitle.contains("on camera"))
         sample.update(item(0,id:pending.id),height:128)
         precondition(!sample.showsSyncBadge && !sample.showsSavedBadge)
+        let cached=NSImage(size:image.size)
+        var restored=FilmstripPresentationItem(id:pending.id,source:pending.source,name:pending.name,
+            original:nil,preview:nil,exported:false,phase:.pending,rendered:true,
+            disposition:.unmarked,selected:true,active:true)
+        let empty=restored
+        restored.cachedPreview=cached
+        precondition(restored != empty)
+        sample.update(restored,height:128)
+        precondition(sample.displayedImage===cached && !sample.showsSyncBadge && !sample.showsSavedBadge)
+        var complete=item(0,id:pending.id,preview:image,selected:true)
+        complete.cachedPreview=cached
+        sample.update(complete,height:128)
+        precondition(sample.displayedImage===image)
         var items=(0..<500).map{item($0)}
         var activity:[Bool]=[],selection:[UUID]=[],revealed:[URL]=[]
         var prefetched:[UUID]=[]
