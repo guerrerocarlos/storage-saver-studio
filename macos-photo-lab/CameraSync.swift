@@ -53,6 +53,7 @@ final class CameraSync: ObservableObject {
         generation = UUID()
         thumbnailTask?.cancel()
         thumbnailTask = nil
+        thumbnailRequests = CameraThumbnailRequests()
         camera = nil
         catalogReady = false
         slots = []
@@ -69,17 +70,20 @@ final class CameraSync: ObservableObject {
         guard device === camera, !catalogReady else { return }
         catalogReady = true
         let deviceID = device.uuidString ?? ""
-        slots = photos.map { photo in
+        let catalog = photos.map { photo in
             Slot(photo: photo, capture: .init(device: deviceID, folder: photo.file.parentFolder?.name ?? "",
                 name: photo.name, bytes: photo.bytes, date: photo.date))
         }
-        indices = Dictionary(uniqueKeysWithValues: slots.enumerated().map { ($1.id, $0) })
         let token = generation
         Task { @MainActor in
-            let found = await receipts.existing(slots.map(\.capture))
+            let found = await receipts.existing(catalog.map(\.capture))
             guard token == generation else { return }
             if !found.isEmpty { await register?(found.keys.sorted().compactMap { found[$0] }) }
             guard token == generation else { return }
+            // Expose the grid and the priority queue together, after verifying
+            // local copies. A click on the first frame must not get lost.
+            slots = catalog
+            indices = Dictionary(uniqueKeysWithValues: slots.enumerated().map { ($1.id, $0) })
             for (index, url) in found { slots[index].local = url }
             completed = found.count
             order = CameraCopyOrder(slots.indices.filter { slots[$0].local == nil })
@@ -141,17 +145,31 @@ final class CameraSync: ObservableObject {
 
     func thumbnail(_ id: UUID) -> NSImage? { thumbnails.object(forKey: id as NSUUID) }
 
+    let thumbnailReady = PassthroughSubject<UUID, Never>()
+    private var thumbnailRequests = CameraThumbnailRequests()
+
     func requestThumbnails(_ ids: [UUID]) {
-        thumbnailTask?.cancel()
+        thumbnailRequests.setCarousel(ids)
+        loadThumbnails()
+    }
+
+    func requestGridThumbnails(_ ids: [UUID]) {
+        thumbnailRequests.setGrid(ids)
+        loadThumbnails()
+    }
+
+    private func loadThumbnails() {
+        guard thumbnailTask == nil, !thumbnailRequests.isEmpty else { return }
         let token = generation
         thumbnailTask = Task { @MainActor in
-            for id in ids {
-                guard token == generation, !Task.isCancelled else { return }
+            defer { if token == generation { thumbnailTask = nil } }
+            while token == generation, let id = thumbnailRequests.next() {
                 guard let index = indices[id], slots[index].local == nil, thumbnail(id) == nil else { continue }
                 let file = slots[index].photo.file
                 guard let data = try? await file.requestThumbnailData(options: nil),
-                      token == generation, !Task.isCancelled, let image = NSImage(data: data) else { continue }
+                      token == generation, let image = NSImage(data: data) else { continue }
                 thumbnails.setObject(image, forKey: id as NSUUID)
+                thumbnailReady.send(id)
                 thumbnailChanged?(id)
             }
         }

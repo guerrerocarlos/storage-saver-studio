@@ -139,8 +139,10 @@ private actor FolderThumbnails {
     }
 }
 
-private struct FolderTile: View {
-    let file: URL
+private struct PhotoGridTile: View {
+    let name: String
+    let file: URL?
+    var cameraPreview: NSImage? = nil
     let selected: Bool
     let toggle: () -> Void
     @State private var thumbnail: NSImage?
@@ -150,8 +152,15 @@ private struct FolderTile: View {
             VStack(spacing: 6) {
                 Rectangle().fill(UITheme.color("viewer.background")).aspectRatio(1.5, contentMode: .fit)
                     .overlay {
-                        if let thumbnail { Image(nsImage: thumbnail).resizable().scaledToFit() }
+                        if let image = thumbnail ?? cameraPreview { Image(nsImage: image).resizable().scaledToFit() }
                         else { Image(systemName: "photo").foregroundStyle(.secondary) }
+                    }
+                    .overlay(alignment: .topLeading) {
+                        if file == nil {
+                            Image(systemName: "arrow.triangle.2.circlepath").font(.caption.bold())
+                                .padding(5).background(UITheme.color("viewer.background").opacity(0.8), in: Circle())
+                                .padding(5)
+                        }
                     }
                     .overlay(alignment: .topTrailing) {
                         if selected {
@@ -159,16 +168,18 @@ private struct FolderTile: View {
                                 .background(UITheme.color("viewer.background"), in: Circle()).padding(6)
                         }
                     }
-                Text(file.lastPathComponent).font(.caption).lineLimit(1).truncationMode(.middle)
+                Text(name).font(.caption).lineLimit(1).truncationMode(.middle)
             }
             .padding(5)
             .background(UITheme.color(selected ? "filmstrip.selected" : "filmstrip.cell"), in: RoundedRectangle(cornerRadius: 7))
             .overlay { RoundedRectangle(cornerRadius: 7).strokeBorder(UITheme.color("filmstrip.activeBorder"), lineWidth: selected ? 2 : 0) }
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain).focusEffectDisabled().accessibilityLabel(file.lastPathComponent)
+        .buttonStyle(.plain).focusEffectDisabled().accessibilityLabel(name)
+        .accessibilityValue(file == nil ? "On camera" : "")
         .accessibilityAddTraits(selected ? .isSelected : [])
         .task(id: file) {
+            guard let file else { return }
             let image = await FolderThumbnails.shared.load(file)
             if !Task.isCancelled { thumbnail = image }
         }
@@ -176,13 +187,31 @@ private struct FolderTile: View {
     }
 }
 
-private struct FolderPhotoGrid: View {
-    let files: [URL]
-    let selected: Set<URL>
+private struct CameraGridTile: View {
+    let slot: CameraSync.Slot
+    let sync: CameraSync
+    let open: () -> Void
+    @State private var preview: NSImage?
+
+    var body: some View {
+        PhotoGridTile(name: slot.photo.name, file: slot.local, cameraPreview: preview,
+                      selected: false, toggle: open)
+            .onAppear { preview = sync.thumbnail(slot.id) }
+            .onReceive(sync.thumbnailReady) { id in
+                if id == slot.id { preview = sync.thumbnail(id) }
+            }
+            .onDisappear { preview = nil }
+    }
+}
+
+private struct SourcePhotoGrid<Item, ID: Hashable & Sendable, Tile: View>: View {
+    let items: [Item]
+    let id: KeyPath<Item, ID>
     @Binding var zoom: FolderGridZoom
-    let toggle: (URL) -> Void
+    var visibilityChanged: (([ID]) -> Void)? = nil
+    @ViewBuilder let tile: (Item) -> Tile
     @GestureState private var pinch: CGFloat = 1
-    @State private var scrollAnchor: URL?
+    @State private var scrollAnchor: ID?
 
     var body: some View {
         GeometryReader { viewport in
@@ -191,14 +220,16 @@ private struct FolderPhotoGrid: View {
             let column = GridItem(.fixed(layout.width), spacing: FolderGridZoom.spacing)
             ScrollView {
                 LazyVGrid(columns: Array(repeating: column, count: layout.columns), spacing: FolderGridZoom.spacing) {
-                    ForEach(files, id: \.self) { file in
-                        FolderTile(file: file, selected: selected.contains(file)) { toggle(file) }
-                    }
+                    ForEach(items, id: id, content: tile)
                 }
                 .scrollTargetLayout()
                 .padding(inset)
             }
             .scrollPosition(id: $scrollAnchor, anchor: .center)
+            .onScrollTargetVisibilityChange(idType: ID.self, threshold: 0.01) { ids in
+                visibilityChanged?(ids)
+            }
+            .onDisappear { visibilityChanged?([]) }
             .simultaneousGesture(
                 MagnifyGesture()
                     .updating($pinch) { value, scale, _ in scale = value.magnification }
@@ -232,8 +263,10 @@ struct SourceBrowserView: View {
                         }.disabled(count == 0 || model.collectionIDs.isEmpty)
                     }.padding(14)
                     Divider()
-                    FolderPhotoGrid(files: model.folderFiles, selected: folder.selected, zoom: $model.gridZoom) { file in
-                        model.toggleGridPhoto(file, range: NSEvent.modifierFlags.contains(.shift))
+                    SourcePhotoGrid(items: model.folderFiles, id: \.self, zoom: $model.gridZoom) { file in
+                        PhotoGridTile(name: file.lastPathComponent, file: file, selected: folder.selected.contains(file)) {
+                            model.toggleGridPhoto(file, range: NSEvent.modifierFlags.contains(.shift))
+                        }
                     }
                     .id(folder.id)
                     .overlay {
@@ -245,6 +278,20 @@ struct SourceBrowserView: View {
                             }
                         }
                     }
+                }
+            } else if model.gridVisible, model.collection == .camera, !sync.slots.isEmpty {
+                VStack(alignment: .leading, spacing: 0) {
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(sync.camera?.name ?? "USB Camera").font(.headline).lineLimit(1)
+                        Text("\(sync.slots.count) photos · Click to edit or import next")
+                            .font(.caption).foregroundStyle(.secondary)
+                    }.padding(14)
+                    Divider()
+                    SourcePhotoGrid(items: sync.slots, id: \.id, zoom: $model.gridZoom,
+                                    visibilityChanged: sync.requestGridThumbnails) { slot in
+                        CameraGridTile(slot: slot, sync: sync) { model.openCarouselItem(slot.id) }
+                    }
+                    .id(sync.slots.first?.id)
                 }
             } else if let id = model.waitingForCamera, let index = sync.indices[id] {
                 VStack(spacing: 12) {

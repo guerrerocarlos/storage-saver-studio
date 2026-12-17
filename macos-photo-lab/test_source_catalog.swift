@@ -2,6 +2,24 @@ import Foundation
 
 @main struct SourceCatalogTests {
     static func main() async throws {
+        precondition(PhotoCollection.camera.opensGrid)
+        precondition(PhotoCollection.folder(URL(fileURLWithPath: "/")).opensGrid)
+        precondition(!PhotoCollection.all.opensGrid && !PhotoCollection.imports.opensGrid)
+        let a = UUID(), b = UUID(), c = UUID(), d = UUID()
+        var thumbnails = CameraThumbnailRequests()
+        thumbnails.setGrid([a, b, c])
+        thumbnails.setCarousel([b, d])
+        precondition(thumbnails.next() == b && thumbnails.next() == d)
+        thumbnails.setCarousel([b, d])
+        precondition(thumbnails.next() == a && thumbnails.next() == c && thumbnails.isEmpty)
+        thumbnails.setGrid([c])
+        thumbnails.setCarousel([a])
+        precondition(thumbnails.next() == a && thumbnails.next() == c && thumbnails.isEmpty)
+        thumbnails.setGrid([a, b, c])
+        thumbnails.setGrid([])
+        precondition(thumbnails.next() == a && thumbnails.isEmpty)
+        print("Camera and folder grid routing and shared thumbnail requests verified")
+
         var zoom = FolderGridZoom()
         let normal = zoom.layout(available: 1200)
         precondition(normal.columns == 7)

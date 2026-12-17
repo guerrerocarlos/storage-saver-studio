@@ -65,7 +65,7 @@ the folder's context menu to remove its shortcut without deleting files.
 
 Selecting a folder shows a grid of the supported photos directly inside it.
 Use **⌘+** (or **⌘=**) and **⌘−**, or pinch on the trackpad, to resize
-the grid thumbnails. Grid zoom is shared across folders for the session
+the grid thumbnails. Grid zoom is shared across folders and cameras for the session
 and is independent of photo preview zoom.
 Click a tile to add or remove it, Shift-click to include a range, or use
 **Select All** (⌘A) and **Clear**. Only highlighted photos appear in that
@@ -83,9 +83,12 @@ Allow removable volume access if macOS asks. If the camera stays missing, check
 then reopen the importer. The camera does not need to appear in Finder.
 Studio uses macOS ImageCaptureCore directly. You can leave Image Capture closed.
 
-Click a camera under **Devices** to start copying all supported photos to
+Click a camera under **Devices** to open its zoomable grid. All supported
+photos also appear in the carousel. Click the device again while editing
+to return to the grid. Studio copies the photos in the background to
 `~/Pictures/Storage Saver Studio/Camera Imports`. A circular arrows badge
-marks photos still on the camera. Click one to move it to the front of
+marks photos still on the camera. Click a grid tile or carousel thumbnail
+to edit a local photo or move a camera-only photo to the front of
 the queue after the current transfer. The most recent click wins.
 Studio opens that photo when ready and continues copying one file at a
 time while you edit or switch to a folder. Use the pause and resume

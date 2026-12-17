@@ -79,7 +79,6 @@ final class Model: ObservableObject {
     private var loadGeneration=UUID()
     private var folderRegistration:Task<Void,Never>?
     private var lastLibraryID:UUID?
-    private var waitingForCatalog=false
     private let folderWriter=DispatchQueue(label:"Studio.folder-preferences",qos:.utility)
     var currentFolder:PhotoFolder? {
         guard case .folder(let url)=collection else{return nil}
@@ -149,7 +148,6 @@ final class Model: ObservableObject {
         if collection == .all,let id=filmstrip.selectedID {lastLibraryID=id}
         pendingFilmstripSelection=nil
         waitingForCamera=nil
-        waitingForCatalog=false
         filmstrip.deactivate(storing:editState,history:history)
         loadGeneration=UUID()
         busy=false
@@ -167,11 +165,10 @@ final class Model: ObservableObject {
         clearActivePhoto()
         scanGeneration=UUID()
         folderAnchor=nil;folderMessage=nil;scanningFolder=false
-        gridVisible=false
+        gridVisible=next.opensGrid
         collection=next
         markFilmstripPresentation(urgent:true)
         if case .folder(let folder)=next {
-            gridVisible=true
             folderFiles=[]
             scanningFolder=true
             let token=scanGeneration
@@ -189,7 +186,6 @@ final class Model: ObservableObject {
                 }
             }
         } else if next == .camera {
-            waitingForCatalog=true
             cameraChanged()
         } else {
             let ids=collectionIDs
@@ -214,11 +210,9 @@ final class Model: ObservableObject {
     private func cameraChanged() {
         guard collection == .camera else{return}
         markFilmstripPresentation(urgent:true)
-        if waitingForCatalog,let id=collectionIDs.first {
-            waitingForCatalog=false
-            openCarouselItem(id)
-        } else if let id=waitingForCamera,let index=cameraSync.indices[id],
-                  let url=cameraSync.slots[index].local,let local=filmstrip.originalID(for:url) {
+        // Only an explicit request may leave the grid when a copy finishes.
+        if let id=waitingForCamera,let index=cameraSync.indices[id],
+           let url=cameraSync.slots[index].local,let local=filmstrip.originalID(for:url) {
             if let thumb=cameraSync.thumbnail(id) {filmstripThumbnails[local,default:FilmstripThumbnail()].original=thumb}
             openCarouselItem(local)
         }
@@ -227,10 +221,21 @@ final class Model: ObservableObject {
 
     func openCarouselItem(_ id:UUID,selection:FilmstripClickSelection = .replace) {
         if collection == .camera,let index=cameraSync.indices[id] {
-            if let url=cameraSync.slots[index].local,let local=filmstrip.originalID(for:url) {
-                openCarouselItem(local,selection:selection)
+            if let url=cameraSync.slots[index].local {
+                if let local=filmstrip.originalID(for:url) {
+                    openCarouselItem(local,selection:selection)
+                } else {
+                    // An explicit carousel removal keeps the file on disk.
+                    Task { @MainActor in
+                        await registerOriginals([url])
+                        guard collection == .camera,gridVisible,cameraSync.indices[id] != nil,
+                              let local=filmstrip.originalID(for:url) else{return}
+                        openCarouselItem(local,selection:selection)
+                    }
+                }
                 return
             }
+            gridVisible=false
             if waitingForCamera != id {clearActivePhoto();waitingForCamera=id}
             cameraSync.prioritize(id)
             cameraSync.requestThumbnails([id]+viewportIDs)
@@ -240,7 +245,6 @@ final class Model: ObservableObject {
         guard filmstrip.entry(id:id) != nil else{return}
         gridVisible=false
         waitingForCamera=nil
-        waitingForCatalog=false
         selectFilmstripFromUser(id,selection:selection)
     }
 
@@ -986,7 +990,7 @@ final class Model: ObservableObject {
             return
         }
         if collection != .all {
-            scanGeneration=UUID();gridVisible=false;collection = .all;waitingForCamera=nil;waitingForCatalog=false
+            scanGeneration=UUID();gridVisible=false;collection = .all;waitingForCamera=nil
         }
         let result=filmstrip.appendVariants(items.map{($0.source,$0.imported?.sidecar.virtualCopy)},initialState:editState)
         guard let first=result.ids.first else{return}
@@ -1196,7 +1200,7 @@ final class Model: ObservableObject {
             saveFolders()
         }
         if collection != .all,!filmstrip.selectedIDs.isSubset(of:Set(collectionIDs)) {
-            gridVisible=false;collection = .all;waitingForCamera=nil;waitingForCatalog=false;scanGeneration=UUID()
+            gridVisible=false;collection = .all;waitingForCamera=nil;scanGeneration=UUID()
         }
         if let preferred=result.preferred {selectFilmstrip(preferred,preserveSelection:true)}
         for entry in filmstrip.entries where result.restored.contains(entry.id) && entry.id != filmstrip.selectedID && entry.id != result.preferred {

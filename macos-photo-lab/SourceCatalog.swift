@@ -2,6 +2,13 @@ import Foundation
 
 enum PhotoCollection: Equatable {
     case all, imports, camera, folder(URL)
+
+    var opensGrid: Bool {
+        switch self {
+        case .camera, .folder: return true
+        case .all, .imports: return false
+        }
+    }
 }
 
 /// The gesture reports a scale relative to its start. Only commit it once,
@@ -54,6 +61,34 @@ struct PhotoFolder: Codable, Equatable, Identifiable {
             selected.remove(url)
         }
     }
+}
+
+/// Refreshing one viewport must not drop outstanding requests from the other.
+/// A single worker drains the latest visible IDs, starting with the carousel.
+struct CameraThumbnailRequests {
+    private var carousel: [UUID] = []
+    private var grid: [UUID] = []
+    private var pending: [UUID] = []
+    var isEmpty: Bool { pending.isEmpty }
+
+    mutating func setCarousel(_ ids: [UUID]) {
+        guard carousel != ids else { return }
+        carousel = ids
+        refresh()
+    }
+
+    mutating func setGrid(_ ids: [UUID]) {
+        guard grid != ids else { return }
+        grid = ids
+        refresh()
+    }
+
+    private mutating func refresh() {
+        var seen = Set<UUID>()
+        pending = (carousel + grid).filter { seen.insert($0).inserted }.reversed()
+    }
+
+    mutating func next() -> UUID? { pending.popLast() }
 }
 
 /// A priority change never interrupts the PTP request already in flight.

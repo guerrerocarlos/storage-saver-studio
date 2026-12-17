@@ -4,7 +4,7 @@ Photo editor and compressor for macOS, Windows, Linux and the browser. Import ca
 
 **Sharing and metering:** Cmd+C / Cmd+V transfer photo settings as complete native clipboard data and compact JSON containing only changes from neutral defaults; Shift+Cmd+V merges only those changes; `sss-cli --meter RAW [target_fraction] [highlight_ceiling]` reports RAW exposure statistics without exporting. See [RAW brightness and CLI metering](macos-photo-lab/README.md#raw-brightness-and-cli-metering). A pipeline preset containing `"auto_exposure":{"raw":false,"creative":true,"target":0.2,"highlightCeiling":1.5}` meters the already-developed RAW once and applies per-photo creative EV; RAW development options (including Auto brightness) are independent and the receipt records the measured EV. For a mixed RAW/JPEG batch with an SDR output preset, `--preserve-jpeg-sdr` retains JPEG base appearance without generating or preserving HDR gain maps; RAW inputs use the supplied preset.
 
-On macOS, [use the Sources sidebar](macos-photo-lab/README.md#sources-and-folder-selection) to browse folders in place and choose which photos appear in the carousel. Select a USB camera such as the Fujifilm X100VI to copy all photos in the background, or use **File → Import from Camera…** (⌘I) to copy only specific photos.
+On macOS, [use the Sources sidebar](macos-photo-lab/README.md#sources-and-folder-selection) to browse folders in place and choose which photos appear in the carousel. Select a USB camera such as the Fujifilm X100VI to browse a zoomable grid while all photos copy in the background, or use **File → Import from Camera…** (⌘I) to copy only specific photos.
 
 ## Browser edition
 
