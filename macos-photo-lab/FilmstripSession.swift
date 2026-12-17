@@ -124,7 +124,8 @@ struct FilmstripSession<State:Equatable> {
     private(set) var entries:[Entry]=[]
     private(set) var selectedID:UUID?
     private(set) var selectedIDs:Set<UUID>=[]
-    private var selectionAnchor:UUID?
+    private var selectionAnchor:UUID? { didSet { rangeBase = [] } }
+    private var rangeBase=Set<UUID>()
     // Structure changes update these indexes; edits and thumbnail events
     // leave them untouched.
     private var indices:[UUID:Int]=[:]
@@ -317,6 +318,7 @@ struct FilmstripSession<State:Equatable> {
         if indices[id] != nil {selectedIDs=[id];selectionAnchor=id}
     }
     mutating func selectAll(in order:[UUID]?=nil) {
+        rangeBase=[]
         selectedIDs=order.map{Set($0).intersection(indices.keys)} ?? Set(entries.map(\.id))
     }
     /// Add or remove a noncontiguous selection. Keep one selected photo
@@ -328,10 +330,11 @@ struct FilmstripSession<State:Equatable> {
             selectedIDs.remove(id)
             let next=active.flatMap{selectedIDs.contains($0) ? $0:nil}
                 ?? entries.first(where:{selectedIDs.contains($0.id)})?.id
-            if selectionAnchor==id {selectionAnchor=next}
+            selectionAnchor=next
+            rangeBase=selectedIDs
             return next
         }
-        selectedIDs.insert(id);selectionAnchor=id
+        selectionAnchor=id;rangeBase=selectedIDs;selectedIDs.insert(id)
         return id
     }
     /// Assign the same review state to the selection, including explicit unmark.
@@ -350,7 +353,13 @@ struct FilmstripSession<State:Equatable> {
         let next=index+(direction<0 ? -1:1)
         return entries.indices.contains(next) ? entries[next].id:nil
     }
-    mutating func selectRange(to id:UUID,in order:[UUID]?=nil) {
+    mutating func selectRange(to id:UUID,in order:[UUID]?=nil,extending:Bool=false) {
+        // Keyboard extension keeps earlier Command-clicks outside the moving range.
+        let preserved=extending ? rangeBase.intersection(selectedIDs):[]
+        defer {
+            rangeBase=preserved
+            selectedIDs.formUnion(preserved)
+        }
         if let order {
             let anchor=selectionAnchor ?? selectedID ?? id
             guard let a=order.firstIndex(of:anchor),let b=order.firstIndex(of:id) else{selectOnly(id);return}

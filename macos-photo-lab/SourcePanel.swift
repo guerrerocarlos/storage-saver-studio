@@ -425,6 +425,7 @@ private struct SourcePhotoGrid<Item, ID: Hashable & Sendable, Tile: View>: View 
     let history: GridScrollHistory
     let source: GridScrollHistory.Source
     var visibilityChanged: (([ID]) -> Void)? = nil
+    var keyboardTarget: ID?
     var firstPhoto = 0
     let selected: (Item) -> Bool
     let toggle: (Item, Bool) -> Void
@@ -433,6 +434,7 @@ private struct SourcePhotoGrid<Item, ID: Hashable & Sendable, Tile: View>: View 
     @ViewBuilder let tile: (Item, Bool, @escaping () -> Void) -> Tile
     @GestureState private var pinch: CGFloat = 1
     @State private var position = ScrollPosition(idType: ID.self)
+    @State private var visibleIDs = Set<ID>()
     @State private var restored = false
     @State private var preview: ClosedRange<Int>?
 
@@ -499,7 +501,11 @@ private struct SourcePhotoGrid<Item, ID: Hashable & Sendable, Tile: View>: View 
                 history.remember(source, in: view, items: items, id: id)
             }
             .onScrollTargetVisibilityChange(idType: ID.self, threshold: 0.01) { ids in
+                visibleIDs = Set(ids)
                 visibilityChanged?(ids)
+            }
+            .onChange(of: keyboardTarget) { _, target in
+                if let target, !visibleIDs.contains(target) { position.scrollTo(id: target, anchor: .center) }
             }
             .onDisappear { visibilityChanged?([]) }
             .simultaneousGesture(
@@ -544,7 +550,7 @@ struct SourceBrowserView: View {
         return VStack(alignment: .leading, spacing: 0) {
             header("All Photos", count: model.librarySelection.count, total: files.count, folder: nil, importing: false)
             SourcePhotoGrid(items: model.scanningFolder ? [] : model.folders.map(\.url) + files,
-                            id: \.self, zoom: $model.gridZoom, history: model.gridScroll, source: .all,
+                            id: \.self, zoom: $model.gridZoom, history: model.gridScroll, source: .all, keyboardTarget: model.gridKeyboardTarget,
                             firstPhoto: model.folders.count, selected: model.librarySelection.contains,
                             toggle: model.toggleGridPhoto, edit: model.editGridFile, include: { model.includeGridFiles($0) }) { url, selected, toggle in
                 if model.folders.contains(where: { $0.url == url }) {
@@ -577,7 +583,7 @@ struct SourceBrowserView: View {
                     header(folder.url.lastPathComponent, count: count, total: model.folderFiles.count,
                            folder: folder.url, importing: false)
                     SourcePhotoGrid(items: model.folderFiles, id: \.self, zoom: $model.gridZoom,
-                                    history: model.gridScroll, source: .folder(folder.url),
+                                    history: model.gridScroll, source: .folder(folder.url), keyboardTarget: model.gridKeyboardTarget,
                                     selected: folder.selected.contains, toggle: model.toggleGridPhoto,
                                     edit: model.editGridFile, include: { model.includeGridFiles($0) }) { file, selected, toggle in
                         PhotoGridTile(name: file.lastPathComponent, file: file, selected: selected, toggle: toggle)
@@ -599,7 +605,7 @@ struct SourceBrowserView: View {
                            folder: device.folder, importing: true)
                     SourcePhotoGrid(items: device.slots, id: \.id, zoom: $model.gridZoom,
                                     history: model.gridScroll, source: .device(device.id),
-                                    visibilityChanged: sync.requestGridThumbnails,
+                                    visibilityChanged: sync.requestGridThumbnails, keyboardTarget: sync.keyboardTarget,
                                     selected: { device.selected.contains($0.id) },
                                     toggle: { slot, shift in
                                         if !sync.scanning || slot.local != nil { sync.toggle(slot.id, range: shift) }

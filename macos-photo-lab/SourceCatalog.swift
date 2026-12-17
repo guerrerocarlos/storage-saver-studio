@@ -4,6 +4,44 @@ enum PhotoCollection: Equatable {
     case all, camera, folder(URL)
 }
 
+/// The moving end follows mouse ranges as well as keyboard repeats.
+/// Reversing direction only removes photos added by this range.
+struct GridSelectionRange<ID: Hashable> {
+    private(set) var anchor: ID?
+    private var end: ID?
+    private var prior: Set<ID> = []
+    private(set) var keyboardTarget: ID?
+
+    init(_ start: ID? = nil, through last: ID? = nil, preserving selected: Set<ID> = []) {
+        anchor = start
+        end = last ?? start
+        prior = selected
+    }
+
+    mutating func step(_ direction: Int, in order: [ID], selected: Set<ID>) -> Set<ID>? {
+        guard !order.isEmpty, direction == 1 || direction == -1 else { return nil }
+        if anchor.map(selected.contains) != true || end.map(selected.contains) != true {
+            let edge = direction > 0 ? order.last(where: selected.contains) : order.first(where: selected.contains)
+            self = Self(edge, preserving: selected)
+        }
+        guard let anchor, let end, let start = order.firstIndex(of: anchor),
+              let current = order.firstIndex(of: end) else {
+            let first = order[direction > 0 ? 0 : order.count - 1]
+            self = Self(first, preserving: selected)
+            keyboardTarget = first
+            return selected.union([first])
+        }
+        let next = current + direction
+        guard order.indices.contains(next) else { return nil }
+        var result = selected
+        if abs(next - start) < abs(current - start), !prior.contains(end) { result.remove(end) }
+        self.end = order[next]
+        keyboardTarget = order[next]
+        result.insert(order[next])
+        return result
+    }
+}
+
 /// The gesture reports a scale relative to its start. Only commit it once,
 /// so intermediate pinch frames do not compound or invalidate the editor.
 struct FolderGridZoom {

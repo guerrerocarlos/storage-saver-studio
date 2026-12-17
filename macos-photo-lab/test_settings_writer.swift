@@ -138,6 +138,13 @@ import AppKit
             let inactive=a.outputFamily=="JPEG" ? "AVIF":"JPEG"
             a.formatFavorites?[inactive]?.mapGamma=1.7
             let state=PhotoEditState(controls:c,advanced:a,profile:UUID(),editTouched:true,curvesTouched:true)
+            var rotated=state
+            crop.x=0.1;crop.y=0.2;crop.width=0.6;crop.height=0.5;crop.quarterTurns=3
+            rotated.advanced.crop=crop
+            let uncropped=rotated.resettingCrop()
+            precondition(uncropped.advanced.cropSelection.isIdentity && uncropped.advanced.crop==nil)
+            rotated.advanced.crop=nil
+            precondition(uncropped==rotated && uncropped.resettingCrop()==uncropped)
             let reset=state.resettingHDR(), d=AdvancedSettings.defaults
             precondition(reset.controls.editMatches(c) && reset.controls.hdr==1)
             precondition(reset.advanced.editMatches(a) && reset.advanced.curvesMatch(a))

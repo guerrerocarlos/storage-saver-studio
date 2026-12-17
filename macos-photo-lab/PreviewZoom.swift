@@ -78,7 +78,7 @@ struct PreviewZoomGeometry {
 enum PhotoNavigationKeys {
     static func direction(keyCode:UInt16,modifiers:NSEvent.ModifierFlags)->Int? {
         let flags=modifiers.intersection([.command,.option,.control,.shift])
-        guard flags == .command || flags == [.command,.option] else{return nil}
+        guard flags == .shift || flags == .command || flags == [.command,.option] else{return nil}
         if keyCode==123 {return -1}
         if keyCode==124 {return 1}
         return nil

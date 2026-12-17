@@ -67,7 +67,8 @@ final class CameraSync: ObservableObject {
     private var order = CameraCopyOrder([])
     private var copying: UUID?
     private var running = false
-    private var anchor: UUID?
+    private var gridRange = GridSelectionRange<UUID>()
+    var keyboardTarget: UUID? { gridRange.keyboardTarget }
     private var live: [UUID: CameraPhoto] = [:]
     private var mounted: [UUID: URL] = [:]
     private(set) var available = Set<UUID>()
@@ -238,7 +239,7 @@ final class CameraSync: ObservableObject {
 
     private func activate(_ id: String, name: String, folder: URL? = nil) {
         endSession()
-        anchor = nil
+        gridRange = .init()
         if catalogs[id] == nil { catalogs[id] = DeviceCatalog(id: id, name: name, folder: folder) }
         catalogs[id]?.name = name
         activeID = id
@@ -328,8 +329,8 @@ final class CameraSync: ObservableObject {
     @discardableResult
     func include(_ ids: [UUID]) -> Bool {
         guard let key = activeID, var device = active, let first = ids.first else { return false }
-        anchor = first
         let allowed = device.choose(ids, available: available)
+        if allowed { gridRange = .init(first, through: ids.last, preserving: selected) }
         if !allowed { reconnect?(device.name) }
         if device.selected != selected {
             catalogs[key] = device
@@ -341,20 +342,34 @@ final class CameraSync: ObservableObject {
     func toggle(_ id: UUID, range: Bool) {
         guard let key = activeID, let index = indices[id], var device = active else { return }
         var allowed = true
-        if range, let anchor, let start = indices[anchor] {
+        if range, let anchor = gridRange.anchor, let start = indices[anchor] {
             allowed = device.choose(device.slots[min(start,index)...max(start,index)].map(\.id), available: available)
+            if allowed { gridRange = .init(anchor, through: id, preserving: selected) }
         } else {
-            anchor = id
             if device.selected.remove(id) == nil { allowed = device.choose([id], available: available) }
+            if allowed { gridRange = .init(id, preserving: selected) }
         }
         if !allowed { reconnect?(device.name) }
         catalogs[key] = device
         selectionChanged()
     }
 
+    func extendSelection(_ direction: Int) {
+        var range = gridRange
+        guard let key = activeID, var device = active,
+              let next = range.step(direction, in: device.slots.map(\.id), selected: device.selected),
+              let target = range.keyboardTarget, let index = indices[target] else { return }
+        if scanning && device.slots[index].local == nil { return }
+        if !device.choose([target], available: available) { reconnect?(device.name); return }
+        gridRange = range
+        device.selected = next
+        catalogs[key] = device
+        selectionChanged()
+    }
+
     func selectAll(_ all: Bool) {
         guard let key = activeID, var device = active else { return }
-        anchor = nil
+        gridRange = .init()
         if all {
             if !device.choose(device.slots.map(\.id), available: available) { reconnect?(device.name) }
         } else { device.selected = [] }

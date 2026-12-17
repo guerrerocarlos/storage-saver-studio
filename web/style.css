@@ -439,26 +439,10 @@ p {
 #status.busy {
   background: #ff3b30;
 }
-#status.slow {
-  visibility: hidden;
-}
 #spinner {
-  position: absolute;
-  z-index: 4;
-  bottom: 12px;
-  right: 12px;
-  display: grid;
-  place-items: center;
-  width: 34px;
-  height: 34px;
-  background: #101010ce;
-  border-radius: 50%;
-  pointer-events: none;
-}
-#spinner::after {
-  content: "";
-  width: 17px;
-  height: 17px;
+  flex: none;
+  width: 14px;
+  height: 14px;
   border-radius: 50%;
   border: 2px solid #ffffff40;
   border-top-color: white;
@@ -470,7 +454,7 @@ p {
   }
 }
 @media (prefers-reduced-motion: reduce) {
-  #spinner::after {
+  #spinner {
     animation: none;
     border-right-color: white;
   }

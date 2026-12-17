@@ -25,6 +25,11 @@ struct PhotoEditState:Codable,Equatable {
         a.syncFavorites(hdrStrength:c.hdr)
         return Self(controls:c,advanced:a,profile:profile,editTouched:false,curvesTouched:false)
     }
+    func resettingCrop()->Self {
+        var next=self
+        next.advanced.crop=nil
+        return next
+    }
     /// Restore HDR mapping and gain-map encoding defaults for the active
     /// format family only, without switching HDR on/off or changing edits,
     /// crop, output variant, output size or primary codec quality.

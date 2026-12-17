@@ -78,6 +78,12 @@ import AppKit
         try await wait { ids.allSatisfy { sync.thumbnail($0) != nil } }
         precondition(!sync.pending && !fm.fileExists(atPath: destination.path))
         sync.pause()
+        sync.extendSelection(1)
+        sync.extendSelection(1)
+        precondition(sync.selected == Set(ids.prefix(2)) && sync.keyboardTarget == ids[1])
+        sync.extendSelection(-1)
+        precondition(sync.selected == [ids[0]])
+        sync.selectAll(false)
         precondition(sync.include([ids[1], ids[0]]))
         precondition(sync.selected == Set(ids.prefix(2)))
         precondition(sync.include([ids[0]]))
@@ -111,6 +117,9 @@ import AppKit
         precondition(prompt == "card" && reopened.selected.isEmpty && !reopened.pending)
         reopened.toggle(ids[0], range: false)
         precondition(reopened.selected == [ids[0]] && !reopened.pending)
+        prompt = nil
+        reopened.extendSelection(1)
+        precondition(prompt == "card" && reopened.selected == [ids[0]] && !reopened.pending)
         try fm.moveItem(at: root.appendingPathComponent("unmounted"), to: folder)
         reopened.openFolder(folder)
         try await wait { !reopened.scanning }

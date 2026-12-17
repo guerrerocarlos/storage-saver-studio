@@ -3,6 +3,20 @@ import Foundation
 @main struct SourceCatalogTests {
     static func main() async throws {
         let a = UUID(), b = UUID(), c = UUID(), d = UUID()
+        let orderIDs = [a,b,c,d]
+        var range = GridSelectionRange<UUID>()
+        precondition(range.step(-1, in: orderIDs, selected: []) == [d])
+        precondition(range.step(1, in: orderIDs, selected: [d]) == nil)
+        precondition(range.step(-1, in: orderIDs, selected: [d]) == [c,d])
+        precondition(range.step(1, in: orderIDs, selected: [c,d]) == [d])
+        range = .init(b, through: c, preserving: [a])
+        precondition(range.step(1, in: orderIDs, selected: [a,b,c]) == Set(orderIDs))
+        precondition(range.step(-1, in: orderIDs, selected: Set(orderIDs)) == [a,b,c])
+        precondition(range.step(-1, in: orderIDs, selected: [a,b,c]) == [a,b])
+        precondition(range.keyboardTarget == b)
+        range = .init()
+        precondition(range.step(1, in: orderIDs, selected: [a,c]) == [a,c,d])
+        precondition(range.step(1, in: [], selected: []) == nil)
         var thumbnails = CameraThumbnailRequests()
         thumbnails.setGrid([a, b, c])
         thumbnails.setCarousel([b, d])

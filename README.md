@@ -126,6 +126,7 @@ Support directory). If upgrading, quit the old app and open `Storage Saver Studi
 the build does not remove the old app bundle.
 
 - [App documentation and controls](macos-photo-lab/README.md)
+- [Pending features and version 2.0 film simulation plan](docs/PENDING_FEATURES.md)
 - [Discovery and benchmark log](docs/PHOTO_BENCHMARK_2023.md)
 - [Learned profiles](profiles/)
 - [Development handoff](AGENTS.md)

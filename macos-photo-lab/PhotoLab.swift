@@ -71,7 +71,10 @@ final class Model: ObservableObject {
     }
     @Published private(set) var scanningFolder=false
     @Published private(set) var folderMessage:String?
-    @Published private(set) var waitingForCamera:UUID?
+    @Published private(set) var waitingForCamera:UUID? {
+        didSet {if waitingForCamera==nil {extendingCameraRange=false}}
+    }
+    private var extendingCameraRange=false
     @Published var reconnectDevice:String?
     @Published private(set) var allFolderFiles:[[URL]]=[]
     @Published private(set) var librarySelection=Set<URL>()
@@ -82,7 +85,8 @@ final class Model: ObservableObject {
     @Published var sourcesVisible=UserDefaults.standard.object(forKey:"sourcesVisible") as? Bool ?? true {
         didSet {UserDefaults.standard.set(sourcesVisible,forKey:"sourcesVisible")}
     }
-    private var folderAnchor:URL?
+    private var folderRange=GridSelectionRange<URL>()
+    var gridKeyboardTarget:URL? {folderRange.keyboardTarget}
     private var scanGeneration=UUID()
     private var loadGeneration=UUID()
     private var folderRegistration:Task<Void,Never>?
@@ -176,7 +180,7 @@ final class Model: ObservableObject {
         }
         clearActivePhoto()
         scanGeneration=UUID()
-        folderAnchor=nil;folderMessage=nil;scanningFolder=false
+        folderRange = .init();folderMessage=nil;scanningFolder=false
         gridVisible=true
         librarySelection=[]
         collection=next
@@ -250,7 +254,10 @@ final class Model: ObservableObject {
         // Only an explicit request may leave the grid when a copy finishes.
         if let id=waitingForCamera,let index=cameraSync.indices[id],
            let url=cameraSync.slots[index].local,let local=filmstrip.originalID(for:url) {
-            openCarouselItem(local)
+            if extendingCameraRange {
+                waitingForCamera=nil
+                selectFilmstrip(local,range:true,extending:true)
+            } else {openCarouselItem(local)}
         }
     }
 
@@ -302,23 +309,38 @@ final class Model: ObservableObject {
         if wasActive || (collection == .all && gridVisible) {showCollection(.all)}
         saveFolders()
     }
-    func toggleGridPhoto(_ file:URL,range:Bool) {
+    func extendGridSelection(_ direction:Int) {
+        guard reconnectDevice==nil else{return}
+        if collection == .camera {cameraSync.extendSelection(direction);return}
+        guard !scanningFolder else{return}
         if collection == .all {
-            if range,let folderAnchor {
+            guard let next=folderRange.step(direction,in:libraryGrid,selected:librarySelection) else{return}
+            librarySelection=next
+        } else {
+            guard let folder=currentFolder,let i=folders.firstIndex(where:{$0.url==folder.url}),
+                  let next=folderRange.step(direction,in:folderFiles,selected:folder.selected) else{return}
+            folders[i].selected=next
+            saveFolders()
+        }
+        registerGridSelection()
+    }
+    func toggleGridPhoto(_ file:URL,range:Bool) {
+        let anchor=range ? folderRange.anchor:nil
+        folderRange = .init(anchor ?? file,through:file,preserving:collection == .all ? librarySelection:currentFolder?.selected ?? [])
+        if collection == .all {
+            if let folderAnchor=anchor {
                 let files=libraryGrid
                 if let start=files.firstIndex(of:folderAnchor),let end=files.firstIndex(of:file) {
                     librarySelection.formUnion(files[min(start,end)...max(start,end)])
                 }
             } else {
-                folderAnchor=file
                 if !librarySelection.insert(file).inserted {librarySelection.remove(file)}
             }
             registerGridSelection()
             return
         }
         guard case .folder(let folder)=collection,let index=folders.firstIndex(where:{$0.url==folder}) else{return}
-        folders[index].toggle(file,in:folderFiles,anchor:range ? folderAnchor:nil)
-        if !range || folderAnchor==nil {folderAnchor=file}
+        folders[index].toggle(file,in:folderFiles,anchor:anchor)
         saveFolders()
         registerGridSelection()
     }
@@ -328,7 +350,7 @@ final class Model: ObservableObject {
 
     func includeGridFiles(_ files:[URL],editFirst:Bool=false) {
         guard gridVisible,let first=files.first else{return}
-        folderAnchor=first
+        folderRange = .init(first,through:files.last,preserving:collection == .all ? librarySelection:currentFolder?.selected ?? [])
         if collection == .all {
             librarySelection.formUnion(files)
         } else if let folder=currentFolder,let index=folders.firstIndex(where:{$0.url==folder.url}) {
@@ -339,7 +361,7 @@ final class Model: ObservableObject {
     }
     func selectGrid(_ all:Bool) {
         if collection == .all {
-            folderAnchor=nil
+            folderRange = .init()
             librarySelection=all ? Set(libraryGrid):[]
             registerGridSelection()
             return
@@ -347,7 +369,7 @@ final class Model: ObservableObject {
         if collection == .camera {cameraSync.selectAll(all);return}
         guard case .folder(let folder)=collection,let index=folders.firstIndex(where:{$0.url==folder}) else{return}
         folders[index].selected=all ? Set(folderFiles):[]
-        folderAnchor=nil
+        folderRange = .init()
         saveFolders()
         registerGridSelection()
     }
@@ -1368,15 +1390,27 @@ final class Model: ObservableObject {
         if gridVisible {selectGrid(true);return}
         if waitingForCamera==nil {filmstrip.selectAll(in:showingEntireLibrary ? nil:collectionIDs)}
     }
-    func switchPhoto(_ direction:Int) {
+    func switchPhoto(_ direction:Int,extending:Bool=false) {
         if !showingEntireLibrary {
             let ids=collectionIDs
             let next=filmstripCenterID.flatMap{ids.firstIndex(of:$0)}.map{$0+direction} ?? 0
-            if ids.indices.contains(next) {openCarouselItem(ids[next])}
+            guard ids.indices.contains(next) else{return}
+            let id=ids[next]
+            if !extending {openCarouselItem(id);return}
+            if collection == .camera,cameraSync.indices[id] != nil {
+                // Keep the current selection until the requested copy is registered.
+                waitingForCamera=id
+                extendingCameraRange=true
+                cameraSync.prioritize(id)
+                markFilmstripPresentation(urgent:true)
+                return
+            }
+            waitingForCamera=nil
+            selectFilmstrip(id,range:true,extending:true)
             return
         }
         if let next=filmstrip.neighbor(from:pendingFilmstripSelection ?? filmstrip.selectedID,direction:direction) {
-            selectFilmstrip(next)
+            selectFilmstrip(next,range:extending,extending:extending)
         }
     }
     func selectFilmstripFromUser(_ id:UUID,selection:FilmstripClickSelection) {
@@ -1395,12 +1429,12 @@ final class Model: ObservableObject {
             selectFilmstrip(target,preserveSelection:true)
         }
     }
-    func selectFilmstrip(_ id:UUID,preserveSelection:Bool=false,range:Bool=false) {
+    func selectFilmstrip(_ id:UUID,preserveSelection:Bool=false,range:Bool=false,extending:Bool=false) {
         flushScrollAdjustment?();finishSliderDraft()
         guard let entry=filmstrip.entry(id:id) else{return}
         if !FileManager.default.fileExists(atPath:entry.source.path) {removeCarouselPhotos([id]);return}
         if !preserveSelection {
-            if range {filmstrip.selectRange(to:id,in:showingEntireLibrary ? nil:collectionIDs)} else {filmstrip.selectOnly(id)}
+            if range {filmstrip.selectRange(to:id,in:showingEntireLibrary ? nil:collectionIDs,extending:extending)} else {filmstrip.selectOnly(id)}
         }
         if id != filmstrip.selectedID || busy || !ready {prepareSwitchPreview(entry)}
         if busy {
@@ -1526,9 +1560,15 @@ final class Model: ObservableObject {
                     if !event.isARepeat {self.duplicateSelectedPhotos()}
                     return nil
                 }
-                if let direction=PhotoNavigationKeys.direction(keyCode:event.keyCode,modifiers:modifiers),self.collection == .camera || !self.filmstrip.entries.isEmpty {
-                    if let responder=NSApp.keyWindow?.firstResponder as? NSTextView,responder.isEditable{return event}
-                    self.switchPhoto(direction)
+                if let direction=PhotoNavigationKeys.direction(keyCode:event.keyCode,modifiers:modifiers),
+                   self.gridVisible || self.collection == .camera || !self.filmstrip.entries.isEmpty {
+                    let responder=NSApp.keyWindow?.firstResponder
+                    if (responder as? NSTextView)?.isEditable==true {return event}
+                    if modifiers == .shift {
+                        guard !self.cropEditing,(responder as? GraphTrackingView)?.hasPointSelection != true else{return event}
+                        if self.gridVisible {self.extendGridSelection(direction)}
+                        else {self.switchPhoto(direction,extending:true)}
+                    } else {self.switchPhoto(direction)}
                     return nil
                 }
                 if (event.keyCode==51 || event.keyCode==117),modifiers.isEmpty || modifiers == .command {
@@ -1969,6 +2009,13 @@ final class Model: ObservableObject {
         guard cropEditing else{return}
         cropEditorToken=UUID();cropEditing=false;cropEditorImage=nil;updateComparison()
         DispatchQueue.main.asyncAfter(deadline:.now()+0.2){[weak self] in self?.scheduleViewport()}
+    }
+    func resetCrop() {
+        cancelCropEditor()
+        guard !advanced.cropSelection.isIdentity || filmstrip.selectedIDs.contains(where:{ id in
+            id != filmstrip.selectedID && filmstrip.entry(id:id)?.state.advanced.cropSelection.isIdentity==false
+        }) else{return}
+        atomicEdit(replaceSelected:true,transformSelected:{$0.resettingCrop()}) {advanced.crop=nil}
     }
     func applyCrop(_ value:CropSettings) {
         guard cropEditing else{return}
@@ -2981,7 +3028,8 @@ final class SliderNavigation:ObservableObject {
                 guard event.modifierFlags.intersection([.command,.control,.option]).isEmpty else{return event}
                 if let responder=NSApp.keyWindow?.firstResponder as? NSTextView,responder.isEditable{return event}
                 if (event.keyCode==123 || event.keyCode==124), let name=self.selected, let entry=self.entries[name] {
-                    let amount=entry.step*(event.modifierFlags.contains(.shift) ? 1:10)
+                    if event.modifierFlags.contains(.shift) {return event}
+                    let amount=entry.step*10
                     self.adjust(name,to:entry.get()+(event.keyCode==124 ? amount:-amount));return nil
                 }
                 if event.keyCode==126 || event.keyCode==125 {
@@ -3765,7 +3813,8 @@ struct ContentView: View {
     var photoTools:some View {
         HStack(spacing:5) {
                 Button {
-                    if m.cropEditing {
+                    if (NSApp.currentEvent?.modifierFlags ?? NSEvent.modifierFlags).contains(.command) {m.resetCrop()}
+                    else if m.cropEditing {
                         if let crop=cropSession.currentCrop {m.applyCrop(crop)}
                     } else if m.beginCropEditor() {
                         sidebarBeforeCrop=(sidebarMode,scopeMode)
@@ -3775,7 +3824,7 @@ struct ContentView: View {
                     photoToolPill("Crop",icon:"crop",selected:m.cropEditing)
                 }.buttonStyle(.plain).focusEffectDisabled().pointingCursor()
                  .disabled(!m.ready || m.exporting)
-                 .help(m.cropEditing ? "Apply crop and straighten":"Crop and straighten image")
+                 .help((m.cropEditing ? "Apply crop and straighten":"Crop and straighten image") + ". ⌘-click to reset crop, straighten and rotation.")
                  .accessibilityAddTraits(m.cropEditing ? .isSelected:[])
                 EyeHoldButton(enabled:m.originalPhoto != nil,onHold:m.setEyeHeld)
                 AuxiliaryMapButton(source:m.auxiliarySourceURL,hdrStrength:$m.controls.hdr)
@@ -4199,6 +4248,26 @@ private struct PreviewScopeModeBadge:View {
     var body:some View {Text(m.previewMode == .original ? "Original":m.previewMode == .encoded ? "File · SDR":"Adjustments · SDR")}
 }
 
+private struct ProcessingStatus:View {
+    let rendering:Bool
+    @State private var delayed=false
+    var body:some View {
+        HStack(spacing:5) {
+            if rendering && delayed {
+                ProgressView().controlSize(.mini).accessibilityLabel("Processing image")
+            }
+            Circle().fill(rendering ? UITheme.color("status.busy"):UITheme.color("status.idle")).frame(width:10,height:10)
+                .accessibilityLabel(rendering ? "Rendering":"Idle")
+        }
+        .task(id:rendering) {
+            delayed=false
+            guard rendering else{return}
+            do {try await Task.sleep(for:.seconds(2))} catch {return}
+            delayed=true
+        }
+    }
+}
+
 private struct PreviewFooterBar:View {
     @ObservedObject var m:Model
     @ObservedObject var draftIndicator:PreviewDraftIndicator
@@ -4253,9 +4322,7 @@ private struct PreviewFooterBar:View {
              .contextMenu {
                  if let url=m.lastOutput {Button("Open Last Export Folder"){NSWorkspace.shared.open(url)}}
              }
-            let rendering=m.busy || m.sizesPending || m.exporting || draftIndicator.active
-            Circle().fill(rendering ? UITheme.color("status.busy"):UITheme.color("status.idle")).frame(width:10,height:10)
-                .accessibilityLabel(rendering ? "Rendering":"Idle")
+            ProcessingStatus(rendering:m.busy || m.sizesPending || m.exporting || draftIndicator.active)
         }
     }
     var previewFileSummary:some View {

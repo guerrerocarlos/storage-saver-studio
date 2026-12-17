@@ -200,6 +200,22 @@ try {
   };
   const dim = async (sel, key) => (await page.locator(sel).boundingBox())[key];
   await idle();
+  const tiles = page.locator("#photos button");
+  const selection = page.locator("#photos button.selected");
+  await tiles.nth(0).click();
+  await page.keyboard.press("Shift+ArrowLeft");
+  assert.equal(await selection.count(), 1);
+  await page.keyboard.press("Shift+ArrowRight");
+  await page.keyboard.press("Shift+ArrowRight");
+  assert.equal(await selection.count(), 3);
+  await page.keyboard.press("Shift+ArrowLeft");
+  assert.equal(await selection.count(), 2);
+  await tiles.nth(4).click({ modifiers: ["Meta"] });
+  assert.equal(await selection.count(), 3);
+  await page.keyboard.press("Shift+ArrowRight");
+  assert.equal(await selection.count(), 4);
+  await tiles.nth(0).click();
+  await idle();
   assert.equal(await dim("aside", "width"), 340);
   await panelButton("Edit").click();
   assert(await page.isHidden("aside"));
@@ -425,14 +441,14 @@ try {
     });
     await setRawExposure(fail ? "-0.9" : "-0.5");
     await page.waitForFunction(() => !!window.releasePreview);
-    await page.waitForTimeout(400);
+    await page.waitForTimeout(1400);
     assert(await page.isHidden("#spinner"));
     await page.waitForSelector("#spinner", { state: "visible" });
-    assert(await page.isHidden("#status"));
-    const stage = await page.locator("#stage").boundingBox(),
+    assert(await page.isVisible("#status.busy"));
+    const dot = await page.locator("#status").boundingBox(),
       spin = await page.locator("#spinner").boundingBox();
-    assert(Math.abs(stage.x + stage.width - spin.x - spin.width - 12) < 2);
-    assert(Math.abs(stage.y + stage.height - spin.y - spin.height - 12) < 2);
+    assert(dot.x > spin.x && dot.x - spin.x - spin.width < 10);
+    assert(Math.abs(dot.y + dot.height / 2 - spin.y - spin.height / 2) < 2);
     if (!fail) await setRawExposure("-0.75");
     await page.evaluate((error) => window.releasePreview(error), fail);
     await idle();
@@ -546,6 +562,12 @@ try {
   await page.click("#crop");
   await page.selectOption("#ratio", "1");
   await page.click("#apply");
+  await idle();
+  await page.click("#crop", { modifiers: ["Meta"] });
+  await idle();
+  assert.equal(await text("dimensions"), "1280 × 1920");
+  await page.keyboard.press("Control+z");
+  await idle();
   const jpeg = await download();
   assert.deepEqual(await dimensions(jpeg.data), [1280, 1280]);
   const copied = exif.load(jpeg.data.toString("binary"));

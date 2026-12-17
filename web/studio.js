@@ -238,14 +238,17 @@ function strip() {
   by("undo").disabled = !undo.length;
   by("redo").disabled = !redo.length;
 }
-let anchor;
+let anchor,
+  rangeBase = new Set();
 function select(p, e = {}) {
   if (!p || crop) return;
-  if (e.shiftKey && photos.includes(anchor)) {
+  const range = e.shiftKey && selected.has(anchor);
+  if (range) {
     const [a, b] = [photos.indexOf(anchor), photos.indexOf(p)].sort(
       (x, y) => x - y,
     );
-    selected = new Set(photos.slice(a, b + 1));
+    if (e.type !== "keydown") rangeBase.clear();
+    selected = new Set([...rangeBase, ...photos.slice(a, b + 1)]);
   } else {
     if (e.metaKey || e.ctrlKey) {
       if (selected.has(p)) {
@@ -254,9 +257,8 @@ function select(p, e = {}) {
         p = selected.has(active) ? active : [...selected].at(-1);
       } else selected.add(p);
     } else selected = new Set([p]);
-    anchor = p;
   }
-  activate(p);
+  activate(p, range);
 }
 function discardReference() {
   referenceWorker?.terminate();
@@ -317,7 +319,11 @@ by("refPicker").onchange = (e) => {
   attach(e.target.files[0]);
   e.target.value = "";
 };
-function activate(p) {
+function activate(p, keepAnchor = false) {
+  if (!keepAnchor) {
+    anchor = p;
+    rangeBase = new Set(selected);
+  }
   if (active !== p) {
     editing = false;
     discardReference();
@@ -1353,7 +1359,7 @@ function panel() {
   area.scrollTop = scroll;
 }
 // A single busy interval spans queued preview upgrades and overlapping
-// exports. Keep the footer space reserved when the viewer indicator takes over.
+// exports. A slow operation adds a spinner next to the red footer dot.
 let spinnerTimer;
 function statusDot() {
   const rendering = busy || saving || !!referenceWorker;
@@ -1362,12 +1368,10 @@ function statusDot() {
     clearTimeout(spinnerTimer);
     spinnerTimer = undefined;
     spinner.hidden = true;
-    by("status").classList.remove("slow");
   } else if (spinnerTimer === undefined) {
     spinnerTimer = setTimeout(() => {
       spinner.hidden = false;
-      by("status").classList.add("slow");
-    }, 1000);
+    }, 2000);
   }
   by("stage").setAttribute("aria-busy", rendering);
   by("status").classList.toggle("busy", rendering);
@@ -1807,7 +1811,16 @@ function cropMode(next, commit = false) {
   draw();
   request();
 }
-by("crop").onclick = () => {
+by("crop").onclick = (e) => {
+  if (active && (e.metaKey || e.ctrlKey)) {
+    const full = identity();
+    const changed = [...selected].some(
+      ({ edit }) => edit.turn || edit.crop.some((v, i) => v !== full[i]),
+    );
+    if (!changed && !crop) return;
+    crop = { crop: full, turn: 0 };
+    return cropMode(null, changed);
+  }
   if (crop) return by("apply").click();
   if (!frame) return;
   eye(false);
@@ -1884,6 +1897,8 @@ for (const [key, action] of [
   ["Space", "Hold for original"],
   ["B", "Compare side by side"],
   ["C", "Crop and rotate"],
+  ["⌘click Crop", "Reset crop and rotation"],
+  ["⇧← / ⇧→", "Extend selection"],
   ["⌘X / F / Esc", "Image only / exit"],
   ["H", "Hold for SDR display"],
   ["⌘0 / ⌘2–8", "Actual size / magnify"],
@@ -1941,6 +1956,11 @@ window.onkeydown = (e) => {
   )
     return;
   if (!cmd && e.target.matches("input") && k.startsWith("arrow")) return;
+  if (!cmd && e.shiftKey && (k === "arrowleft" || k === "arrowright")) {
+    e.preventDefault();
+    select(photos[photos.indexOf(active) + (k === "arrowright" ? 1 : -1)], e);
+    return;
+  }
   if (!cmd && k === "h" && !e.repeat) {
     hHeld = true;
     draw();

@@ -88,7 +88,7 @@
         />
       </div>
       <div class="tools" id="photoTools">
-        <button id="crop" title="Crop and rotate (C)">
+        <button id="crop" title="Crop and rotate (C) · ⌘click to reset">
           <i data-icon="Crop"></i><span>Crop</span>
         </button>
         <button
@@ -159,7 +159,6 @@
             <button id="browse" class="primary">Choose photos</button
             ><button id="demo">Try sample photos</button>
           </div>
-          <div id="spinner" hidden aria-hidden="true"></div>
           <div id="toast" role="status" hidden></div>
         </div>
         <div id="bar">
@@ -174,6 +173,7 @@
           <div class="right">
             <button id="encoded" title="Preview the compressed file">
               <span id="format"></span><strong id="estimate"></strong></button
+            ><i id="spinner" hidden aria-hidden="true"></i
             ><i id="status" role="status" aria-label="Idle"></i>
           </div>
         </div>
