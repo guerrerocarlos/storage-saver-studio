@@ -89,6 +89,7 @@ final class CameraBrowser: NSObject, ObservableObject, ICDeviceBrowserDelegate, 
     @Published private(set) var photos: [CameraPhoto] = []
     @Published private(set) var status = "Looking for a USB camera…"
     var onCatalog: ((ICCameraDevice, [CameraPhoto]) -> Void)?
+    var onThumbnail: ((ICCameraDevice, ICCameraItem, CGImage?) -> Void)?
     var onDisconnect: (() -> Void)?
     var onConnect: ((ICCameraDevice) -> Void)?
     private var presented = false
@@ -205,7 +206,10 @@ final class CameraBrowser: NSObject, ObservableObject, ICDeviceBrowserDelegate, 
     func cameraDevice(_ camera: ICCameraDevice, didAdd items: [ICCameraItem]) { refresh(camera) }
     func cameraDevice(_ camera: ICCameraDevice, didRemove items: [ICCameraItem]) { refresh(camera) }
     func cameraDevice(_ camera: ICCameraDevice, didRenameItems items: [ICCameraItem]) { refresh(camera) }
-    func cameraDevice(_ camera: ICCameraDevice, didReceiveThumbnail thumbnail: CGImage?, for item: ICCameraItem, error: Error?) {}
+    func cameraDevice(_ camera: ICCameraDevice, didReceiveThumbnail thumbnail: CGImage?, for item: ICCameraItem, error: Error?) {
+        guard error == nil, let thumbnail else { return }
+        onThumbnail?(camera, item, thumbnail)
+    }
     func cameraDevice(_ camera: ICCameraDevice, didReceiveMetadata metadata: [AnyHashable: Any]?, for item: ICCameraItem, error: Error?) {}
     func cameraDeviceDidChangeCapability(_ camera: ICCameraDevice) {}
     func cameraDevice(_ camera: ICCameraDevice, didReceivePTPEvent eventData: Data) {}

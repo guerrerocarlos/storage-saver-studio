@@ -43,12 +43,16 @@ actor DevicePreviews {
             ?? file.flatMap { CGImageSourceCreateWithURL($0 as CFURL, nil) }
         let options: [CFString: Any] = [kCGImageSourceCreateThumbnailFromImageIfAbsent: true,
             kCGImageSourceCreateThumbnailWithTransform: true, kCGImageSourceThumbnailMaxPixelSize: 512]
-        guard let source, let bitmap = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary),
-              let bytes = NSBitmapImageRep(cgImage: bitmap).representation(using: .jpeg,
+        guard let source, let bitmap = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else { return nil }
+        return try store(id, image: bitmap)
+    }
+
+    func store(_ id: UUID, image: CGImage) throws -> NSImage? {
+        guard let bytes = NSBitmapImageRep(cgImage: image).representation(using: .jpeg,
                   properties: [.compressionFactor: 0.87]) else { return nil }
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         try bytes.write(to: root.appendingPathComponent(id.uuidString + ".jpg"), options: .atomic)
-        return NSImage(cgImage: bitmap, size: .zero)
+        return NSImage(cgImage: image, size: .zero)
     }
 }
 
@@ -114,6 +118,21 @@ final class CameraSync: ObservableObject {
 
     func discover() {
         browser.onCatalog = { [weak self] camera, photos in self?.catalog(camera, photos) }
+        browser.onThumbnail = { [weak self] camera, item, image in
+            guard let self, camera === self.camera, let image,
+                  let id = self.live.first(where: { $0.value.file === item })?.key else { return }
+            let token = self.generation
+            Task { @MainActor in
+                guard token == self.generation, self.indices[id] != nil, self.thumbnail(id) == nil else { return }
+                do {
+                    guard let cached = try await self.previews.store(id, image: image), token == self.generation else { return }
+                    self.thumbnails.setObject(cached, forKey: id as NSUUID)
+                    if self.thumbnailRequests.inCarousel(id) { self.carouselPreviews[id] = cached }
+                    self.thumbnailReady.send(id)
+                    if self.selected.contains(id) || self.thumbnailRequests.inCarousel(id) { self.thumbnailChanged?(id) }
+                } catch { self.notice?("Cannot cache device preview. " + error.localizedDescription) }
+            }
+        }
         browser.onDisconnect = { [weak self] in
             guard let self, self.camera != nil else { return }
             self.endSession()
@@ -559,6 +578,9 @@ final class CameraSync: ObservableObject {
                     do {
                         if let source { image = try await previews.store(id, data: nil, file: source) }
                         if image == nil, token == generation, let photo = live[id] {
+                            // Some cameras return no data through the block API
+                            // and deliver their preview through the device delegate.
+                            photo.file.requestThumbnail()
                             if let data = try? await photo.file.requestThumbnailData(options: nil), token == generation {
                                 image = try await previews.store(id, data: data, file: nil)
                             }
