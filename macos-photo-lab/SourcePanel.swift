@@ -39,11 +39,13 @@ struct SourcePanel: View {
             .foregroundStyle(UITheme.color("text.secondary")).padding(.leading, 9).padding(.top, 12)
     }
 
-    private func row(_ title: String, icon: String, selected: Bool, action: @escaping () -> Void) -> some View {
+    private func row(_ title: String, icon: String, selected: Bool, offline: Bool = false,
+                     action: @escaping () -> Void) -> some View {
         Button(action: action) {
             HStack(spacing: 8) {
                 Image(systemName: icon).frame(width: 17)
                 Text(title).lineLimit(1).truncationMode(.middle)
+                if offline { Text("Offline").font(.caption).foregroundStyle(.secondary).fixedSize() }
                 Spacer(minLength: 0)
             }
             .padding(.horizontal, 9).frame(height: 30)
@@ -134,15 +136,12 @@ struct SourcePanel: View {
 
     @ViewBuilder private func cameraRow(id: String, name: String, connected: Bool) -> some View {
         row(name, icon: "camera",
-            selected: model.collection == .camera && sync.activeID == id) {
+            selected: model.collection == .camera && sync.activeID == id, offline: !connected) {
             model.openCamera(id)
         }.disabled(!sync.ready)
         .help(connected ? "Browse photos and import only selected originals" : "Offline · Browse cached previews and local copies")
         .contextMenu {
             removeButton(name) { await sync.removeDevices([id]) }
-        }
-        if !connected {
-            Text("Offline").font(.caption).foregroundStyle(.secondary).padding(.leading, 34)
         }
         if sync.activeID == id { importStatus }
     }
@@ -423,6 +422,8 @@ private struct SourcePhotoGrid<Item, ID: Hashable & Sendable, Tile: View>: View 
     let items: [Item]
     let id: KeyPath<Item, ID>
     @Binding var zoom: FolderGridZoom
+    let history: GridScrollHistory
+    let source: GridScrollHistory.Source
     var visibilityChanged: (([ID]) -> Void)? = nil
     var firstPhoto = 0
     let selected: (Item) -> Bool
@@ -431,7 +432,8 @@ private struct SourcePhotoGrid<Item, ID: Hashable & Sendable, Tile: View>: View 
     let include: ([Item]) -> Void
     @ViewBuilder let tile: (Item, Bool, @escaping () -> Void) -> Tile
     @GestureState private var pinch: CGFloat = 1
-    @State private var scrollAnchor: ID?
+    @State private var position = ScrollPosition(idType: ID.self)
+    @State private var restored = false
     @State private var preview: ClosedRange<Int>?
 
     private func pointer(_ frames: [Int: CGRect]) -> some View {
@@ -450,7 +452,7 @@ private struct SourcePhotoGrid<Item, ID: Hashable & Sendable, Tile: View>: View 
 
     var body: some View {
         GeometryReader { viewport in
-            let inset: CGFloat = 14
+            let inset = FolderGridZoom.inset
             let layout = zoom.layout(available: viewport.size.width - 2 * inset, pinch: pinch)
             let column = GridItem(.fixed(layout.width), spacing: FolderGridZoom.spacing)
             let cells = items.indices.lazy.map { GridElement(id: items[$0][keyPath: id], index: $0, item: items[$0]) }
@@ -473,7 +475,29 @@ private struct SourcePhotoGrid<Item, ID: Hashable & Sendable, Tile: View>: View 
                 }
                 .padding(inset)
             }
-            .scrollPosition(id: $scrollAnchor, anchor: .center)
+            .scrollPosition($position, anchor: .center)
+            .onScrollGeometryChange(for: GridScrollHistory.Viewport?.self) { geometry in
+                GridScrollHistory.Viewport(offset: geometry.contentOffset.y, contentHeight: geometry.contentSize.height,
+                                           height: geometry.containerSize.height, count: items.count,
+                                           columns: layout.columns, tileWidth: layout.width)
+            } action: { _, view in
+                // Folder scans can briefly leave the grid empty. Never let
+                // that initial layout replace the position we came back for.
+                guard let view else { restored = false; return }
+                if !restored {
+                    restored = true
+                    if let y = history.restoredOffset(source, in: view, items: items, id: id) {
+                        // Wait for the padded lazy grid to finish layout.
+                        // Scrolling in this callback adds its top inset twice.
+                        DispatchQueue.main.async {
+                            if y == view.limit && y > 0 { position.scrollTo(edge: .bottom) }
+                            else { position.scrollTo(y: y) }
+                        }
+                        return
+                    }
+                }
+                history.remember(source, in: view, items: items, id: id)
+            }
             .onScrollTargetVisibilityChange(idType: ID.self, threshold: 0.01) { ids in
                 visibilityChanged?(ids)
             }
@@ -519,7 +543,8 @@ struct SourceBrowserView: View {
         let files = model.libraryGrid
         return VStack(alignment: .leading, spacing: 0) {
             header("All Photos", count: model.librarySelection.count, total: files.count, folder: nil, importing: false)
-            SourcePhotoGrid(items: model.folders.map(\.url) + files, id: \.self, zoom: $model.gridZoom,
+            SourcePhotoGrid(items: model.scanningFolder ? [] : model.folders.map(\.url) + files,
+                            id: \.self, zoom: $model.gridZoom, history: model.gridScroll, source: .all,
                             firstPhoto: model.folders.count, selected: model.librarySelection.contains,
                             toggle: model.toggleGridPhoto, edit: model.editGridFile, include: { model.includeGridFiles($0) }) { url, selected, toggle in
                 if model.folders.contains(where: { $0.url == url }) {
@@ -552,6 +577,7 @@ struct SourceBrowserView: View {
                     header(folder.url.lastPathComponent, count: count, total: model.folderFiles.count,
                            folder: folder.url, importing: false)
                     SourcePhotoGrid(items: model.folderFiles, id: \.self, zoom: $model.gridZoom,
+                                    history: model.gridScroll, source: .folder(folder.url),
                                     selected: folder.selected.contains, toggle: model.toggleGridPhoto,
                                     edit: model.editGridFile, include: { model.includeGridFiles($0) }) { file, selected, toggle in
                         PhotoGridTile(name: file.lastPathComponent, file: file, selected: selected, toggle: toggle)
@@ -572,6 +598,7 @@ struct SourceBrowserView: View {
                     header(device.name, count: device.selected.count, total: device.slots.count,
                            folder: device.folder, importing: true)
                     SourcePhotoGrid(items: device.slots, id: \.id, zoom: $model.gridZoom,
+                                    history: model.gridScroll, source: .device(device.id),
                                     visibilityChanged: sync.requestGridThumbnails,
                                     selected: { device.selected.contains($0.id) },
                                     toggle: { slot, shift in

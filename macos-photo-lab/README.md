@@ -74,7 +74,11 @@ separate selections. Existing local copies stay on disk in either mode.
 Selecting a folder shows a grid of the supported photos directly inside it.
 Use **⌘+** (or **⌘=**) and **⌘−**, or pinch on the trackpad, to resize
 the grid thumbnails. Grid zoom is shared across folders and cameras for the session
-and is independent of photo preview zoom.
+and is independent of photo preview zoom. During the session, **All Photos**,
+each folder and each device remember their own vertical scroll position.
+When you return from editing, Studio restores the partial row you were viewing.
+If the grid layout or file order has changed, it tries to keep the same photo
+near the top.
 In any photo grid, click a tile to add or remove it, Shift-click to include
 a range, or use **Select All** (⌘A) and **Clear**. Drag from one photo to
 another to add the entire range in grid order, including both endpoints.
@@ -95,7 +99,8 @@ Allow removable volume access if macOS asks. If the camera stays missing, check
 then reopen the importer. The camera does not need to appear in Finder.
 Studio uses macOS ImageCaptureCore directly. You can leave Image Capture closed.
 
-Each camera has its own entry under **Devices**, even when disconnected.
+Each camera has its own entry under **Devices**, with **Offline** beside
+its name when disconnected.
 Click it to open the grid. Studio caches previews for the entire card in
 `~/Library/Application Support/Storage Saver Studio/Device Previews`.
 Leave the device attached while **Caching previews…** is visible.
@@ -283,7 +288,7 @@ The native close, minimize and zoom/full-screen buttons share the top toolbar, w
    two exports at a time. Each worker receives a share of the background CPU
    budget, reserving headroom for live editing. Paired file publication is serialized.
    **⌘⇧S** (Save As) chooses a folder again and saves the selected photos.
-   The Save dropdown includes **Set Save Path** (choose the session destination without writing anything), **Save All** (save every carousel photo without changing selection), **Save All (P)icked ♥** (save every heart-marked photo without changing selection), and **Save As**. The picked-only option is also in the File menu. Save
+   The Save dropdown includes **Set Save Path** (choose the session destination without writing anything), **Save All** (every carousel photo), **Save all except rejected (X)** (picked and unmarked photos), **Save All (P)icked ♥** (heart-marked photos), and **Save As**. The batch options use the current carousel and leave your selection unchanged. They are also available in the File menu. Save
    writes the image directly into the selected folder and its settings into
    a shared hidden `.sss/` subfolder, created automatically: for a source
    `IMG_1234.CR3`, the selected image is `IMG_1234.jpg` or `IMG_1234.avif`,

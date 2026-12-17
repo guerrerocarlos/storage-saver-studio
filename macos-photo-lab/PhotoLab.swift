@@ -63,6 +63,7 @@ final class Model: ObservableObject {
     @Published private(set) var folderFiles:[URL]=[]
     @Published private(set) var gridVisible=false
     @Published var gridZoom=FolderGridZoom()
+    let gridScroll=GridScrollHistory()
     var canStepZoom:Bool {gridVisible || (photo != nil && !cropEditing)}
     func stepZoom(inward:Bool) {
         if gridVisible {gridZoom.step(inward:inward)}
@@ -2733,10 +2734,9 @@ final class Model: ObservableObject {
         exportSession.chooseDestination(url)
         return true
     }
-    var canExportPicked:Bool {
-        guard ready && !exporting && !cropEditing else{return false}
-        if showingEntireLibrary {return filmstrip.entries.contains{$0.disposition == .picked}}
-        return collectionIDs.contains {filmstrip.entry(id:$0)?.disposition == .picked}
+    var batchExportScopes:Set<FilmstripExportScope> {
+        guard ready && !exporting && !cropEditing else{return []}
+        return filmstrip.batchExportScopes(in:showingEntireLibrary ? nil:collectionIDs)
     }
     func export(chooseDestination:Bool=false,scope:FilmstripExportScope = .selection) {
         flushScrollAdjustment?();finishSliderDraft()
@@ -3824,12 +3824,15 @@ struct ContentView: View {
                     .frame(width:1,height:16)
                     .allowsHitTesting(false)
                 Menu {
+                    let scopes=m.batchExportScopes
                     Button("Set Save Path…"){m.setSavePath()}
                     Divider()
                     Button("Save All"){m.export(scope:.all)}
-                        .disabled(!m.ready || m.cropEditing || m.filmstrip.entries.isEmpty)
+                        .disabled(!scopes.contains(.all))
+                    Button("Save all except rejected (X)"){m.export(scope:.excludingRejected)}
+                        .disabled(!scopes.contains(.excludingRejected))
                     Button("Save All (P)icked ♥"){m.export(scope:.picked)}
-                        .disabled(!m.canExportPicked)
+                        .disabled(!scopes.contains(.picked))
                     Button("Save As…"){m.export(chooseDestination:true)}
                         .disabled(!m.ready || m.cropEditing)
                 } label:{
@@ -4733,6 +4736,7 @@ struct StorageSaverStudioCommands:Commands {
                 .disabled(clipboardModel.exporting || clipboardModel.cropEditing || clipboardModel.showingCameraImport)
         }
         CommandGroup(replacing:.saveItem) {
+            let scopes=model?.batchExportScopes ?? []
             Button("Save") {model?.export()}
                 .keyboardShortcut("s",modifiers:.command)
                 .disabled(model?.ready != true || model?.exporting == true || model?.cropEditing == true)
@@ -4740,9 +4744,11 @@ struct StorageSaverStudioCommands:Commands {
                 .keyboardShortcut("s",modifiers:[.command,.shift])
                 .disabled(model?.ready != true || model?.exporting == true || model?.cropEditing == true)
             Button("Save All") {model?.export(scope:.all)}
-                .disabled(model?.ready != true || model?.exporting == true || model?.cropEditing == true || model?.filmstrip.entries.isEmpty != false)
+                .disabled(!scopes.contains(.all))
+            Button("Save all except rejected (X)") {model?.export(scope:.excludingRejected)}
+                .disabled(!scopes.contains(.excludingRejected))
             Button("Save All (P)icked ♥") {model?.export(scope:.picked)}
-                .disabled(model?.canExportPicked != true)
+                .disabled(!scopes.contains(.picked))
             Button("Set Save Path…") {model?.setSavePath()}
                 .disabled(model == nil || model?.exporting == true)
             Button("Save Folder Defaults…") {model?.saveFolderDefaults()}

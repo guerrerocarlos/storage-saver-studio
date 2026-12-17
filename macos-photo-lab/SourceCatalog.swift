@@ -8,6 +8,7 @@ enum PhotoCollection: Equatable {
 /// so intermediate pinch frames do not compound or invalidate the editor.
 struct FolderGridZoom {
     static let spacing: CGFloat = 12
+    static let inset: CGFloat = 14
     private(set) var scale: CGFloat = 1
 
     func scaled(by factor: CGFloat) -> CGFloat {
@@ -28,6 +29,61 @@ struct FolderGridZoom {
         let width = min(space, normal * scaled(by: pinch))
         let columns = max(1, Int(((space + Self.spacing) / (width + Self.spacing)).nextUp))
         return (columns, width)
+    }
+}
+
+/// Per-window scroll history. Recording a scroll must not republish the editor.
+final class GridScrollHistory {
+    enum Source: Hashable { case all, folder(URL), device(String) }
+    private struct Location {
+        let item: AnyHashable
+        let index: Int
+        let view: Viewport
+    }
+    private var locations: [Source: Location] = [:]
+
+    /// All tiles share a height. Measure the actual row stride so changing
+    /// zoom, window width or the number of columns preserves partial rows.
+    struct Viewport: Equatable {
+        let offset: CGFloat
+        let limit: CGFloat
+        let stride: CGFloat
+        let columns: Int
+        let tileWidth: CGFloat
+
+        init?(offset: CGFloat, contentHeight: CGFloat, height: CGFloat, count: Int, columns: Int, tileWidth: CGFloat) {
+            guard count > 0, columns > 0, height > 0, contentHeight > 2 * FolderGridZoom.inset else { return nil }
+            self.columns = columns
+            self.tileWidth = tileWidth
+            let rows = (count + columns - 1) / columns
+            stride = (contentHeight - 2 * FolderGridZoom.inset + FolderGridZoom.spacing) / CGFloat(rows)
+            limit = max(0, contentHeight - height)
+            self.offset = min(limit, max(0, offset))
+        }
+    }
+
+    func remember<Item, ID: Hashable>(_ source: Source, in view: Viewport, items: [Item], id: KeyPath<Item, ID>) {
+        guard view.offset > 0 else { locations[source] = nil; return }
+        let row = view.offset / view.stride
+        let index = Int(row) * view.columns
+        guard items.indices.contains(index) else { return }
+        locations[source] = Location(item: items[index][keyPath: id], index: index, view: view)
+    }
+
+    func restoredOffset<Item, ID: Hashable>(_ source: Source, in view: Viewport, items: [Item],
+                                            id: KeyPath<Item, ID>) -> CGFloat? {
+        guard let saved = locations[source], let item = saved.item.base as? ID else { return nil }
+        let unchanged = items.indices.contains(saved.index) && items[saved.index][keyPath: id] == item
+        // LazyVGrid can revise its estimated height by one spacing interval
+        // near the last row. Keep the exact offset until the layout changes.
+        let previous = saved.view
+        let offset = min(view.limit, previous.offset)
+        if unchanged, previous.columns == view.columns, previous.tileWidth == view.tileWidth { return offset }
+        let index = unchanged ? saved.index : items.firstIndex { $0[keyPath: id] == item }
+        guard let index else { return offset }
+        let fraction = (previous.offset / previous.stride).truncatingRemainder(dividingBy: 1)
+        let row = CGFloat(index / view.columns) + fraction
+        return min(view.limit, row * view.stride)
     }
 }
 

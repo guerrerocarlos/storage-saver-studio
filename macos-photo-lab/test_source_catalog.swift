@@ -46,6 +46,30 @@ import Foundation
         precondition(zoom.scale == 0.5 && zoom.layout(available: 1200).columns > normal.columns)
         print("Grid zoom steps, live pinch, committed scale and size limits verified")
 
+        let history = GridScrollHistory()
+        let photos = (0..<100).map { _ in UUID() }
+        let camera = GridScrollHistory.Source.device("test")
+        let directory = GridScrollHistory.Source.folder(URL(fileURLWithPath: "/example"))
+        typealias Viewport = GridScrollHistory.Viewport
+        // 20 rows at 100 points each, plus outer padding minus final spacing.
+        let scrolled = Viewport(offset: 725, contentHeight: 2016, height: 500, count: 100, columns: 5, tileWidth: 120)!
+        history.remember(camera, in: scrolled, items: photos, id: \.self)
+        precondition(Viewport(offset: 0, contentHeight: 28, height: 500, count: 0, columns: 5, tileWidth: 120) == nil)
+        precondition(history.restoredOffset(.all, in: scrolled, items: photos, id: \.self) == nil)
+        precondition(history.restoredOffset(directory, in: scrolled, items: photos, id: \.self) == nil)
+        precondition(history.restoredOffset(camera, in: scrolled, items: photos, id: \.self) == 725)
+        let revised = Viewport(offset: 0, contentHeight: 2028, height: 500, count: 100, columns: 5, tileWidth: 120)!
+        precondition(history.restoredOffset(camera, in: revised, items: photos, id: \.self) == 725)
+        let zoomedGrid = Viewport(offset: 0, contentHeight: 3016, height: 500, count: 100, columns: 4, tileWidth: 150)!
+        precondition(history.restoredOffset(camera, in: zoomedGrid, items: photos, id: \.self) == 990)
+        let shifted = Array(photos.suffix(5) + photos.dropLast(5))
+        precondition(history.restoredOffset(camera, in: scrolled, items: shifted, id: \.self) == 825)
+        let shorter = Viewport(offset: 0, contentHeight: 1016, height: 500, count: 50, columns: 5, tileWidth: 120)!
+        precondition(history.restoredOffset(camera, in: shorter, items: Array(photos.suffix(50)), id: \.self) == 516)
+        history.remember(camera, in: shorter, items: Array(photos.suffix(50)), id: \.self)
+        precondition(history.restoredOffset(camera, in: scrolled, items: photos, id: \.self) == nil)
+        print("Independent grid offsets, partial rows, zoom, reordering, shorter grids and returning to top verified")
+
         var order = CameraCopyOrder([0, 1, 3, 4, 7])
         precondition(order.next() == 0)
         order.prioritize(4)

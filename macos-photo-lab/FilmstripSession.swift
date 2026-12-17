@@ -76,7 +76,16 @@ struct PhotoReference:Codable,Equatable {
 
 /// RAW queue; each source retains its own editable state and session history.
 enum FilmstripExportScope {
-    case selection, all, picked
+    case selection, all, picked, excludingRejected
+
+    func includes(_ disposition:PhotoDisposition,selected:Bool)->Bool {
+        switch self {
+        case .selection:return selected
+        case .all:return true
+        case .picked:return disposition == .picked
+        case .excludingRejected:return disposition != .rejected
+        }
+    }
 }
 
 struct FilmstripSession<State:Equatable> {
@@ -373,16 +382,21 @@ struct FilmstripSession<State:Equatable> {
         }
         return changed
     }
+    /// Resolve the current carousel once for the whole Save menu. Pending
+    /// camera slots have no library entry yet and cannot be exported.
+    func batchExportScopes(in order:[UUID]?=nil)->Set<FilmstripExportScope> {
+        let local=order?.compactMap {indices[$0]}
+        let count=local?.count ?? entries.count
+        let marks=(0..<count).lazy.map { entries[local?[$0] ?? $0].disposition }
+        return Set([FilmstripExportScope.all,.excludingRejected,.picked].filter { scope in
+            marks.contains { scope.includes($0,selected:false) }
+        })
+    }
+
     /// Active edits are current; previously opened photos retain their own
     /// state. Unopened photos use the latest active adjustments.
     func exportItems(activeState:State,scope:FilmstripExportScope = .selection)->[(entry:Entry,state:State)] {
-        entries.filter { entry in
-            switch scope {
-            case .selection: return selectedIDs.contains(entry.id)
-            case .all: return true
-            case .picked: return entry.disposition == .picked
-            }
-        }.map {
+        entries.filter { scope.includes($0.disposition,selected:selectedIDs.contains($0.id)) }.map {
             ($0, effectiveState($0,active:activeState))
         }
     }
