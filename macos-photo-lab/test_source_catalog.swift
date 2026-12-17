@@ -17,6 +17,17 @@ import Foundation
         precondition(thumbnails.next() == a && thumbnails.isEmpty)
         print("Shared carousel and grid thumbnail requests verified")
 
+        var drag = PhotoGridDrag(start: 7)
+        precondition(drag.range == 7...7)
+        drag.move(to: 14)
+        precondition(drag.range == 7...14)
+        drag.move(to: 10)
+        precondition(drag.range == 7...10)
+        drag.move(to: 2)
+        precondition(drag.range == 2...7)
+        precondition(Set([0, 4, 19]).union(drag.range) == [0, 2, 3, 4, 5, 6, 7, 19])
+        print("Inclusive forward, shortened, reversed and additive grid ranges verified")
+
         var zoom = FolderGridZoom()
         let normal = zoom.layout(available: 1200)
         precondition(normal.columns == 7)

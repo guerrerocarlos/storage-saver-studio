@@ -78,8 +78,10 @@ import AppKit
         try await wait { ids.allSatisfy { sync.thumbnail($0) != nil } }
         precondition(!sync.pending && !fm.fileExists(atPath: destination.path))
         sync.pause()
-        sync.toggle(ids[0], range: false)
-        sync.toggle(ids[1], range: false)
+        precondition(sync.include([ids[1], ids[0]]))
+        precondition(sync.selected == Set(ids.prefix(2)))
+        precondition(sync.include([ids[0]]))
+        precondition(sync.selected == Set(ids.prefix(2)))
         sync.toggle(ids[1], range: false)
         sync.resume()
         try await wait { !sync.pending && sync.slots[0].local != nil }
@@ -98,7 +100,7 @@ import AppKit
         precondition(reopened.available.isEmpty && reopened.slots.map(\.id) == ids)
         reopened.requestGridThumbnails(ids)
         try await wait { ids.allSatisfy { reopened.thumbnail($0) != nil } }
-        reopened.toggle(ids[1], range: false)
+        precondition(!reopened.include([ids[1]]))
         precondition(prompt == "card" && reopened.selected.isEmpty && !reopened.pending)
         reopened.toggle(ids[0], range: false)
         precondition(reopened.selected == [ids[0]] && !reopened.pending)

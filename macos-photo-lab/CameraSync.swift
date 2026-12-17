@@ -267,6 +267,19 @@ final class CameraSync: ObservableObject {
         registerSelection()
     }
 
+    @discardableResult
+    func include(_ ids: [UUID]) -> Bool {
+        guard let key = activeID, var device = active, let first = ids.first else { return false }
+        anchor = first
+        let allowed = device.choose(ids, available: available)
+        if !allowed { reconnect?(device.name) }
+        if device.selected != selected {
+            catalogs[key] = device
+            selectionChanged()
+        }
+        return allowed
+    }
+
     func toggle(_ id: UUID, range: Bool) {
         guard let key = activeID, let index = indices[id], var device = active else { return }
         var allowed = true

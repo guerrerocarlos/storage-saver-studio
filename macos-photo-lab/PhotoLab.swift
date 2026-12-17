@@ -73,6 +73,8 @@ final class Model: ObservableObject {
     @Published private(set) var waitingForCamera:UUID?
     @Published var reconnectDevice:String?
     @Published private(set) var allFolderFiles:[[URL]]=[]
+    @Published private(set) var librarySelection=Set<URL>()
+    private var showingEntireLibrary:Bool { collection == .all && librarySelection.isEmpty }
     var libraryGrid:[URL] {
         LibraryGrid.files(folders:allFolderFiles,imported:cameraSync.imported,library:filmstrip.entries.map(\.source))
     }
@@ -99,7 +101,7 @@ final class Model: ObservableObject {
     // Keep editable entries in one library. A source supplies the visible order
     // for rendering, keyboard navigation, range selection and batch exports.
     var collectionIDs:[UUID] {
-        if collection == .all {return filmstrip.entries.map(\.id)}
+        if showingEntireLibrary {return filmstrip.entries.map(\.id)}
         let grouped=Dictionary(grouping:filmstrip.entries,by: \.source)
         if collection == .camera {
             var seen=Set<URL>()
@@ -109,8 +111,9 @@ final class Model: ObservableObject {
                 return grouped[url]?.map(\.id) ?? []
             }
         }
-        let chosen=currentFolder?.selected ?? []
-        return folderFiles.filter{chosen.contains($0)}.flatMap{grouped[$0]?.map(\.id) ?? []}
+        let chosen=collection == .all ? librarySelection : currentFolder?.selected ?? []
+        let files=collection == .all ? libraryGrid : folderFiles
+        return files.filter{chosen.contains($0)}.flatMap{grouped[$0]?.map(\.id) ?? []}
     }
     private func sourcePresentation(_ id:UUID)->FilmstripPresentationItem? {
         if let entry=filmstrip.entry(id:id) {return filmstripPresentationItem(entry)}
@@ -172,6 +175,7 @@ final class Model: ObservableObject {
         scanGeneration=UUID()
         folderAnchor=nil;folderMessage=nil;scanningFolder=false
         gridVisible=true
+        librarySelection=[]
         collection=next
         markFilmstripPresentation(urgent:true)
         if case .folder(let folder)=next {
@@ -186,7 +190,7 @@ final class Model: ObservableObject {
                     switch result {
                     case .success(let files):
                         self.folderFiles=files
-                        self.registerFolderSelection()
+                        self.registerGridSelection()
                     case .failure(let error):self.folderMessage=error.localizedDescription
                     }
                 }
@@ -209,15 +213,9 @@ final class Model: ObservableObject {
         }
     }
 
-    func openLibraryFile(_ url:URL) {
-        let token=UUID()
-        scanGeneration=token
-        scanningFolder=false
-        Task { @MainActor in
-            await registerOriginals([url])
-            guard scanGeneration==token,gridVisible,collection == .all,let id=filmstrip.originalID(for:url) else{return}
-            openCarouselItem(id)
-        }
+    func editDeviceFile(_ id:UUID) {
+        guard gridVisible,collection == .camera,cameraSync.include([id]) else{return}
+        openCarouselItem(id)
     }
 
     func setImportSelected(_ enabled:Bool,for url:URL) {
@@ -299,27 +297,71 @@ final class Model: ObservableObject {
         saveFolders()
     }
     func toggleGridPhoto(_ file:URL,range:Bool) {
+        if collection == .all {
+            if range,let folderAnchor {
+                let files=libraryGrid
+                if let start=files.firstIndex(of:folderAnchor),let end=files.firstIndex(of:file) {
+                    librarySelection.formUnion(files[min(start,end)...max(start,end)])
+                }
+            } else {
+                folderAnchor=file
+                if !librarySelection.insert(file).inserted {librarySelection.remove(file)}
+            }
+            registerGridSelection()
+            return
+        }
         guard case .folder(let folder)=collection,let index=folders.firstIndex(where:{$0.url==folder}) else{return}
         folders[index].toggle(file,in:folderFiles,anchor:range ? folderAnchor:nil)
         if !range || folderAnchor==nil {folderAnchor=file}
         saveFolders()
-        registerFolderSelection()
+        registerGridSelection()
+    }
+    func editGridFile(_ url:URL) {
+        includeGridFiles([url],editFirst:true)
+    }
+
+    func includeGridFiles(_ files:[URL],editFirst:Bool=false) {
+        guard gridVisible,let first=files.first else{return}
+        folderAnchor=first
+        if collection == .all {
+            librarySelection.formUnion(files)
+        } else if let folder=currentFolder,let index=folders.firstIndex(where:{$0.url==folder.url}) {
+            folders[index].selected.formUnion(files)
+            saveFolders()
+        } else {return}
+        registerGridSelection(editing:editFirst ? first:nil)
     }
     func selectGrid(_ all:Bool) {
+        if collection == .all {
+            folderAnchor=nil
+            librarySelection=all ? Set(libraryGrid):[]
+            registerGridSelection()
+            return
+        }
         if collection == .camera {cameraSync.selectAll(all);return}
         guard case .folder(let folder)=collection,let index=folders.firstIndex(where:{$0.url==folder}) else{return}
         folders[index].selected=all ? Set(folderFiles):[]
         folderAnchor=nil
         saveFolders()
-        registerFolderSelection()
+        registerGridSelection()
     }
-    private func registerFolderSelection() {
+    private func registerGridSelection(editing:URL?=nil) {
         markFilmstripPresentation(urgent:true)
         folderRegistration?.cancel()
-        let selected=currentFolder?.selected ?? []
-        let needed=folderFiles.filter{selected.contains($0) && filmstrip.originalID(for:$0)==nil}
-        guard !needed.isEmpty else{return}
+        let selected=collection == .all ? librarySelection : currentFolder?.selected ?? []
+        let files=collection == .all ? libraryGrid : folderFiles
+        let needed=files.filter{$0 != editing && selected.contains($0) && filmstrip.originalID(for:$0)==nil}
+        guard editing != nil || !needed.isEmpty else{return}
+        let source=scanGeneration
         folderRegistration=Task { @MainActor in
+            // Open the double-clicked photo first, even in a large pending range.
+            if let editing {
+                await registerOriginals([editing])
+                guard !Task.isCancelled else{return}
+                if scanGeneration==source,gridVisible,let id=filmstrip.originalID(for:editing) {
+                    openCarouselItem(id)
+                }
+            }
             for start in stride(from:0,to:needed.count,by:12) {
                 guard !Task.isCancelled else{return}
                 await registerOriginals(Array(needed[start..<min(needed.count,start+12)]))
@@ -555,7 +597,7 @@ final class Model: ObservableObject {
         filmstripPresentationDirty=false;filmstripPresentationUrgent=false
         // Snapshot only upon mutation, never as part of ContentView.body or
         // scrolling. The view owns immutable NSImages until the next publish.
-        let items=collection == .all ? filmstrip.entries.map(filmstripPresentationItem):collectionIDs.compactMap(sourcePresentation)
+        let items=showingEntireLibrary ? filmstrip.entries.map(filmstripPresentationItem):collectionIDs.compactMap(sourcePresentation)
         filmstripPresentation.publish(items,active:filmstripCenterID)
     }
     private struct StaticCarouselJob {
@@ -1025,8 +1067,8 @@ final class Model: ObservableObject {
             DispatchQueue.main.asyncAfter(deadline:.now()+0.2) {self.applyReopenedExports(items,hdrSources:hdrSources,folderDefaults:folderDefaults,completion:completion)}
             return
         }
-        if collection != .all || gridVisible {
-            scanGeneration=UUID();gridVisible=false;collection = .all;waitingForCamera=nil
+        if !showingEntireLibrary || gridVisible {
+            scanGeneration=UUID();gridVisible=false;collection = .all;librarySelection=[];waitingForCamera=nil
         }
         let result=filmstrip.appendVariants(items.map{($0.source,$0.imported?.sidecar.virtualCopy)},initialState:editState)
         guard let first=result.ids.first else{return}
@@ -1212,9 +1254,9 @@ final class Model: ObservableObject {
             history=EditHistory<EditState>();publishHistoryAvailability()
             name="No photo selected";status="Drop file here"
             UserDefaults.standard.removeObject(forKey:"lastRaw")
-            if let next=replacement,collection == .all || collectionIDs.contains(next) {selectFilmstrip(next)}
+            if let next=replacement,showingEntireLibrary || collectionIDs.contains(next) {selectFilmstrip(next)}
             else if let first=collectionIDs.first {openCarouselItem(first)}
-            else if collection == .camera {gridVisible=true}
+            else if !showingEntireLibrary {gridVisible=true}
         }
         publishHistoryAvailability()
         persistSettings()
@@ -1245,8 +1287,8 @@ final class Model: ObservableObject {
         if collection == .camera {
             cameraSync.setMembership(Set(action.removal.entries.filter{result.restored.contains($0.id)}.map(\.source)),included:true)
         }
-        if collection != .all,!filmstrip.selectedIDs.isSubset(of:Set(collectionIDs)) {
-            gridVisible=false;collection = .all;waitingForCamera=nil;scanGeneration=UUID()
+        if !showingEntireLibrary,!filmstrip.selectedIDs.isSubset(of:Set(collectionIDs)) {
+            gridVisible=false;collection = .all;librarySelection=[];waitingForCamera=nil;scanGeneration=UUID()
         }
         if let preferred=result.preferred {selectFilmstrip(preferred,preserveSelection:true)}
         for entry in filmstrip.entries where result.restored.contains(entry.id) && entry.id != filmstrip.selectedID && entry.id != result.preferred {
@@ -1303,11 +1345,11 @@ final class Model: ObservableObject {
         if filmstrip.setReference(reference,for:id) {persistSettings()}
     }
     func selectAllPhotos() {
-        if gridVisible && collection != .all {selectGrid(true);return}
-        if waitingForCamera==nil {filmstrip.selectAll(in:collection == .all ? nil:collectionIDs)}
+        if gridVisible {selectGrid(true);return}
+        if waitingForCamera==nil {filmstrip.selectAll(in:showingEntireLibrary ? nil:collectionIDs)}
     }
     func switchPhoto(_ direction:Int) {
-        if collection != .all {
+        if !showingEntireLibrary {
             let ids=collectionIDs
             let next=filmstripCenterID.flatMap{ids.firstIndex(of:$0)}.map{$0+direction} ?? 0
             if ids.indices.contains(next) {openCarouselItem(ids[next])}
@@ -1338,7 +1380,7 @@ final class Model: ObservableObject {
         guard let entry=filmstrip.entry(id:id) else{return}
         if !FileManager.default.fileExists(atPath:entry.source.path) {removeCarouselPhotos([id]);return}
         if !preserveSelection {
-            if range {filmstrip.selectRange(to:id,in:collection == .all ? nil:collectionIDs)} else {filmstrip.selectOnly(id)}
+            if range {filmstrip.selectRange(to:id,in:showingEntireLibrary ? nil:collectionIDs)} else {filmstrip.selectOnly(id)}
         }
         if id != filmstrip.selectedID || busy || !ready {prepareSwitchPreview(entry)}
         if busy {
@@ -2671,13 +2713,13 @@ final class Model: ObservableObject {
     }
     var canExportPicked:Bool {
         guard ready && !exporting && !cropEditing else{return false}
-        if collection == .all {return filmstrip.entries.contains{$0.disposition == .picked}}
+        if showingEntireLibrary {return filmstrip.entries.contains{$0.disposition == .picked}}
         return collectionIDs.contains {filmstrip.entry(id:$0)?.disposition == .picked}
     }
     func export(chooseDestination:Bool=false,scope:FilmstripExportScope = .selection) {
         flushScrollAdjustment?();finishSliderDraft()
         guard ready && !exporting && !cropEditing else{return}
-        let visible=collection == .all ? nil:Set(collectionIDs)
+        let visible=showingEntireLibrary ? nil:Set(collectionIDs)
         let items=filmstrip.exportItems(activeState:editState,scope:scope).filter{visible?.contains($0.entry.id) ?? true}
         guard !items.isEmpty else{return}
         let requestedPicker=chooseDestination || exportSession.destination==nil

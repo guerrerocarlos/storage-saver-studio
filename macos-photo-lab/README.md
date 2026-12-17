@@ -53,9 +53,10 @@ sidebar, preview footer and empty window areas. Videos and other non-photo files
 Use the sidebar button beside the window controls to show or hide Sources.
 **All Photos** opens a zoomable grid with folder shortcuts, photos in
 in-place folders, imported originals from all devices and other library
-files. Each file appears once. Click a folder to browse it or a photo to
-edit it. Switching sources keeps the same photo's edits, review marks,
-virtual copies and export history.
+files. Each file appears once. Click a folder to browse it. Selecting photos
+temporarily filters the All Photos carousel. Clear the selection or reopen
+All Photos to return to the whole library. Switching sources keeps the
+same photo's edits, review marks, virtual copies and export history.
 Navigation, range selection and batch saves follow the current carousel.
 Camera-only items become editable and exportable once copied.
 
@@ -74,9 +75,13 @@ Selecting a folder shows a grid of the supported photos directly inside it.
 Use **⌘+** (or **⌘=**) and **⌘−**, or pinch on the trackpad, to resize
 the grid thumbnails. Grid zoom is shared across folders and cameras for the session
 and is independent of photo preview zoom.
-Click a tile to add or remove it, Shift-click to include a range, or use
-**Select All** (⌘A) and **Clear**. Only highlighted photos appear in that
-folder's carousel. Click a carousel thumbnail or **Edit Selected** to edit.
+In any photo grid, click a tile to add or remove it, Shift-click to include
+a range, or use **Select All** (⌘A) and **Clear**. Drag from one photo to
+another to add the entire range in grid order, including both endpoints.
+Drag back to shorten the range before releasing. Existing selections stay
+checked. Double-click any photo to select it and open it in the editor.
+
+Only highlighted photos appear in a folder's carousel. Click a carousel thumbnail or **Edit Selected** to edit.
 Click the folder again to reopen and refresh its grid. The grid chooses
 which photos to show. Multi-selection in the carousel still controls
 synchronized edits.
@@ -96,8 +101,9 @@ Click it to open the grid. Studio caches previews for the entire card in
 Leave the device attached while **Caching previews…** is visible.
 A circular arrows badge marks originals still on the device.
 
-Cameras always use **Import Selected**. Click to toggle a photo, Shift-click
-for a range, or use **Select All** or **Clear**. Only checked photos appear
+Cameras always use **Import Selected**. Dragging starts imports only on
+release. Double-click a camera-only photo to prioritize its import and open
+it in the editor as soon as the local copy is ready. Only checked photos appear
 in that device’s carousel. Studio copies selected originals one at a time to
 `~/Pictures/Storage Saver Studio/Camera Imports`. Click the carousel or
 **Edit Selected** to start editing. Clicking a pending thumbnail prioritizes

@@ -232,25 +232,205 @@ private struct CameraGridTile: View {
     }
 }
 
+// Measure the laid-out tiles, including the label and padding, so drag endpoints
+// stay aligned at every zoom level and after scrolling.
+private struct GridFrames: PreferenceKey {
+    static let defaultValue: [Int: Anchor<CGRect>] = [:]
+    static func reduce(value: inout [Int: Anchor<CGRect>], nextValue: () -> [Int: Anchor<CGRect>]) {
+        value.merge(nextValue(), uniquingKeysWith: { _, new in new })
+    }
+}
+
+private struct GridPointerLayer: NSViewRepresentable {
+    let frames: [Int: CGRect]
+    let selected: (Int) -> Bool
+    let click: (Int, Bool) -> Void
+    let edit: (Int) -> Void
+    let preview: (ClosedRange<Int>?) -> Void
+    let commit: (PhotoGridDrag) -> Void
+
+    func makeNSView(context: Context) -> PointerView { PointerView() }
+    func updateNSView(_ view: PointerView, context: Context) { view.layerInput = self }
+    static func dismantleNSView(_ view: PointerView, coordinator: ()) { view.reset() }
+
+    final class PointerView: NSView {
+        var layerInput: GridPointerLayer?
+        private var origin = CGPoint.zero
+        private var drag: PhotoGridDrag?
+        private var dragging = false
+        private var lastClick: Int?
+        private var pendingClick: DispatchWorkItem?
+        private var scrollTimer: Timer?
+        private var lastEvent: NSEvent?
+        override var isFlipped: Bool { true }
+
+        private func index(at point: CGPoint) -> Int? {
+            layerInput?.frames.first { $0.value.contains(point) }?.key
+        }
+
+        override func hitTest(_ point: NSPoint) -> NSView? {
+            // Leave gaps, folder shortcuts, scrolling and magnification to SwiftUI.
+            guard let parent = superview, index(at: convert(point, from: parent)) != nil else { return nil }
+            return self
+        }
+
+        override func mouseDown(with event: NSEvent) {
+            let point = convert(event.locationInWindow, from: nil)
+            guard let index = index(at: point) else { return }
+            if event.clickCount == 2, lastClick == index {
+                pendingClick?.cancel()
+                pendingClick = nil
+                lastClick = nil
+                layerInput?.edit(index)
+                return
+            }
+            finishPendingClick()
+            origin = point
+            drag = PhotoGridDrag(start: index)
+        }
+
+        override func mouseDragged(with event: NSEvent) {
+            guard drag != nil else { return }
+            let point = convert(event.locationInWindow, from: nil)
+            guard dragging || hypot(point.x - origin.x, point.y - origin.y) >= 4 else { return }
+            lastEvent = event
+            updateRange(point)
+            if scrollTimer == nil {
+                let timer = Timer(timeInterval: 1.0 / 30, repeats: true) { [weak self] _ in
+                    MainActor.assumeIsolated { self?.scrollAtEdge() }
+                }
+                scrollTimer = timer
+                RunLoop.main.add(timer, forMode: .common)
+            }
+        }
+
+        private func scrollAtEdge() {
+            guard let event = lastEvent, autoscroll(with: event) else { return }
+            updateRange(convert(event.locationInWindow, from: nil))
+        }
+
+        private func updateRange(_ point: CGPoint) {
+            guard var current = drag, let frames = layerInput?.frames else { return }
+            // Gaps and the empty part of the last row snap to the nearest photo.
+            func distance(_ rect: CGRect) -> CGFloat {
+                hypot(rect.midX - point.x, rect.midY - point.y)
+            }
+            let nearest = frames.min { distance($0.value) < distance($1.value) }?.key
+            guard let end = nearest, !dragging || end != current.end else { return }
+            current.move(to: end)
+            drag = current
+            dragging = true
+            layerInput?.preview(current.range)
+        }
+
+        override func mouseUp(with event: NSEvent) {
+            guard let start = drag?.start, let input = layerInput else { return }
+            let point = convert(event.locationInWindow, from: nil)
+            if dragging {
+                updateRange(point)
+                input.preview(nil)
+                if let drag { input.commit(drag) }
+                lastClick = nil
+            } else if index(at: point) == start {
+                lastClick = start
+                let shift = event.modifierFlags.contains(.shift)
+                if input.selected(start) && !shift {
+                    // An already selected original must not leave the queue on
+                    // the first click of a double-click.
+                    let work = DispatchWorkItem { [weak self] in
+                        self?.pendingClick = nil
+                        if self?.layerInput?.selected(start) == true { input.click(start, false) }
+                    }
+                    pendingClick = work
+                    DispatchQueue.main.asyncAfter(deadline: .now() + NSEvent.doubleClickInterval, execute: work)
+                } else { input.click(start, shift) }
+            }
+            endDrag()
+        }
+
+        private func finishPendingClick() {
+            if let work = pendingClick {
+                pendingClick = nil
+                work.perform()
+                work.cancel()
+            }
+        }
+
+        private func endDrag() {
+            scrollTimer?.invalidate()
+            scrollTimer = nil
+            lastEvent = nil
+            drag = nil
+            dragging = false
+        }
+
+        func reset() {
+            endDrag()
+            pendingClick?.cancel()
+            pendingClick = nil
+            layerInput = nil
+        }
+    }
+}
+
+private struct GridElement<Item, ID: Hashable>: Identifiable {
+    let id: ID
+    let index: Int
+    let item: Item
+}
+
 private struct SourcePhotoGrid<Item, ID: Hashable & Sendable, Tile: View>: View {
     let items: [Item]
     let id: KeyPath<Item, ID>
     @Binding var zoom: FolderGridZoom
     var visibilityChanged: (([ID]) -> Void)? = nil
-    @ViewBuilder let tile: (Item) -> Tile
+    var firstPhoto = 0
+    let selected: (Item) -> Bool
+    let toggle: (Item, Bool) -> Void
+    let edit: (Item) -> Void
+    let include: ([Item]) -> Void
+    @ViewBuilder let tile: (Item, Bool, @escaping () -> Void) -> Tile
     @GestureState private var pinch: CGFloat = 1
     @State private var scrollAnchor: ID?
+    @State private var preview: ClosedRange<Int>?
+
+    private func pointer(_ frames: [Int: CGRect]) -> some View {
+        GridPointerLayer(frames: frames, selected: { i in
+            items.indices.contains(i) && selected(items[i])
+        }, click: { i, shift in
+            if items.indices.contains(i) { toggle(items[i], shift) }
+        }, edit: { i in
+            if items.indices.contains(i) { edit(items[i]) }
+        }, preview: { preview = $0 }, commit: { drag in
+            guard items.indices.contains(drag.start), items.indices.contains(drag.end) else { return }
+            let slice = items[drag.range]
+            include(drag.start <= drag.end ? Array(slice) : Array(slice.reversed()))
+        })
+    }
 
     var body: some View {
         GeometryReader { viewport in
             let inset: CGFloat = 14
             let layout = zoom.layout(available: viewport.size.width - 2 * inset, pinch: pinch)
             let column = GridItem(.fixed(layout.width), spacing: FolderGridZoom.spacing)
+            let cells = items.indices.lazy.map { GridElement(id: items[$0][keyPath: id], index: $0, item: items[$0]) }
             ScrollView {
                 LazyVGrid(columns: Array(repeating: column, count: layout.columns), spacing: FolderGridZoom.spacing) {
-                    ForEach(items, id: id, content: tile)
+                    ForEach(cells) { cell in
+                        tile(cell.item, selected(cell.item) || preview?.contains(cell.index) == true) {
+                            toggle(cell.item, NSEvent.modifierFlags.contains(.shift))
+                        }
+                        .anchorPreference(key: GridFrames.self, value: .bounds) {
+                            cell.index < firstPhoto ? [:] : [cell.index: $0]
+                        }
+                    }
                 }
                 .scrollTargetLayout()
+                .overlayPreferenceValue(GridFrames.self) { anchors in
+                    GeometryReader { proxy in
+                        pointer(anchors.mapValues { proxy[$0] })
+                    }
+                }
                 .padding(inset)
             }
             .scrollPosition(id: $scrollAnchor, anchor: .center)
@@ -276,7 +456,7 @@ struct SourceBrowserView: View {
         HStack(spacing: 12) {
             VStack(alignment: .leading, spacing: 3) {
                 Text(title).font(.headline).lineLimit(1).truncationMode(.middle)
-                Text("\(count) of \(total) selected · \(importing ? "Select to import" : "Click to toggle") · Shift-click a range")
+                Text("\(count) of \(total) selected · \(importing ? "Select to import" : "Click to toggle") · Drag or Shift-click a range · Double-click to edit")
                     .font(.caption).foregroundStyle(.secondary).lineLimit(1)
             }
             Spacer()
@@ -298,16 +478,10 @@ struct SourceBrowserView: View {
     private var allPhotos: some View {
         let files = model.libraryGrid
         return VStack(alignment: .leading, spacing: 0) {
-            HStack {
-                VStack(alignment: .leading, spacing: 3) {
-                    Text("All Photos").font(.headline)
-                    Text("\(model.folders.count) folders · \(files.count) photos · Click to edit")
-                        .font(.caption).foregroundStyle(.secondary)
-                }
-                if model.scanningFolder { ProgressView().controlSize(.small) }
-            }.padding(14)
-            Divider()
-            SourcePhotoGrid(items: model.folders.map(\.url) + files, id: \.self, zoom: $model.gridZoom) { url in
+            header("All Photos", count: model.librarySelection.count, total: files.count, folder: nil, importing: false)
+            SourcePhotoGrid(items: model.folders.map(\.url) + files, id: \.self, zoom: $model.gridZoom,
+                            firstPhoto: model.folders.count, selected: model.librarySelection.contains,
+                            toggle: model.toggleGridPhoto, edit: model.editGridFile, include: { model.includeGridFiles($0) }) { url, selected, toggle in
                 if model.folders.contains(where: { $0.url == url }) {
                     Button { model.showCollection(.folder(url)) } label: {
                         VStack(spacing: 6) {
@@ -317,12 +491,11 @@ struct SourceBrowserView: View {
                         }.padding(5).background(UITheme.color("filmstrip.cell"), in: RoundedRectangle(cornerRadius: 7))
                     }.buttonStyle(.plain).focusEffectDisabled().help(url.path)
                 } else {
-                    PhotoGridTile(name: url.lastPathComponent, file: url, selected: false) {
-                        model.openLibraryFile(url)
-                    }.help(url.path)
+                    PhotoGridTile(name: url.lastPathComponent, file: url, selected: selected, toggle: toggle).help(url.path)
                 }
             }.overlay {
-                if files.isEmpty && model.folders.isEmpty && !model.scanningFolder {
+                if model.scanningFolder { ProgressView() }
+                else if files.isEmpty && model.folders.isEmpty {
                     Text("Drop photos or folders here, or choose a device.").foregroundStyle(.secondary)
                 }
             }
@@ -338,10 +511,10 @@ struct SourceBrowserView: View {
                 VStack(spacing: 0) {
                     header(folder.url.lastPathComponent, count: count, total: model.folderFiles.count,
                            folder: folder.url, importing: false)
-                    SourcePhotoGrid(items: model.folderFiles, id: \.self, zoom: $model.gridZoom) { file in
-                        PhotoGridTile(name: file.lastPathComponent, file: file, selected: folder.selected.contains(file)) {
-                            model.toggleGridPhoto(file, range: NSEvent.modifierFlags.contains(.shift))
-                        }
+                    SourcePhotoGrid(items: model.folderFiles, id: \.self, zoom: $model.gridZoom,
+                                    selected: folder.selected.contains, toggle: model.toggleGridPhoto,
+                                    edit: model.editGridFile, include: { model.includeGridFiles($0) }) { file, selected, toggle in
+                        PhotoGridTile(name: file.lastPathComponent, file: file, selected: selected, toggle: toggle)
                     }
                     .id(folder.id)
                     .overlay {
@@ -359,11 +532,19 @@ struct SourceBrowserView: View {
                     header(device.name, count: device.selected.count, total: device.slots.count,
                            folder: device.folder, importing: true)
                     SourcePhotoGrid(items: device.slots, id: \.id, zoom: $model.gridZoom,
-                                    visibilityChanged: sync.requestGridThumbnails) { slot in
-                        CameraGridTile(slot: slot, sync: sync, selected: device.selected.contains(slot.id),
-                                       offline: slot.local == nil && !sync.available.contains(slot.id) && !sync.scanning) {
-                            sync.toggle(slot.id, range: NSEvent.modifierFlags.contains(.shift))
-                        }.disabled(sync.scanning && slot.local == nil)
+                                    visibilityChanged: sync.requestGridThumbnails,
+                                    selected: { device.selected.contains($0.id) },
+                                    toggle: { slot, shift in
+                                        if !sync.scanning || slot.local != nil { sync.toggle(slot.id, range: shift) }
+                                    }, edit: { slot in
+                                        if !sync.scanning || slot.local != nil { model.editDeviceFile(slot.id) }
+                                    }, include: { slots in
+                                        sync.include(slots.filter { !sync.scanning || $0.local != nil }.map(\.id))
+                                    }) { slot, selected, toggle in
+                        CameraGridTile(slot: slot, sync: sync, selected: selected,
+                                       offline: slot.local == nil && !sync.available.contains(slot.id) && !sync.scanning,
+                                       toggle: toggle)
+                            .disabled(sync.scanning && slot.local == nil)
                     }
                     .id(device.id)
                     .overlay {

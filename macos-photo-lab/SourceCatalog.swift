@@ -242,3 +242,13 @@ enum LibraryGrid {
         return (folders.flatMap { $0 } + imported + library).filter { seen.insert($0).inserted }
     }
 }
+
+/// A drag previews an inclusive interval in reading order. Reversing direction
+/// changes the endpoint without committing intermediate files to the importer.
+struct PhotoGridDrag {
+    let start: Int
+    private(set) var end: Int
+    init(start: Int) { self.start = start; end = start }
+    var range: ClosedRange<Int> { min(start, end)...max(start, end) }
+    mutating func move(to index: Int) { end = index }
+}
