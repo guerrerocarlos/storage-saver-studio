@@ -133,7 +133,7 @@ final class FilmstripNativeCell:NSView {
         picture.alphaValue=next.disposition == .rejected ? 0.5:1
         setAccessibilityLabel(next.accessibleTitle)
         if !interactive {setAccessibilityRole(.image)}
-        toolTip=interactive ? next.name+(next.exported ? " — Exported":" — Queued")+"; hover for original · P: Pick · X: Reject · ⇧ click: Select range · ⌘ click: Toggle selection · Double-click: Show original in Finder · ⇧ or ⌘ double-click: Show latest saved file":nil
+        toolTip=interactive ? next.name+(next.exported ? " — Exported":" — Queued")+"; hover for original · P or Z to pick · X to reject · U to unmark · ⇧ click: Select range · ⌘ click: Toggle selection · Double-click: Show original in Finder · ⇧ or ⌘ double-click: Show latest saved file":nil
         if next.cameraOnly {toolTip=next.name+" — On camera. Click to import next."}
         updatePicture();needsLayout=true
     }

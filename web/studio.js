@@ -184,7 +184,9 @@ function tile(p) {
     p.mark === "X" ? "rejected" : "",
   ].join(" ");
   el.setAttribute("aria-pressed", String(selected.has(p)));
-  el.title = p.name + " · Shift for range · ⌘/Ctrl to toggle";
+  el.title =
+    p.name +
+    " · P or Z to pick · X to reject · U to unmark · Shift for range · ⌘/Ctrl to toggle";
   el.setAttribute("aria-label", p.name);
   el.innerHTML = p.thumb ? '<img draggable="false" alt="">' : icon("FileImage");
   if (p.thumb) {
@@ -643,9 +645,9 @@ function update(values) {
   panel();
 }
 function mark(value) {
+  if ([...selected].every((p) => p.mark === value)) return;
   remember();
-  const clear = [...selected].every((p) => p.mark === value);
-  for (const p of selected) p.mark = clear ? "" : value;
+  for (const p of selected) p.mark = value;
   strip();
 }
 function remove() {
@@ -1886,7 +1888,9 @@ for (const [key, action] of [
   ["H", "Hold for SDR display"],
   ["⌘0 / ⌘2–8", "Actual size / magnify"],
   ["⌘+ / ⌘− / ⌘1", "Zoom in / out / fit"],
-  ["P / X", "Pick / reject"],
+  ["P or Z", "Pick"],
+  ["X", "Reject"],
+  ["U", "Unmark"],
   ["⌘D", "Virtual copy"],
   ["⌘A", "Select all"],
   ["⌘C / ⌘V", "Copy / paste edits"],
@@ -1985,7 +1989,9 @@ window.onkeydown = (e) => {
         arrowleft: "prev",
         arrowright: "next",
         p: () => mark("♥"),
+        z: () => mark("♥"),
         x: () => mark("X"),
+        u: () => mark(""),
         b: "compare",
         c: "crop",
         f: "full",

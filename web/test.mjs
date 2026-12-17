@@ -566,6 +566,28 @@ try {
   await page.click('[aria-label="Include web settings in ZIP"]');
   await page.keyboard.press("Control+d");
   await page.keyboard.press("Control+a");
+  const marks = page.locator("#photos button.selected > span");
+  for (const [key, expected] of [
+    ["p", "♥"],
+    ["p", "♥"],
+    ["z", "♥"],
+    ["x", "X"],
+    ["x", "X"],
+    ["u", ""],
+    ["u", ""],
+    ["Control+z", "X"],
+    ["Control+z", "♥"],
+    ["Control+z", ""],
+    ["z", "♥"],
+    ["u", ""],
+  ]) {
+    await page.keyboard.press(key);
+    assert.deepEqual(
+      await marks.allTextContents(),
+      Array(3).fill(expected),
+      key,
+    );
+  }
   const zip = unzipSync((await download()).data);
   const names = Object.keys(zip);
   assert.deepEqual(

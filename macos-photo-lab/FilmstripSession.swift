@@ -47,6 +47,16 @@ struct ThumbnailRenderState {
 /// Carousel-only review marks, independent of rendering and exported settings.
 enum PhotoDisposition:String,Codable,Equatable {
     case unmarked,picked,rejected
+
+    static func shortcut(_ characters:String?)->Self? {
+        switch characters?.lowercased() {
+        case "p","z":return .picked
+        case "x":return .rejected
+        case "u":return .unmarked
+        default:return nil
+        }
+    }
+
     var label:String {
         switch self {
         case .unmarked:return ""
@@ -324,15 +334,13 @@ struct FilmstripSession<State:Equatable> {
         selectedIDs.insert(id);selectionAnchor=id
         return id
     }
-    /// A repeated mark clears it when all selected entries already share it.
-    /// A mixed selection is marked uniformly without changing active selection.
-    @discardableResult mutating func toggleDisposition(_ mark:PhotoDisposition)->Bool {
-        let indices=entries.indices.filter{selectedIDs.contains(entries[$0].id)}
-        guard !indices.isEmpty else{return false}
-        let next=indices.allSatisfy{entries[$0].disposition==mark} ? PhotoDisposition.unmarked:mark
+    /// Assign the same review state to the selection, including explicit unmark.
+    @discardableResult mutating func setDisposition(_ mark:PhotoDisposition)->Bool {
         var changed=false
-        for index in indices where entries[index].disposition != next {
-            entries[index].disposition=next;changed=true
+        for id in selectedIDs {
+            guard let index=indices[id],entries[index].disposition != mark else{continue}
+            entries[index].disposition=mark
+            changed=true
         }
         return changed
     }

@@ -1178,8 +1178,8 @@ final class Model: ObservableObject {
             }
         }
     }
-    func toggleDisposition(_ mark:PhotoDisposition) {
-        if filmstrip.toggleDisposition(mark) {persistSettings()}
+    func setDisposition(_ mark:PhotoDisposition) {
+        if filmstrip.setDisposition(mark) {persistSettings()}
     }
     private var confirmingCarouselRemoval=false
     func removeSelectedPhotos() {
@@ -1515,10 +1515,10 @@ final class Model: ObservableObject {
             if event.type == .keyDown {
                 self.flushScrollAdjustment?()
                 let modifiers=event.modifierFlags.intersection([.command,.shift,.option,.control])
-                if modifiers.isEmpty,let key=event.charactersIgnoringModifiers?.lowercased(),
-                   ["p","x"].contains(key),!self.filmstrip.selectedIDs.isEmpty {
+                if modifiers.isEmpty,let mark=PhotoDisposition.shortcut(event.charactersIgnoringModifiers),
+                   !self.filmstrip.selectedIDs.isEmpty {
                     if let responder=NSApp.keyWindow?.firstResponder as? NSTextView,responder.isEditable{return event}
-                    if !event.isARepeat {self.toggleDisposition(key=="p" ? .picked:.rejected)}
+                    if !event.isARepeat {self.setDisposition(mark)}
                     return nil
                 }
                 if modifiers == .command,event.charactersIgnoringModifiers?.lowercased()=="d",self.canDuplicatePhotos {
@@ -4797,11 +4797,11 @@ struct StorageSaverStudioCommands:Commands {
                 .disabled(model?.filmstrip.selectedIDs.isEmpty != false)
             Button("Select All Photos") {model?.selectAllPhotos()}
                 .disabled(model?.filmstrip.entries.isEmpty != false)
-            Button("Mark Picked (P)") {model?.toggleDisposition(.picked)}
+            Button("Mark Picked (P or Z)") {model?.setDisposition(.picked)}
                 .disabled(model?.filmstrip.selectedIDs.isEmpty != false)
-            Button("Mark Rejected (X)") {model?.toggleDisposition(.rejected)}
+            Button("Mark Rejected (X)") {model?.setDisposition(.rejected)}
                 .disabled(model?.filmstrip.selectedIDs.isEmpty != false)
-            Button("Clear Pick / Reject") {model?.toggleDisposition(.unmarked)}
+            Button("Unmark (U)") {model?.setDisposition(.unmarked)}
                 .disabled(model?.filmstrip.selectedIDs.isEmpty != false)
             Button("Copy Photo Settings") {clipboardModel.copyPhotoSettings()}
                 .disabled(clipboardModel.filmstrip.selectedIDs.isEmpty)
