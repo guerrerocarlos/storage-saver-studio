@@ -628,8 +628,14 @@ struct SourceBrowserView: View {
         HStack(spacing: 12) {
             VStack(alignment: .leading, spacing: 3) {
                 Text(title).font(.headline).lineLimit(1).truncationMode(.middle)
-                Text("\(count) of \(total) selected · \(importing ? "Select to import" : "Click to toggle") · Drag or Shift-click a range · Double-click to edit")
-                    .font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                if importing && sync.scanning && folder == nil {
+                    if total > 0 {
+                        CameraScanNotice(stage: browser.scanStage ?? .preparing, camera: browser.active, compact: true)
+                    }
+                } else {
+                    Text("\(count) of \(total) selected · \(importing ? "Select to import" : "Click to toggle") · Drag or Shift-click a range · Double-click to edit")
+                        .font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                }
             }
             Spacer()
             if let folder {
@@ -832,8 +838,12 @@ struct SourceBrowserView: View {
                     .id(device.id)
                     .overlay {
                         if device.slots.isEmpty {
-                            Text(sync.scanning ? (browser.status.isEmpty || device.folder != nil ? "Reading photos…" : browser.status) : sync.error ?? (browser.status.isEmpty
-                                 ? "No supported photos on this device." : browser.status)).foregroundStyle(.secondary)
+                            if sync.scanning && device.folder == nil {
+                                CameraScanNotice(stage: browser.scanStage ?? .preparing, camera: browser.active)
+                            } else {
+                                Text(sync.scanning ? "Reading photos…" : sync.error ?? (browser.status.isEmpty
+                                     ? "No supported photos on this device." : browser.status)).foregroundStyle(.secondary)
+                            }
                         }
                     }
                 }

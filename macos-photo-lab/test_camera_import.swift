@@ -2,6 +2,13 @@ import AppKit
 
 @main struct CameraImportTests {
     static func main() async throws {
+        let reading = CameraScanStage.reading
+        precondition(reading.title(percent: 42).contains("42%"))
+        for percent in [0, 100, 101] {
+            precondition(!reading.title(percent: percent).contains("%"))
+        }
+        precondition(CameraScanStage.preparing.title(percent: 42) != reading.title(percent: 42))
+        precondition(CameraScanStage.locked.title(percent: 42).contains("Unlock"))
         for name in ["A.RAF", "B.JPG", "C.heic", "DSC 0001.NEF"] {
             precondition(CameraImport.accepts(name))
         }

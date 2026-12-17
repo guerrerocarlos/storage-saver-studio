@@ -81,6 +81,60 @@ struct CameraPhoto: Identifiable {
     }
 }
 
+enum CameraScanStage: Equatable {
+    case reading, preparing, locked
+
+    func title(percent: Int) -> String {
+        switch self {
+        case .reading:
+            // Some devices only report 0 and 100. Wait for the ready
+            // callback before changing stages, even if the counter hits 100.
+            return (1..<100).contains(percent) ? "Reading photo list… \(percent)%" : "Reading photo list…"
+        case .preparing: return "Preparing photos…"
+        case .locked: return "Unlock the device and trust this Mac to see photos."
+        }
+    }
+}
+
+struct CameraScanNotice: View {
+    let stage: CameraScanStage
+    let camera: ICCameraDevice?
+    var compact = false
+
+    var body: some View {
+        if stage == .locked {
+            Label(stage.title(percent: 0), systemImage: "lock")
+        } else {
+            let hint = "Large libraries can take a while. Keep your device connected."
+            if compact {
+                HStack(spacing: 6) {
+                    ProgressView().controlSize(.small)
+                    title
+                    Text(hint).foregroundStyle(.secondary).lineLimit(1)
+                }.font(.callout)
+            } else {
+                VStack(spacing: 10) {
+                    ProgressView()
+                    title.font(.headline)
+                    Text(hint).foregroundStyle(.secondary)
+                }.multilineTextAlignment(.center)
+            }
+        }
+    }
+
+    @ViewBuilder private var title: some View {
+        if stage == .reading, let camera {
+            // Keep progress updates local to the label, outside the grid's
+            // observation path. There is no need to enumerate mediaFiles here.
+            TimelineView(.periodic(from: .now, by: 0.5)) { _ in
+                Text(stage.title(percent: Int(camera.contentCatalogPercentCompleted))).monospacedDigit()
+            }.fixedSize()
+        } else {
+            Text(stage.title(percent: 0))
+        }
+    }
+}
+
 // Start USB discovery on first use and reuse the browser across sheets.
 // Recreating it can lose device notifications from icdd. Only keep a camera
 // session open for the active source or importer. Delegate events run on main.
@@ -90,6 +144,7 @@ final class CameraBrowser: NSObject, ObservableObject, ICDeviceBrowserDelegate, 
     @Published private(set) var active: ICCameraDevice?
     @Published private(set) var photos: [CameraPhoto] = []
     @Published private(set) var status = "Looking for a USB camera…"
+    @Published private(set) var scanStage: CameraScanStage?
     var onCatalog: ((ICCameraDevice, [CameraPhoto]) -> Void)?
     private var thumbnailRequest: (item: ICCameraItem, token: UUID, completion: CheckedContinuation<CGImage?, Never>)?
     private var thumbnailTimeout: Task<Void, Never>?
@@ -127,11 +182,12 @@ final class CameraBrowser: NSObject, ObservableObject, ICDeviceBrowserDelegate, 
         photos = []
         let previous = active
         active = camera
+        scanStage = camera.map { $0.isAccessRestrictedAppleDevice ? .locked : .reading }
         if let previous, previous.hasOpenSession, closing.insert(ObjectIdentifier(previous)).inserted {
             previous.requestCloseSession()
         }
         guard let camera else { status = "Camera disconnected."; return }
-        status = "Reading photos from the camera…"
+        status = ""
         if !closing.contains(ObjectIdentifier(camera)) {
             camera.delegate = self
             camera.requestOpenSession()
@@ -166,7 +222,7 @@ final class CameraBrowser: NSObject, ObservableObject, ICDeviceBrowserDelegate, 
             if error == nil { device.requestCloseSession() }
             return
         }
-        if let error { status = error.localizedDescription; onDisconnect?() }
+        if let error { scanStage = nil; status = error.localizedDescription; onDisconnect?() }
     }
 
     func device(_ device: ICDevice, didCloseSessionWithError error: Error?) {
@@ -180,6 +236,7 @@ final class CameraBrowser: NSObject, ObservableObject, ICDeviceBrowserDelegate, 
         finishThumbnail(nil)
         ready = false
         photos = []
+        scanStage = nil
         status = error?.localizedDescription ?? "Camera session closed."
         onDisconnect?()
     }
@@ -194,9 +251,10 @@ final class CameraBrowser: NSObject, ObservableObject, ICDeviceBrowserDelegate, 
         guard camera === active, ready else { return }
         catalogTask?.cancel()
         if camera.isAccessRestrictedAppleDevice {
-            status = "Unlock the device and trust this Mac to see photos."
+            scanStage = .locked
             return
         }
+        if scanStage != nil { scanStage = .preparing }
         // ImageCaptureCore can report many changes in quick succession.
         catalogTask = Task { @MainActor [weak self] in
             if !immediate { try? await Task.sleep(for: .milliseconds(200)) }
@@ -216,6 +274,7 @@ final class CameraBrowser: NSObject, ObservableObject, ICDeviceBrowserDelegate, 
                 await MainActor.run { [weak self] in
                     guard !Task.isCancelled, let self, self.active === camera else { return }
                     self.photos = sorted
+                    self.scanStage = nil
                     self.status = sorted.isEmpty ? "No supported photos on this camera." : ""
                     self.onCatalog?(camera, sorted)
                 }
@@ -290,11 +349,11 @@ final class CameraBrowser: NSObject, ObservableObject, ICDeviceBrowserDelegate, 
     func cameraDevice(_ camera: ICCameraDevice, didReceivePTPEvent eventData: Data) {}
     func cameraDeviceDidRemoveAccessRestriction(_ device: ICDevice) {
         guard let camera = active, device === camera else { return }
-        status = "Reading photos from the camera…"
+        scanStage = .reading
         refresh(camera)
     }
     func cameraDeviceDidEnableAccessRestriction(_ device: ICDevice) {
-        if device === active { status = "Unlock the device and trust this Mac to see photos." }
+        if device === active { scanStage = .locked }
     }
 }
 
@@ -375,7 +434,11 @@ struct CameraImportSheet: View {
                 if rows.isEmpty {
                     VStack(spacing: 10) {
                         Image(systemName: "camera").font(.largeTitle)
-                        Text(browser.status).font(.headline)
+                        if let stage = browser.scanStage {
+                            CameraScanNotice(stage: stage, camera: browser.active)
+                        } else {
+                            Text(browser.status).font(.headline)
+                        }
                         if browser.active == nil {
                             Text("Connect and turn on your camera. On Fujifilm, choose USB CARD READER.")
                             Text("If prompted, allow access to removable volumes in Privacy & Security → Files & Folders.")

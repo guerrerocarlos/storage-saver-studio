@@ -126,7 +126,11 @@ Studio uses macOS ImageCaptureCore directly. You can leave Image Capture closed.
 
 Each camera has its own entry under **Devices**, with **Offline** beside
 its name when disconnected.
-Studio reads the device's photo catalog to populate the grid. For libraries
+Studio shows **Reading photo list…** while macOS lists files, with a percentage
+when the device reports progress. **Preparing photos…** follows while Studio
+builds the grid. If cached photos are already visible, look for the progress
+message under the device name above the grid. Keep the device connected
+until the selection controls are ready. For libraries
 over 128 photos, Studio loads thumbnails on demand, one at a time. The
 carousel has priority, then the visible grid after scrolling settles.
 Scrolling past a photo skips its queued request. Previously viewed previews
