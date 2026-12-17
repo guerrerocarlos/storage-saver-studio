@@ -78,6 +78,7 @@ final class CameraSync: ObservableObject {
     @Published private(set) var hiddenCameras = Set<String>()
     @Published private(set) var hiddenVolumes = Set<URL>()
     private var localPreviews: [URL: UUID] = [:]
+    private(set) var localCaptureDates: [URL: Date] = [:]
     @Published private(set) var activeID: String?
     @Published private(set) var ready = false
     @Published private(set) var scanning = false
@@ -178,9 +179,13 @@ final class CameraSync: ObservableObject {
 
     private func indexLocalPreviews() {
         localPreviews.removeAll(keepingCapacity: true)
+        localCaptureDates.removeAll(keepingCapacity: true)
         for device in catalogs.values {
             for slot in device.slots {
-                if let url = slot.local { localPreviews[url] = slot.id }
+                if let url = slot.local {
+                    localPreviews[url] = slot.id
+                    localCaptureDates[url] = slot.capture.date
+                }
             }
         }
     }
@@ -388,7 +393,7 @@ final class CameraSync: ObservableObject {
     }
 
     func missingCopies(_ urls: Set<URL>) {
-        for url in urls { localPreviews[url] = nil }
+        for url in urls { localPreviews[url] = nil; localCaptureDates[url] = nil }
         for (id, var device) in catalogs {
             let missing = device.slots.indices.filter { device.slots[$0].local.map(urls.contains) == true }
             if missing.isEmpty { continue }
@@ -488,7 +493,10 @@ final class CameraSync: ObservableObject {
         if slotID == nil { hiddenCameras.remove(key) }
         if catalogs[key] == nil { catalogs[key] = DeviceCatalog(id: key, name: name ?? "USB Camera") }
         if let i = index {
-            if let old = catalogs[key]?.slots[i].local { localPreviews[old] = nil }
+            if let old = catalogs[key]?.slots[i].local {
+                localPreviews[old] = nil
+                localCaptureDates[old] = nil
+            }
             catalogs[key]?.slots[i].local = url
             localPreviews[url] = catalogs[key]?.slots[i].id
         } else {
@@ -496,6 +504,7 @@ final class CameraSync: ObservableObject {
             catalogs[key]?.slots.append(slot)
             localPreviews[url] = slot.id
         }
+        localCaptureDates[url] = capture.date
         save()
     }
 

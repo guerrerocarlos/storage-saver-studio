@@ -747,6 +747,39 @@ try {
   );
   await idle();
   assert.equal(await text("name"), "reopened.avif");
+  const dated = (name, day, fraction) => ({
+    ...sampleFile,
+    name,
+    buffer: Buffer.from(
+      exif.insert(
+        exif.dump({
+          Exif: { 36867: "2001:01:" + day + " 10:30:00", 37521: fraction },
+        }),
+        sample.toString("binary"),
+      ),
+      "binary",
+    ),
+  });
+  await page.setInputFiles("#picker", [
+    dated("b-latest.jpg", "02", "012"),
+    dated("a-middle.jpg", "01", "999"),
+    dated("z-earliest.jpg", "01", "100"),
+  ]);
+  await page.waitForFunction(
+    () =>
+      [...document.querySelectorAll("#photos button small")]
+        .slice(0, 3)
+        .map((el) => el.textContent)
+        .join() === "z-earliest.jpg,a-middle.jpg,b-latest.jpg",
+  );
+  await idle();
+  assert.equal(await text("name"), "b-latest.jpg");
+  await page.keyboard.press("Shift+ArrowLeft");
+  assert.equal(await text("name"), "a-middle.jpg");
+  assert.equal(await selection.count(), 2);
+  console.log(
+    "Chronological EXIF order, subseconds, active identity and range navigation passed",
+  );
   // Intercept a localhost navigation to exercise OPFS without a server.
   const hosted = await browser.newPage();
   hosted.setDefaultTimeout(12000);

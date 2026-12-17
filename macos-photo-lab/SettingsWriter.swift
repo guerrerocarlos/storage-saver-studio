@@ -77,6 +77,7 @@ struct PersistedFilmstrip:Codable,Equatable {
         var virtualCopy:VirtualPhotoCopy?=nil
         var reference:PhotoReference?=nil
         var referencePaneEnabled:Bool?=nil
+        var captureDate:Date?=nil
     }
     let version:Int
     let entries:[Record]

@@ -8,7 +8,7 @@ import {
   applyMatrix,
 } from "./processing.js";
 import { isRaw, development, isHDR, special } from "./options.js";
-import { exifBytes, withMetadata } from "./metadata.js";
+import { exifBytes, jpegTime, withMetadata } from "./metadata.js";
 import init from "libraw-wasm-nothread/dist/libraw.js";
 import wasm from "libraw-wasm-nothread/dist/libraw.wasm";
 
@@ -22,7 +22,7 @@ function surface(w, h) {
   if (!ctx) throw Error("Not enough memory for this image");
   return ctx;
 }
-async function decode(file, small, options) {
+async function decode(file, small, options, job) {
   if (!isRaw(file)) {
     try {
       // EXIF orientation is the default. Qt 6.4 rejects the explicit "from-image" option.
@@ -55,6 +55,15 @@ async function decode(file, small, options) {
       outputBps: 8,
       gamm: [1 / 2.4, 12.92],
     });
+    if (job?.readTime) {
+      try {
+        const seconds = decoder.metadata(false)?.timestamp;
+        if (Number.isFinite(seconds) && seconds > 0)
+          job.captureTime = seconds * 1000;
+      } catch {
+        // Some RAW formats lack a readable metadata block.
+      }
+    }
     const raw = decoder.imageData();
     if (!raw || raw.colors !== 3 || raw.bits !== 8)
       throw Error("Unsupported RAW format");
@@ -100,7 +109,7 @@ async function sample(job, edge) {
   cache?.neutral?.close();
   cache?.original.close();
   cache = null;
-  const src = await decode(file, job.thumbnail, raw);
+  const src = await decode(file, job.thumbnail, raw, job);
   try {
     const { width, height } = src;
     const [W, H] = turn % 2 ? [height, width] : [width, height];
@@ -325,6 +334,9 @@ self.onmessage = async ({ data: job }) => {
         });
       }
     }
+    if (job.readTime)
+      result.captureTime =
+        job.captureTime ?? (await jpegTime(job.file)) ?? job.file.lastModified;
     postMessage(
       result,
       [result.shown, result.original, result.plot, result.hdr?.buffer].filter(

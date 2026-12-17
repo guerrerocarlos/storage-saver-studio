@@ -329,7 +329,10 @@ final class NativeFilmstripView:NSScrollView {
             return
         }
         pending=nil
-        let selectionChanged=activeID != nextActive
+        let activeMoved=nextActive.map { id in
+            next.count==items.count && next.firstIndex(where:{$0.id==id}) != items.firstIndex(where:{$0.id==id})
+        } ?? false
+        let selectionChanged=activeID != nextActive || activeMoved
         let wasCentering=centering
         let geometryChanged=height != newHeight || next.count != items.count || zip(next,items).contains{
             $0.id != $1.id || $0.imageWidth(height:newHeight) != $1.imageWidth(height:newHeight)

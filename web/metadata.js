@@ -7,6 +7,35 @@ export async function binary(blob) {
     r.readAsBinaryString(blob);
   });
 }
+// A JPEG APP1 segment is at most 64 KiB. Read a bounded prefix so
+// thumbnail sorting never needs a second full image in memory.
+export async function jpegTime(file) {
+  if (!/\.jpe?g$/i.test(file.name) && file.type !== "image/jpeg") return;
+  try {
+    const data = exif.load(await binary(file.slice(0, 256 * 1024)));
+    const tags = data.Exif;
+    for (const [value, sub, zone] of [
+      [tags[36867], tags[37521], tags[36881]],
+      [tags[36868], tags[37522], tags[36882]],
+      [data["0th"][306], tags[37520], tags[36880]],
+    ]) {
+      const match = /^(\d{4}):(\d\d):(\d\d) (\d\d:\d\d:\d\d)$/.exec(value);
+      if (!match) continue;
+      const [, year, month, day, clock] = match;
+      const ms = String(sub ?? "")
+        .slice(0, 3)
+        .padEnd(3, "0");
+      const offset = /^[+-]\d\d:\d\d$/.test(zone) ? zone : "";
+      const t = Date.parse(
+        year + "-" + month + "-" + day + "T" + clock + "." + ms + offset,
+      );
+      if (Number.isFinite(t)) return t;
+    }
+  } catch {
+    // A missing or malformed EXIF block must not prevent a preview.
+  }
+}
+
 export async function exifBytes(file, width, height) {
   if (!/\.jpe?g$/i.test(file.name)) return null;
   const src = exif.load(await binary(file));

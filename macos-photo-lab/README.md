@@ -89,6 +89,15 @@ starts at the first photo and **⇧←** starts at the last. The same device
 import and offline rules apply as when clicking.
 Double-click any photo to select it and open it in the editor.
 
+The carousel always runs from **oldest on the left to newest on the right**.
+Studio uses the capture timestamp, including fractional seconds and UTC offsets
+when available. Photos still on a camera use the date supplied by the device.
+If a local file has no capture time, Studio tries the device date, the TIFF
+timestamp and then the file dates. Filenames break ties. Virtual copies stay
+beside the source. Arrow navigation and Shift selections follow this order.
+The grid keeps its own order. Older libraries sort after a background metadata
+scan and save the dates for future launches.
+
 Only highlighted photos appear in a folder's carousel. Click a carousel thumbnail or **Edit Selected** to edit.
 Click the folder again to reopen and refresh its grid. The grid chooses
 which photos to show. Multi-selection in the carousel still controls

@@ -1,4 +1,66 @@
 import Foundation
+import ImageIO
+
+/// Read only image properties, never develop the RAW or decode its pixels.
+/// Each batch owns its formatter and runs on a background queue.
+struct PhotoCaptureTime {
+    private let parser:DateFormatter = {
+        let f=DateFormatter()
+        f.locale=Locale(identifier:"en_US_POSIX")
+        f.calendar=Calendar(identifier:.gregorian)
+        f.dateFormat="yyyy:MM:dd HH:mm:ss"
+        return f
+    }()
+
+    func parse(_ value:Any?,fraction:Any?=nil,offset:Any?=nil)->Date? {
+        guard let text=value as? String,text.count==19 else{return nil}
+        var zone=TimeZone.current
+        if let raw=offset as? String,raw.count==6,raw.first=="+" || raw.first=="-",
+           raw.dropFirst(3).first==":",let hours=Int(raw.dropFirst().prefix(2)),let mins=Int(raw.suffix(2)),
+           (0...14).contains(hours),(0...59).contains(mins),
+           let explicit=TimeZone(secondsFromGMT:(hours*60+mins)*60*(raw.first=="-" ? -1:1)) {
+            zone=explicit
+        }
+        parser.timeZone=zone
+        guard let date=parser.date(from:text) else{return nil}
+        let digits=(fraction as? String)?.prefix(while:{$0.isNumber}) ?? ""
+        return date.addingTimeInterval(Double("0."+digits) ?? 0)
+    }
+
+    func read(_ url:URL,deviceDate:Date?=nil)->Date? {
+        let options=[kCGImageSourceShouldCache:false] as CFDictionary
+        if let source=CGImageSourceCreateWithURL(url as CFURL,options),
+           let info=CGImageSourceCopyPropertiesAtIndex(source,0,options) as? [String:Any] {
+            let exif=info[kCGImagePropertyExifDictionary as String] as? [String:Any] ?? [:]
+            for suffix in ["Original","Digitized"] {
+                if let date=parse(exif["DateTime"+suffix],
+                                  fraction:exif["SubsecTime"+suffix] ?? exif["SubSecTime"+suffix],
+                                  offset:exif["OffsetTime"+suffix]) {return date}
+            }
+            if let deviceDate {return deviceDate}
+            if let tiff=info[kCGImagePropertyTIFFDictionary as String] as? [String:Any],
+               let date=parse(tiff["DateTime"],fraction:exif["SubsecTime"],offset:exif["OffsetTime"]) {return date}
+        }
+        if let deviceDate {return deviceDate}
+        let attributes=try? FileManager.default.attributesOfItem(atPath:url.path)
+        return attributes?[.modificationDate] as? Date ?? attributes?[.creationDate] as? Date
+    }
+
+    func dates(for urls:[URL],deviceDates:[URL:Date]=[:])->[URL:Date] {
+        var result=[URL:Date]()
+        for url in Set(urls) {
+            if Task.isCancelled {break}
+            result[url]=autoreleasepool {read(url,deviceDate:deviceDates[url])}
+        }
+        return result
+    }
+
+    static func precedes(_ left:Date?,_ right:Date?,_ a:String,_ b:String)->Bool {
+        if left != right {return (left ?? .distantPast) < (right ?? .distantPast)}
+        return a.localizedStandardCompare(b) == .orderedAscending
+    }
+}
+
 
 enum FilmstripSizing {
     static let minimum=50.0
@@ -112,6 +174,7 @@ struct FilmstripSession<State:Equatable> {
         var referencePaneEnabled:Bool?=nil
         var showsReference:Bool {referencePaneEnabled==true}
         var displayName:String {virtualCopy?.displayName(for:source) ?? source.lastPathComponent}
+        var captureDate:Date?=nil
         var history=EditHistory<State>()
     }
     private let inherit:(State)->State
@@ -122,6 +185,60 @@ struct FilmstripSession<State:Equatable> {
     }
 
     private(set) var entries:[Entry]=[]
+    // Keep grid membership and import order separate from the carousel.
+    // Rebuild only on structural or timestamp changes, never for thumbnail frames.
+    private(set) var chronologicalIDs:[UUID]=[]
+    private mutating func orderCarousel() {
+        let groups=Dictionary(grouping:entries.indices,by:{entries[$0].source})
+        let keys=groups.map { source,indices in
+            (indices:indices,date:indices.compactMap{entries[$0].captureDate}.first,
+             name:source.lastPathComponent,path:source.path)
+        }
+        chronologicalIDs=keys.sorted { a,b in
+            if a.date==b.date && a.name==b.name {return a.path<b.path}
+            return PhotoCaptureTime.precedes(a.date,b.date,a.name,b.name)
+        }.flatMap { group -> [UUID] in
+            var ids=group.indices.map{entries[$0].id}
+            if ids.count>1,let original=group.indices.firstIndex(where:{entries[$0].virtualCopy==nil}),original>0 {
+                ids.insert(ids.remove(at:original),at:0)
+            }
+            return ids
+        }
+    }
+    func orderedSelection(_ sources:Set<URL>)->[UUID] {
+        chronologicalIDs.filter { id in
+            guard let i=indices[id] else{return false}
+            return sources.contains(entries[i].source)
+        }
+    }
+    func cameraOrder(_ slots:[(id:UUID,local:URL?,date:Date?,name:String)])->[UUID] {
+        let sources=Set(slots.compactMap(\.local))
+        let local=orderedSelection(sources)
+        let pending=slots.filter{slot in slot.local.flatMap{originalID(for:$0)}==nil}
+        guard !pending.isEmpty else{return local}
+        // Merge pending camera items with the already sorted local stream.
+        let remote=pending.sorted{PhotoCaptureTime.precedes($0.date,$1.date,$0.name,$1.name)}
+        var result=[UUID](),i=0
+        for id in local {
+            guard let index=indices[id] else{continue}
+            let entry=entries[index]
+            let name=entry.source.lastPathComponent
+            while i<remote.count && PhotoCaptureTime.precedes(remote[i].date,entry.captureDate,remote[i].name,name) {
+                result.append(remote[i].id)
+                i+=1
+            }
+            result.append(id)
+        }
+        result.append(contentsOf:remote.dropFirst(i).map(\.id))
+        return result
+    }
+    mutating func applyCaptureDates(_ dates:[URL:Date]) {
+        guard !dates.isEmpty else{return}
+        for i in entries.indices {
+            if let date=dates[entries[i].source] {entries[i].captureDate=date}
+        }
+        orderCarousel()
+    }
     private(set) var selectedID:UUID?
     private(set) var selectedIDs:Set<UUID>=[]
     private var selectionAnchor:UUID? { didSet { rangeBase = [] } }
@@ -132,6 +249,7 @@ struct FilmstripSession<State:Equatable> {
     private var sourceIDs:[SourceIdentity:UUID]=[:]
     func entry(id:UUID?)->Entry? {id.flatMap{indices[$0]}.map{entries[$0]}}
     private mutating func rebuildIndices() {
+        orderCarousel()
         indices=Dictionary(uniqueKeysWithValues:entries.enumerated().map{($0.element.id,$0.offset)})
         sourceIDs=Dictionary(uniqueKeysWithValues:entries.map{(SourceIdentity($0),$0.id)})
     }
@@ -158,22 +276,23 @@ struct FilmstripSession<State:Equatable> {
 
     /// Keep drop order, deduplicate identical file paths, and return the IDs
     /// in the order supplied (including already queued files).
-    mutating func append(_ urls:[URL],initialState:State)->(ids:[UUID],added:[Entry]) {
-        appendVariants(urls.map{($0,nil)},initialState:initialState)
+    mutating func append(_ urls:[URL],initialState:State,dates:[URL:Date]=[:])->(ids:[UUID],added:[Entry]) {
+        appendVariants(urls.map{($0,nil)},initialState:initialState,dates:dates)
     }
-    mutating func appendVariants(_ variants:[(source:URL,virtualCopy:VirtualPhotoCopy?)],initialState:State)->(ids:[UUID],added:[Entry]) {
+    mutating func appendVariants(_ variants:[(source:URL,virtualCopy:VirtualPhotoCopy?)],initialState:State,dates:[URL:Date]=[:])->(ids:[UUID],added:[Entry]) {
         var ids:[UUID]=[],added:[Entry]=[],seen=Set<UUID>()
         for variant in variants {
             let key=SourceIdentity(variant.source,variant.virtualCopy)
             if let existing=sourceIDs[key] {
                 if seen.insert(existing).inserted {ids.append(existing)}
             } else {
-                let entry=Entry(id:UUID(),source:key.source,state:initialState,virtualCopy:variant.virtualCopy)
+                let entry=Entry(id:UUID(),source:key.source,state:initialState,virtualCopy:variant.virtualCopy,captureDate:dates[key.source])
                 indices[entry.id]=entries.count;sourceIDs[key]=entry.id
                 entries.append(entry);added.append(entry)
                 seen.insert(entry.id);ids.append(entry.id)
             }
         }
+        if !added.isEmpty {orderCarousel()}
         return (ids,added)
     }
 
@@ -184,7 +303,7 @@ struct FilmstripSession<State:Equatable> {
         entries=entries.flatMap {entry -> [Entry] in
             guard selectedIDs.contains(entry.id) else{return [entry]}
             let state=effectiveState(entry,active:activeState)
-            let copy=Entry(id:UUID(),source:entry.source,state:state,opened:true,virtualCopy:VirtualPhotoCopy(createdAt:time),reference:entry.reference,referencePaneEnabled:entry.referencePaneEnabled)
+            let copy=Entry(id:UUID(),source:entry.source,state:state,opened:true,virtualCopy:VirtualPhotoCopy(createdAt:time),reference:entry.reference,referencePaneEnabled:entry.referencePaneEnabled,captureDate:entry.captureDate)
             pairs.append((entry,copy))
             return [entry,copy]
         }

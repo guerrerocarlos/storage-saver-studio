@@ -106,19 +106,14 @@ final class Model: ObservableObject {
     // Keep editable entries in one library. A source supplies the visible order
     // for rendering, keyboard navigation, range selection and batch exports.
     var collectionIDs:[UUID] {
-        if showingEntireLibrary {return filmstrip.entries.map(\.id)}
-        let grouped=Dictionary(grouping:filmstrip.entries,by: \.source)
+        if showingEntireLibrary {return filmstrip.chronologicalIDs}
         if collection == .camera {
-            var seen=Set<URL>()
-            return cameraSync.selectedSlots.flatMap { slot -> [UUID] in
-                guard let url=slot.local else{return [slot.id]}
-                guard seen.insert(url).inserted else{return []}
-                return grouped[url]?.map(\.id) ?? [slot.id]
-            }
+            let slots=cameraSync.selectedSlots
+            return filmstrip.cameraOrder(slots.map{($0.id,$0.local,$0.capture.date,$0.capture.name)})
         }
         let chosen=collection == .all ? librarySelection : currentFolder?.selected ?? []
         let files=collection == .all ? libraryGrid : folderFiles
-        return files.filter{chosen.contains($0)}.flatMap{grouped[$0]?.map(\.id) ?? []}
+        return filmstrip.orderedSelection(chosen.intersection(files))
     }
     private func sourcePresentation(_ id:UUID)->FilmstripPresentationItem? {
         if let entry=filmstrip.entry(id:id) {return filmstripPresentationItem(entry)}
@@ -400,6 +395,7 @@ final class Model: ObservableObject {
     @MainActor private func registerOriginals(_ urls:[URL]) async {
         let needed=urls.filter{filmstrip.originalID(for:$0)==nil}
         guard !needed.isEmpty else{return}
+        let deviceDates=cameraSync.localCaptureDates
         let result=await Task.detached(priority:.utility) {
             var defaults:[URL:UnsavedSettings]=[:],hdr=Set<URL>(),checked=Set<URL>()
             var errorMessage:String?
@@ -411,10 +407,10 @@ final class Model: ObservableObject {
                 }
                 if PhotoSource.isRendered(url),AuxiliaryImage.calibratedHDR(url) != nil {hdr.insert(url)}
             }
-            return (defaults,hdr,errorMessage)
+            return (defaults,hdr,errorMessage,PhotoCaptureTime().dates(for:needed,deviceDates:deviceDates))
         }.value
         guard !Task.isCancelled else{return}
-        let added=filmstrip.append(needed,initialState:editState).added
+        let added=filmstrip.append(needed,initialState:editState,dates:result.3).added
         applyOriginalDefaults(added,hdrSources:result.1,folderDefaults:result.0)
         if let message=result.2 {showError(message)}
         scheduleViewport()
@@ -639,7 +635,7 @@ final class Model: ObservableObject {
         filmstripPresentationDirty=false;filmstripPresentationUrgent=false
         // Snapshot only upon mutation, never as part of ContentView.body or
         // scrolling. The view owns immutable NSImages until the next publish.
-        let items=showingEntireLibrary ? filmstrip.entries.map(filmstripPresentationItem):collectionIDs.compactMap(sourcePresentation)
+        let items=collectionIDs.compactMap(sourcePresentation)
         filmstripPresentation.publish(items,active:filmstripCenterID)
     }
     private struct StaticCarouselJob {
@@ -1038,6 +1034,7 @@ final class Model: ObservableObject {
             guard let exported=filmstripThumbnails[entry.id]?.exportedURL else{return nil}
             return (exported.standardizedFileURL,entry.source)
         }
+        let deviceDates=cameraSync.localCaptureDates
         profileQueue.async {
             var resolved:[(source:URL,imported:ExportedPhotoImport?)]=[]
             var missing:[ExportedPhotoImport]=[]
@@ -1063,6 +1060,7 @@ final class Model: ObservableObject {
                 catch {failures.append("Cannot load folder defaults in "+folder.lastPathComponent+": "+error.localizedDescription)}
             }
             let hdrSources=Set(resolved.filter{$0.imported==nil && PhotoSource.isRendered($0.source) && AuxiliaryImage.calibratedHDR($0.source) != nil}.map{$0.source.standardizedFileURL})
+            let dates=PhotoCaptureTime().dates(for:resolved.map{$0.source.standardizedFileURL},deviceDates:deviceDates)
             DispatchQueue.main.async {
                 for imported in missing {
                     let panel=NSOpenPanel()
@@ -1075,7 +1073,7 @@ final class Model: ObservableObject {
                         else {failures.append("Expected "+imported.sourceName+"; the selected file was not used.")}
                     }
                 }
-                self.applyReopenedExports(resolved,hdrSources:hdrSources,folderDefaults:folderDefaults,completion:completion)
+                self.applyReopenedExports(resolved,dates:dates,hdrSources:hdrSources,folderDefaults:folderDefaults,completion:completion)
                 if !failures.isEmpty {self.showError(failures.joined(separator:"\n"))}
             }
         }
@@ -1101,18 +1099,19 @@ final class Model: ObservableObject {
             }
         }
     }
-    private func applyReopenedExports(_ items:[(source:URL,imported:ExportedPhotoImport?)],hdrSources:Set<URL>,folderDefaults:[URL:UnsavedSettings],completion:(()->Void)?) {
+    private func applyReopenedExports(_ items:[(source:URL,imported:ExportedPhotoImport?)],dates:[URL:Date],hdrSources:Set<URL>,folderDefaults:[URL:UnsavedSettings],completion:(()->Void)?) {
         guard !items.isEmpty else{return}
         // If a RAW is loading, defer the whole import rather than modifying its
         // settings mid-development. The next main-queue check is inexpensive.
         if busy {
-            DispatchQueue.main.asyncAfter(deadline:.now()+0.2) {self.applyReopenedExports(items,hdrSources:hdrSources,folderDefaults:folderDefaults,completion:completion)}
+            DispatchQueue.main.asyncAfter(deadline:.now()+0.2) {self.applyReopenedExports(items,dates:dates,hdrSources:hdrSources,folderDefaults:folderDefaults,completion:completion)}
             return
         }
         if !showingEntireLibrary || gridVisible {
             scanGeneration=UUID();gridVisible=false;collection = .all;librarySelection=[];waitingForCamera=nil
         }
-        let result=filmstrip.appendVariants(items.map{($0.source,$0.imported?.sidecar.virtualCopy)},initialState:editState)
+        let result=filmstrip.appendVariants(items.map{($0.source,$0.imported?.sidecar.virtualCopy)},initialState:editState,dates:dates)
+        indexMissingDates(result.added)
         guard let first=result.ids.first else{return}
         filmstrip.selectOnly(first)
         let originals=Set(items.filter{$0.imported==nil}.map{$0.source.standardizedFileURL})
@@ -1155,6 +1154,20 @@ final class Model: ObservableObject {
         persistSettings()
         completion?()
     }
+    // Old manifests and manually relocated originals have no cached timestamp.
+    // Keep startup responsive and publish one reorder after the metadata scan.
+    private func indexMissingDates(_ entries:[FilmstripSession<EditState>.Entry]) {
+        let urls=entries.compactMap{$0.captureDate==nil ? $0.source:nil}
+        guard !urls.isEmpty else{return}
+        let deviceDates=cameraSync.localCaptureDates
+        availabilityQueue.async {
+            let dates=PhotoCaptureTime().dates(for:urls,deviceDates:deviceDates)
+            DispatchQueue.main.async {
+                self.filmstrip.applyCaptureDates(dates)
+                self.persistSettings(deferred:true)
+            }
+        }
+    }
     private func restoreFilmstrip(_ saved:PersistedFilmstrip,requestedURL:URL?) {
         let availableRecords=saved.entries.filter{$0.source.isFileURL && FileManager.default.fileExists(atPath:$0.source.path)}
         let entries=availableRecords.map {record in
@@ -1162,9 +1175,10 @@ final class Model: ObservableObject {
             state.advanced.migrateCurves()
             state.advanced.syncFavorites(hdrStrength:state.controls.hdr)
             return FilmstripSession<EditState>.Entry(id:record.id,source:record.source.standardizedFileURL,
-                state:state,opened:record.opened,disposition:record.disposition ?? .unmarked,virtualCopy:record.virtualCopy,reference:record.reference,referencePaneEnabled:record.referencePaneEnabled)
+                state:state,opened:record.opened,disposition:record.disposition ?? .unmarked,virtualCopy:record.virtualCopy,reference:record.reference,referencePaneEnabled:record.referencePaneEnabled,captureDate:record.captureDate)
         }
         filmstrip.restoreEntries(entries)
+        indexMissingDates(entries)
         for record in availableRecords {
             var thumbnail=FilmstripThumbnail()
             if record.rendered {thumbnail.renderState.restorePreviouslyRendered()}
@@ -1265,6 +1279,8 @@ final class Model: ObservableObject {
             }
         }
         let activeRemoved=filmstrip.selectedID.map{missing.contains($0)} ?? false
+        let oldOrder=activeRemoved ? collectionIDs:[]
+        let oldIndex=filmstrip.selectedID.flatMap{oldOrder.firstIndex(of:$0)} ?? 0
         if activeRemoved {clearSliderDraft()}
         if undoable,case .folder(let folder)=collection,let index=folders.firstIndex(where:{$0.url==folder}) {
             let originals=filmstrip.entries.filter{missing.contains($0.id) && $0.virtualCopy==nil}.map(\.source)
@@ -1277,7 +1293,7 @@ final class Model: ObservableObject {
         if !undoable {
             cameraSync.missingCopies(Set(filmstrip.entries.filter{missing.contains($0.id)}.map(\.source)))
         }
-        let replacement=filmstrip.remove(missing)
+        _=filmstrip.remove(missing)
         for id in missing {
             cancelBackgroundPreview(id)
             previewCache.remove(id);thumbnailBudget.remove(id)
@@ -1296,8 +1312,11 @@ final class Model: ObservableObject {
             history=EditHistory<EditState>();publishHistoryAvailability()
             name="No photo selected";status="Drop file here"
             UserDefaults.standard.removeObject(forKey:"lastRaw")
-            if let next=replacement,showingEntireLibrary || collectionIDs.contains(next) {selectFilmstrip(next)}
-            else if let first=collectionIDs.first {openCarouselItem(first)}
+            let remaining=collectionIDs
+            if !remaining.isEmpty {
+                let index=oldOrder.prefix(oldIndex).filter{!missing.contains($0)}.count
+                openCarouselItem(remaining[min(index,remaining.count-1)])
+            }
             else if !showingEntireLibrary {gridVisible=true}
         }
         publishHistoryAvailability()
@@ -1391,27 +1410,21 @@ final class Model: ObservableObject {
         if waitingForCamera==nil {filmstrip.selectAll(in:showingEntireLibrary ? nil:collectionIDs)}
     }
     func switchPhoto(_ direction:Int,extending:Bool=false) {
-        if !showingEntireLibrary {
-            let ids=collectionIDs
-            let next=filmstripCenterID.flatMap{ids.firstIndex(of:$0)}.map{$0+direction} ?? 0
-            guard ids.indices.contains(next) else{return}
-            let id=ids[next]
-            if !extending {openCarouselItem(id);return}
-            if collection == .camera,cameraSync.indices[id] != nil {
-                // Keep the current selection until the requested copy is registered.
-                waitingForCamera=id
-                extendingCameraRange=true
-                cameraSync.prioritize(id)
-                markFilmstripPresentation(urgent:true)
-                return
-            }
-            waitingForCamera=nil
-            selectFilmstrip(id,range:true,extending:true)
+        let ids=collectionIDs
+        let next=filmstripCenterID.flatMap{ids.firstIndex(of:$0)}.map{$0+direction} ?? 0
+        guard ids.indices.contains(next) else{return}
+        let id=ids[next]
+        if !extending {openCarouselItem(id);return}
+        if collection == .camera,cameraSync.indices[id] != nil {
+            // Keep the current selection until the requested copy is registered.
+            waitingForCamera=id
+            extendingCameraRange=true
+            cameraSync.prioritize(id)
+            markFilmstripPresentation(urgent:true)
             return
         }
-        if let next=filmstrip.neighbor(from:pendingFilmstripSelection ?? filmstrip.selectedID,direction:direction) {
-            selectFilmstrip(next,range:extending,extending:extending)
-        }
+        waitingForCamera=nil
+        selectFilmstrip(id,range:true,extending:true)
     }
     func selectFilmstripFromUser(_ id:UUID,selection:FilmstripClickSelection) {
         // Clicking a thumbnail must leave editable slider text fields so
@@ -1434,7 +1447,7 @@ final class Model: ObservableObject {
         guard let entry=filmstrip.entry(id:id) else{return}
         if !FileManager.default.fileExists(atPath:entry.source.path) {removeCarouselPhotos([id]);return}
         if !preserveSelection {
-            if range {filmstrip.selectRange(to:id,in:showingEntireLibrary ? nil:collectionIDs,extending:extending)} else {filmstrip.selectOnly(id)}
+            if range {filmstrip.selectRange(to:id,in:collectionIDs,extending:extending)} else {filmstrip.selectOnly(id)}
         }
         if id != filmstrip.selectedID || busy || !ready {prepareSwitchPreview(entry)}
         if busy {
@@ -1887,7 +1900,7 @@ final class Model: ObservableObject {
             return PersistedFilmstrip.Record(id:entry.id,source:entry.source,
                 state:entry.id==filmstrip.selectedID ? editState:entry.state,
                 opened:entry.opened,exportedURL:thumbnail?.exportedURL,rendered:thumbnail?.rendered ?? false,
-                disposition:entry.disposition == .unmarked ? nil:entry.disposition,virtualCopy:entry.virtualCopy,reference:entry.reference,referencePaneEnabled:entry.referencePaneEnabled)
+                disposition:entry.disposition == .unmarked ? nil:entry.disposition,virtualCopy:entry.virtualCopy,reference:entry.reference,referencePaneEnabled:entry.referencePaneEnabled,captureDate:entry.captureDate)
         }
         return PersistedFilmstrip(entries:records,selectedID:filmstrip.selectedID)
     }

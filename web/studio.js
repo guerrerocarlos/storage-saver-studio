@@ -131,8 +131,33 @@ function worker() {
 // A single preview worker owns the developed sample. Changes while it is
 // busy only set pending, so its next request reads the latest controls.
 const preview = worker();
+const nameOrder = new Intl.Collator(undefined, { numeric: true });
+function chronological(a, b) {
+  return (
+    (a.captureTime ?? a.file.lastModified) -
+      (b.captureTime ?? b.file.lastModified) ||
+    nameOrder.compare(a.file.name, b.file.name) ||
+    a.source - b.source
+  );
+}
+function recordTime(p, value) {
+  if (!Number.isFinite(value) || p.captureTime != null || !photos.includes(p))
+    return;
+  for (const photo of photos)
+    if (photo.file === p.file) photo.captureTime = value;
+  const previous = [...photos];
+  photos.sort(chronological);
+  if (photos.some((photo, i) => photo !== previous[i])) strip();
+  else scheduleStore();
+}
 function job(p) {
-  return { id: p.source, file: p.file, edit: p.edit, output };
+  return {
+    id: p.source,
+    file: p.file,
+    edit: p.edit,
+    output,
+    readTime: !demo && p.captureTime == null,
+  };
 }
 function bitmap(canvas, image) {
   canvas.width = image.width;
@@ -160,6 +185,7 @@ function fillStrip() {
       fillStrip();
     };
     thumbs.onmessage = ({ data }) => {
+      recordTime(p, data.captureTime);
       if (photos.includes(p) && !p.thumb && data.thumb)
         thumbnail(p, data.thumb, true);
       next();
@@ -396,6 +422,7 @@ preview.onerror = (e) => {
   note("Preview unavailable. " + e.message, 0);
 };
 preview.onmessage = ({ data: r }) => {
+  recordTime(owner.active, r.captureTime);
   busy = false;
   const valid =
     active &&
@@ -632,6 +659,7 @@ function restore(from, to) {
   to.push(snapshot());
   const s = from.pop();
   photos = s.photos;
+  if (!demo) photos.sort(chronological);
   selected = s.selected;
   for (const [p, edit, mark] of s.values) {
     p.edit = edit;
@@ -850,6 +878,7 @@ async function load(files, sample = false) {
     mark: "",
   }));
   photos.push(...added);
+  if (!demo) photos.sort(chronological);
   select(added[0]);
   queue.push(...added);
   fillStrip();
@@ -2119,7 +2148,9 @@ async function start() {
       by("graph").hidden = scope.value === "None";
       tab = state.tab;
       hdrDisplay = state.hdrDisplay;
-      activate(photos[state.active]);
+      const current = photos[state.active];
+      photos.sort(chronological);
+      activate(current);
       queue.push(...photos);
       fillStrip();
       return;

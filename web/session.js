@@ -74,7 +74,8 @@ export function storeSession(state) {
   const manifest = state && {
     ...state,
     photos: state.photos.map(
-      ({ name, file, source, reference, edit, mark }) => ({
+      ({ name, file, source, reference, edit, mark, captureTime }) => ({
+        captureTime,
         name,
         file: add(file),
         source,

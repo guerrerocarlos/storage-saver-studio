@@ -1,7 +1,53 @@
 import Foundation
+import ImageIO
 
 @main struct FilmstripTests {
-    static func main() {
+    static func chronology() throws {
+        let reader=PhotoCaptureTime()
+        let date=reader.parse("2020:01:01 04:00:00",fraction:"231",offset:"+04:00")!
+        precondition(abs(date.timeIntervalSince1970-1577836800.231)<0.00001)
+        precondition(reader.parse("0000:00:00 00:00:00")==nil)
+        let folder=FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at:folder,withIntermediateDirectories:true)
+        defer {try? FileManager.default.removeItem(at:folder)}
+        let late=folder.appendingPathComponent("a.jpg")
+        let early=folder.appendingPathComponent("z.jpg")
+        let middle=folder.appendingPathComponent("b.jpg")
+        let image=CGContext(data:nil,width:8,height:8,bitsPerComponent:8,bytesPerRow:0,
+            space:CGColorSpaceCreateDeviceRGB(),bitmapInfo:CGImageAlphaInfo.noneSkipLast.rawValue)!.makeImage()!
+        for (url,sub) in [(late,"980"),(early,"120"),(middle,"")] {
+            let writer=CGImageDestinationCreateWithURL(url as CFURL,"public.jpeg" as CFString,1,nil)!
+            let tags = sub.isEmpty ? [:] : ["DateTimeOriginal":"2020:01:01 00:00:00","SubsecTimeOriginal":sub,"OffsetTimeOriginal":"+00:00"]
+            CGImageDestinationAddImage(writer,image,[kCGImagePropertyExifDictionary:tags] as CFDictionary)
+            precondition(CGImageDestinationFinalize(writer))
+        }
+        let dates=reader.dates(for:[late,early,middle],deviceDates:[middle:date])
+        precondition(dates[early]! < date && dates[late]! > date && dates[middle]==date)
+        let modified=Date(timeIntervalSince1970:1600000000)
+        try FileManager.default.setAttributes([.modificationDate:modified],ofItemAtPath:middle.path)
+        precondition(reader.read(middle)==modified)
+        var library=FilmstripSession<Int>()
+        let ids=library.append([late,early,middle],initialState:0,dates:dates).ids
+        precondition(library.chronologicalIDs==[ids[1],ids[2],ids[0]])
+        precondition(library.orderedSelection([late,early])==[ids[1],ids[0]])
+        library.selectOnly(ids[2])
+        let copy=library.duplicateSelected(activeState:1)[0].copy
+        let pending=UUID()
+        let camera=library.cameraOrder([(UUID(),late,nil,"a.jpg"),(pending,nil,date.addingTimeInterval(0.1),"card.jpg"),
+                                        (UUID(),middle,date,"b.jpg"),(UUID(),early,nil,"z.jpg")])
+        precondition(camera==[ids[1],ids[2],copy.id,pending,ids[0]])
+        library.selectRange(to:ids[0],in:library.chronologicalIDs,extending:true)
+        precondition(library.selectedIDs==[ids[2],copy.id,ids[0]])
+        var restored=FilmstripSession<Int>()
+        restored.restoreEntries(library.entries)
+        precondition(restored.chronologicalIDs==library.chronologicalIDs)
+        let before=library.entries.map(\.id)
+        library.applyCaptureDates([late:date.addingTimeInterval(-30)])
+        precondition(library.chronologicalIDs.first==ids[0] && library.entries.map(\.id)==before)
+        print("EXIF order, fractional seconds, timezone, device dates, file fallback, virtual copies and chronological ranges verified")
+    }
+    static func main() throws {
+        try chronology()
         var session=FilmstripSession<Int>()
         let a=URL(fileURLWithPath:"/tmp/a.CR3"),b=URL(fileURLWithPath:"/tmp/b.CR3")
         let result=session.append([a,b,a],initialState:0)
