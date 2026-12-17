@@ -466,3 +466,5 @@ measured by the full export encoder, including capture metadata. Measurement
 runs in the background without saving a file. The ≈ marker stays visible until
 measurement completes. Changing photos or settings discards stale results.
 Full-resolution measurement can take longer for RAW and HDR files.
+
+Save All and filtered batch saves are available while browsing the grid. The grid shows white hearts for picks and X marks for rejections. Carousel photos with a successful export show a white diskette at the top right.

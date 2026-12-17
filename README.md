@@ -226,3 +226,5 @@ an unpublished version from the corrected main branch without overwriting an
 already published release. Hosted headless CI tests CPU fallback and independently decodes Ultra HDR JPEG with libultrahdr to verify the gain map and reconstructed HDR pixels. It may skip
 window-server tests; run `./test.sh` locally
 for the full GPU and interactive test suite.
+
+Save All and filtered batch saves are available while browsing the grid. The grid shows white hearts for picks and X marks for rejections. Carousel photos with a successful export show a white diskette at the top right.

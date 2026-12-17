@@ -2828,13 +2828,17 @@ final class Model: ObservableObject {
         exportSession.chooseDestination(url)
         return true
     }
+    func gridDisposition(_ source:URL?)->PhotoDisposition {
+        guard let source,let id=filmstrip.originalID(for:source) else{return .unmarked}
+        return filmstrip.entry(id:id)?.disposition ?? .unmarked
+    }
     var batchExportScopes:Set<FilmstripExportScope> {
-        guard ready && !exporting && !cropEditing else{return []}
+        guard (ready || gridVisible) && !exporting && !cropEditing else{return []}
         return filmstrip.batchExportScopes(in:showingEntireLibrary ? nil:collectionIDs)
     }
     func export(chooseDestination:Bool=false,scope:FilmstripExportScope = .selection) {
         flushScrollAdjustment?();finishSliderDraft()
-        guard ready && !exporting && !cropEditing else{return}
+        guard (ready || (gridVisible && scope != .selection)) && !exporting && !cropEditing else{return}
         let visible=showingEntireLibrary ? nil:Set(collectionIDs)
         let items=filmstrip.exportItems(activeState:editState,scope:scope).filter{visible?.contains($0.entry.id) ?? true}
         guard !items.isEmpty else{return}

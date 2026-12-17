@@ -142,7 +142,7 @@ final class FilmstripNativeCell:NSView {
         syncBadge.contentTintColor=UITheme.native("text.primary")
         syncBadge.layer?.backgroundColor=UITheme.native("viewer.background").withAlphaComponent(0.8).cgColor
         mark.contentTintColor=UITheme.native("filmstrip.reviewMark")
-        savedBadge.contentTintColor=UITheme.native("filmstrip.exportMark")
+        savedBadge.contentTintColor = .white
         let active=item?.active==true
         let selected=item?.selected==true
         layer?.backgroundColor=UITheme.native(selected ? (active ? "filmstrip.active" : "filmstrip.selected") : "filmstrip.cell").cgColor
@@ -152,7 +152,22 @@ final class FilmstripNativeCell:NSView {
         dot.layer?.backgroundColor=UITheme.native(phase == .complete ? "filmstrip.complete" :
             phase == .rendering ? "filmstrip.rendering" : "filmstrip.pending").cgColor
     }
-    private static let savedBadgeImage=NSImage(systemSymbolName:"checkmark",accessibilityDescription:nil)
+    private static let savedBadgeImage:NSImage = {
+        let image=NSImage(size:NSSize(width:20,height:20),flipped:false) { _ in
+            NSColor.white.setStroke()
+            let outline=NSBezierPath()
+            outline.move(to:NSPoint(x:3,y:2));outline.line(to:NSPoint(x:17,y:2))
+            outline.line(to:NSPoint(x:17,y:15));outline.line(to:NSPoint(x:14,y:18))
+            outline.line(to:NSPoint(x:3,y:18));outline.close()
+            outline.lineWidth=1.8;outline.lineJoinStyle = .round;outline.stroke()
+            for rect in [NSRect(x:6,y:12,width:7,height:6),NSRect(x:6,y:2,width:8,height:7)] {
+                let path=NSBezierPath(rect:rect);path.lineWidth=1.4;path.stroke()
+            }
+            return true
+        }
+        image.isTemplate=true
+        return image
+    }()
     private static let placeholder=NSImage(systemSymbolName:"photo.on.rectangle.angled",accessibilityDescription:nil)?.withSymbolConfiguration(.init(pointSize:28,weight:.regular))
     private func updatePicture() {
         guard let item=item else{return}
@@ -174,8 +189,8 @@ final class FilmstripNativeCell:NSView {
         let cornerX=picture.frame.maxX-6
         let cornerY=picture.frame.maxY-6
         syncBadge.frame=NSRect(x:picture.frame.minX+4,y:picture.frame.minY+4,width:20,height:20)
-        savedBadge.frame=NSRect(x:cornerX-size,y:cornerY-size,width:size,height:size)
-        let markRight=savedBadge.isHidden ? cornerX:savedBadge.frame.minX-4
+        savedBadge.frame=NSRect(x:cornerX-size,y:picture.frame.minY+6,width:size,height:size)
+        let markRight=cornerX
         mark.frame=NSRect(x:markRight-size,y:cornerY-size,width:size,height:size)
     }
     /// Only the carousel's stationary-pointer tracker can enable comparison.

@@ -208,6 +208,7 @@ private struct PhotoGridTile: View {
     let file: URL?
     var cameraPreview: NSImage? = nil
     var offline = false
+    var disposition:PhotoDisposition = .unmarked
     let selected: Bool
     let toggle: () -> Void
     @State private var thumbnail: NSImage?
@@ -217,8 +218,14 @@ private struct PhotoGridTile: View {
             VStack(spacing: 6) {
                 Rectangle().fill(UITheme.color("viewer.background")).aspectRatio(1.5, contentMode: .fit)
                     .overlay {
-                        if let image = thumbnail ?? cameraPreview { Image(nsImage: image).resizable().scaledToFit().opacity(offline ? 0.5 : 1) }
+                        if let image = thumbnail ?? cameraPreview { Image(nsImage: image).resizable().scaledToFit().opacity(offline || disposition == .rejected ? 0.5 : 1) }
                         else { Image(systemName: "photo").foregroundStyle(.secondary) }
+                    }
+                    .overlay(alignment: .bottomTrailing) {
+                        if disposition != .unmarked {
+                            Image(systemName: disposition == .picked ? "heart.fill":"xmark")
+                                .font(.system(size:14,weight:.bold)).foregroundStyle(.white).padding(6)
+                        }
                     }
                     .overlay(alignment: .topLeading) {
                         if file == nil {
@@ -255,6 +262,7 @@ private struct PhotoGridTile: View {
 private struct CameraGridTile: View {
     let slot: CameraSync.Slot
     let sync: CameraSync
+    let disposition:PhotoDisposition
     let selected: Bool
     let offline: Bool
     let toggle: () -> Void
@@ -262,7 +270,7 @@ private struct CameraGridTile: View {
 
     var body: some View {
         PhotoGridTile(name: slot.capture.name, file: slot.local, cameraPreview: preview,
-                      offline: offline, selected: selected, toggle: toggle)
+                      offline: offline, disposition:disposition, selected: selected, toggle: toggle)
             .onAppear { preview = sync.thumbnail(slot.id) }
             .onReceive(sync.thumbnailReady) { id in
                 if id == slot.id { preview = sync.thumbnail(id) }
@@ -562,7 +570,7 @@ struct SourceBrowserView: View {
                         }.padding(5).background(UITheme.color("filmstrip.cell"), in: RoundedRectangle(cornerRadius: 7))
                     }.buttonStyle(.plain).focusEffectDisabled().help(url.path)
                 } else {
-                    PhotoGridTile(name: url.lastPathComponent, file: url, selected: selected, toggle: toggle).help(url.path)
+                    PhotoGridTile(name: url.lastPathComponent, file: url, disposition:model.gridDisposition(url), selected: selected, toggle: toggle).help(url.path)
                 }
             }.overlay {
                 if model.scanningFolder { ProgressView() }
@@ -586,7 +594,7 @@ struct SourceBrowserView: View {
                                     history: model.gridScroll, source: .folder(folder.url), keyboardTarget: model.gridKeyboardTarget,
                                     selected: folder.selected.contains, toggle: model.toggleGridPhoto,
                                     edit: model.editGridFile, include: { model.includeGridFiles($0) }) { file, selected, toggle in
-                        PhotoGridTile(name: file.lastPathComponent, file: file, selected: selected, toggle: toggle)
+                        PhotoGridTile(name: file.lastPathComponent, file: file, disposition:model.gridDisposition(file), selected: selected, toggle: toggle)
                     }
                     .id(folder.id)
                     .overlay {
@@ -614,7 +622,7 @@ struct SourceBrowserView: View {
                                     }, include: { slots in
                                         sync.include(slots.filter { !sync.scanning || $0.local != nil }.map(\.id))
                                     }) { slot, selected, toggle in
-                        CameraGridTile(slot: slot, sync: sync, selected: selected,
+                        CameraGridTile(slot: slot, sync: sync, disposition:model.gridDisposition(slot.local), selected: selected,
                                        offline: slot.local == nil && !sync.available.contains(slot.id) && !sync.scanning,
                                        toggle: toggle)
                             .disabled(sync.scanning && slot.local == nil)
