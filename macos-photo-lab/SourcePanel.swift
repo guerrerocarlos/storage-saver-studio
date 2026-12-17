@@ -24,6 +24,7 @@ struct SourcePanel: View {
         let action: @MainActor () async -> Void
     }
     @State private var removal: Removal?
+    @State private var ejectingVolume: URL?
     private var visibleVolumes: [URL] { volumes.filter { !sync.hiddenVolumes.contains($0) } }
     private var visibleCameras: [ICCameraDevice] {
         browser.cameras.filter { !sync.hiddenCameras.contains($0.studioID) }
@@ -51,8 +52,13 @@ struct SourcePanel: View {
             .padding(.horizontal, 9).frame(height: 30)
             .background(UITheme.color("overlay.ink").opacity(selected ? 0.15 : 0), in: RoundedRectangle(cornerRadius: 6))
             .contentShape(Rectangle())
-        }.buttonStyle(.plain).focusEffectDisabled()
+        }.buttonStyle(.plain).focusEffectDisabled().opacity(offline ? 0.5 : 1)
             .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+
+    private func isOffline(_ folder: URL) -> Bool {
+        guard folder.path.hasPrefix("/Volumes/") else { return false }
+        return !volumes.contains { folder.path == $0.path || folder.path.hasPrefix($0.path + "/") }
     }
 
     var body: some View {
@@ -68,47 +74,59 @@ struct SourcePanel: View {
                     cameraRow(id: saved.id, name: saved.name, connected: false)
                 }
                 ForEach(visibleVolumes, id: \.self) { volume in
-                    row(volume.lastPathComponent, icon: "externaldrive", selected: false) {
-                        model.chooseFolders(at: volume)
+                    row(volume.lastPathComponent, icon: "externaldrive", selected: model.collection == .volume(volume)) {
+                        model.showCollection(.volume(volume))
                     }.help("Choose a folder on " + volume.path)
                     .contextMenu {
+                        Button("Unmount and Eject…", systemImage: "eject") { ejectingVolume = volume }
                         removeButton(volume.lastPathComponent) { await sync.removeVolume(volume) }
                     }
                 }
                 if visibleVolumes.isEmpty && visibleCameras.isEmpty && offlineCameras.isEmpty {
                     Text("No devices connected").font(.caption).foregroundStyle(.secondary).padding(9)
                 }
-                HStack {
-                    heading("FOLDERS")
-                    Spacer()
-                    Button { model.chooseFolders() } label: {
-                        Image(systemName: "plus").frame(width: 26, height: 22)
-                    }.buttonStyle(.plain).padding(.top, 10).help("Add folders").accessibilityLabel("Add folders")
-                }
-                ForEach(model.folders) { folder in
-                    row(folder.url.lastPathComponent, icon: folder.importSelected == true ? "folder.badge.plus" : "folder",
-                        selected: model.collection == .folder(folder.url) ||
-                            (model.collection == .camera && sync.active?.folder == folder.url)) {
-                        model.showCollection(.folder(folder.url))
-                    }.help(folder.url.path).contextMenu {
-                        Toggle("Import Selected", isOn: Binding(get: { folder.importSelected == true },
-                            set: { model.setImportSelected($0, for: folder.url) })).disabled(!sync.ready)
-                        Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([folder.url]) }
-                        Button("Remove from Sidebar") {
-                            let key = DeviceCatalog.key(for: folder.url)
-                            if sync.catalogs[key] != nil {
-                                removal = Removal(name: folder.url.lastPathComponent) {
-                                    model.removeFolder(folder.url)
-                                    await sync.removeDevices([key])
-                                }
-                            } else { model.removeFolder(folder.url) }
-                        }
+                VStack(alignment: .leading, spacing: 3) {
+                    HStack {
+                        heading("FOLDERS")
+                        Spacer()
+                        Button { model.chooseFolders() } label: {
+                            Image(systemName: "plus").frame(width: 26, height: 22)
+                        }.buttonStyle(.plain).padding(.top, 10).help("Add folders").accessibilityLabel("Add folders")
                     }
-                    if sync.active?.folder == folder.url { importStatus }
+                    ForEach(model.folders) { folder in
+                        let offline = isOffline(folder.url)
+                        row(folder.url.lastPathComponent, icon: folder.importSelected == true ? "folder.badge.plus" : "folder",
+                            selected: model.collection == .folder(folder.url) ||
+                                (model.collection == .camera && sync.active?.folder == folder.url), offline: offline) {
+                            model.showCollection(.folder(folder.url))
+                        }.help(folder.url.path).contextMenu {
+                            Toggle("Import Selected", isOn: Binding(get: { folder.importSelected == true },
+                                set: { model.setImportSelected($0, for: folder.url) })).disabled(!sync.ready || offline)
+                            Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([folder.url]) }.disabled(offline)
+                            Button("Remove from Sidebar") {
+                                let key = DeviceCatalog.key(for: folder.url)
+                                if sync.catalogs[key] != nil {
+                                    removal = Removal(name: folder.url.lastPathComponent) {
+                                        model.removeFolder(folder.url)
+                                        await sync.removeDevices([key])
+                                    }
+                                } else { model.removeFolder(folder.url) }
+                            }
+                        }
+                        if sync.active?.folder == folder.url { importStatus }
+                    }
+                    if model.folders.isEmpty {
+                        Text("Drop folders here to browse photos in place.")
+                            .font(.callout).foregroundStyle(.secondary).padding(9)
+                    }
                 }
-                if model.folders.isEmpty {
-                    Text("Drop folders here to browse photos in place.")
-                        .font(.callout).foregroundStyle(.secondary).padding(9)
+                .dropDestination(for: String.self) { values, _ in
+                    let folders = values.compactMap(URL.init(string:)).filter { url in
+                        url.isFileURL && (try? url.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true
+                    }
+                    guard !folders.isEmpty else { return false }
+                    model.addFolders(folders, open: false)
+                    return true
                 }
             }.padding(.horizontal, 9).padding(.bottom, 16)
         }
@@ -122,6 +140,21 @@ struct SourcePanel: View {
             }
         } message: { _ in
             Text("Studio will delete cached previews for this source and stop queued imports. Originals, imported copies and edits will be kept.")
+        }
+        .confirmationDialog("Unmount and eject \(ejectingVolume?.lastPathComponent ?? "drive")?",
+            isPresented: Binding(get: { ejectingVolume != nil }, set: { if !$0 { ejectingVolume = nil } }),
+            titleVisibility: .visible) {
+            Button("Unmount and Eject", role: .destructive) {
+                guard let volume = ejectingVolume else { return }
+                ejectingVolume = nil
+                if !NSWorkspace.shared.unmountAndEjectDevice(atPath: volume.path) {
+                    model.showError("Couldn’t unmount and eject \(volume.lastPathComponent). Close any files using the drive and try again.")
+                }
+                refreshVolumes()
+            }
+            Button("Cancel", role: .cancel) { ejectingVolume = nil }
+        } message: {
+            Text("Folders on this drive will remain in the sidebar and appear dimmed until the drive is connected again.")
         }
         .onAppear { refreshVolumes() }
         .onReceive(NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.didMountNotification)) { _ in refreshVolumes() }
@@ -581,9 +614,48 @@ struct SourceBrowserView: View {
         }
     }
 
+    private func volumeBrowser(_ volume: URL) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            VStack(alignment: .leading, spacing: 5) {
+                Text(volume.lastPathComponent).font(.headline)
+                Text("Choose a folder to add it to Folders, or drag it there to keep it in the sidebar.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }.frame(maxWidth: .infinity, alignment: .leading).padding(16)
+            Divider()
+            if model.activeVolumeIsOffline {
+                Label("Drive is offline", systemImage: "externaldrive.badge.xmark")
+                    .foregroundStyle(.secondary).frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else if model.scanningFolder {
+                ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                ScrollView {
+                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 145, maximum: 240), spacing: 12)], spacing: 12) {
+                        ForEach([volume] + model.volumeDirectories, id: \.self) { folder in
+                            let relative = folder.path == volume.path ? "Entire card" :
+                                String(folder.path.dropFirst(volume.path.count)).trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+                            Button { model.addFolders([folder], open: false) } label: {
+                                VStack(spacing: 9) {
+                                    Image(systemName: "folder.fill").font(.system(size: 34)).foregroundStyle(.secondary)
+                                        .frame(maxWidth: .infinity).aspectRatio(1.6, contentMode: .fit)
+                                    Text(relative).font(.caption).lineLimit(2).truncationMode(.middle)
+                                }.padding(9).frame(maxWidth: .infinity)
+                                    .background(UITheme.color("filmstrip.cell"), in: RoundedRectangle(cornerRadius: 8))
+                            }.buttonStyle(.plain).focusEffectDisabled()
+                                .help("Click to add \(relative) to Folders, or drag it there")
+                                .accessibilityLabel("Add folder \(relative) to Folders")
+                                .draggable(folder.absoluteString)
+                        }
+                    }.padding(16)
+                }
+            }
+        }.background(UITheme.color("viewer.background"))
+    }
+
     var body: some View {
         Group {
-            if model.gridVisible, model.collection == .all {
+            if model.gridVisible, case .volume(let volume) = model.collection {
+                volumeBrowser(volume)
+            } else if model.gridVisible, model.collection == .all {
                 allPhotos
             } else if model.gridVisible, let folder = model.currentFolder {
                 let count = model.folderFiles.filter { folder.selected.contains($0) }.count

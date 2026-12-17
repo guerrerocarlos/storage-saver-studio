@@ -1,7 +1,7 @@
 import Foundation
 
 enum PhotoCollection: Equatable {
-    case all, camera, folder(URL)
+    case all, camera, folder(URL), volume(URL)
 }
 
 /// The moving end follows mouse ranges as well as keyboard repeats.
@@ -151,6 +151,28 @@ struct PhotoFolder: Codable, Equatable, Identifiable {
             }
         }
         return photos.sorted {
+            let order = $0.path.localizedStandardCompare($1.path)
+            return order == .orderedSame ? $0.path < $1.path : order == .orderedAscending
+        }
+    }
+
+    static func directories(of folder: URL) throws -> [URL] {
+        let manager = FileManager.default
+        var pending = [folder]
+        var directories: [URL] = []
+        while let directory = pending.popLast() {
+            let children = try manager.contentsOfDirectory(at: directory,
+                includingPropertiesForKeys: [.isDirectoryKey, .isSymbolicLinkKey],
+                options: [.skipsHiddenFiles, .skipsPackageDescendants])
+            for child in children {
+                let values = try child.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey])
+                guard values.isSymbolicLink != true, values.isDirectory == true else { continue }
+                let url = child.standardizedFileURL
+                directories.append(url)
+                pending.append(url)
+            }
+        }
+        return directories.sorted {
             let order = $0.path.localizedStandardCompare($1.path)
             return order == .orderedSame ? $0.path < $1.path : order == .orderedAscending
         }

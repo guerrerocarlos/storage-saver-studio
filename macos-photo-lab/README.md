@@ -61,10 +61,13 @@ Navigation, range selection and batch saves follow the current carousel.
 Camera-only items become editable and exportable once copied.
 
 Drop one or more folders anywhere in the window or use **File → Add Folder…**
-(⇧⌘O). Click a mounted external drive to choose folders on it. Studio reads
-photos directly from those folders. Keep the drive connected for editing
-and export. The sidebar remembers folders and their grid selections. Use
-the folder's context menu to remove its shortcut without deleting files.
+(⇧⌘O). Click a mounted external drive under **Devices** to browse its folder
+tree. Click a folder to add it to **Folders**, or drag it there to keep it as
+a shortcut. Studio reads photos directly from those folders. Use a drive's
+context menu to unmount and eject it; saved folder shortcuts remain dimmed
+while the drive is offline and become available again when it is reconnected.
+The sidebar remembers folders and their grid selections. Use a folder's
+context menu to remove its shortcut without deleting files.
 
 For a removable drive, enable **Import Selected** in the folder grid or its
 sidebar context menu to cache previews and copy checked originals to this

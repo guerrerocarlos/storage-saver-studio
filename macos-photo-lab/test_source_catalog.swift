@@ -112,6 +112,10 @@ import Foundation
         precondition(files.map { String($0.path.dropFirst(root.path.count + 1)) } == [
             "A1.HEIC", "A2.RAF", "A10.RAF", "A11.JPG", "nested/deeper/B1.CR3"
         ])
+        let directories = try PhotoFolder.directories(of: root)
+        precondition(directories.map { String($0.path.dropFirst(root.path.count + 1)) } == [
+            "nested", "nested/deeper", "not-a-file.RAF"
+        ])
         var folder = PhotoFolder(url: root)
         folder.toggle(files[1], in: files, anchor: nil)
         folder.toggle(files[3], in: files, anchor: files[1])

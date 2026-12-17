@@ -61,6 +61,7 @@ final class Model: ObservableObject {
         return (try? JSONDecoder().decode([PhotoFolder].self,from:data)) ?? []
     }()
     @Published private(set) var folderFiles:[URL]=[]
+    @Published private(set) var volumeDirectories:[URL]=[]
     @Published private(set) var gridVisible=false
     @Published var gridZoom=FolderGridZoom()
     let gridScroll=GridScrollHistory()
@@ -95,6 +96,10 @@ final class Model: ObservableObject {
         guard case .folder(let url)=collection else{return nil}
         return folders.first{$0.url==url}
     }
+    var activeVolumeIsOffline:Bool {
+        guard case .volume(let url)=collection else{return false}
+        return !FileManager.default.fileExists(atPath:url.path)
+    }
     var browsingSources:Bool {gridVisible || waitingForCamera != nil || (collection == .camera && filmstrip.selectedID == nil)}
     private func saveFolders() {
         let snapshot=folders
@@ -106,6 +111,7 @@ final class Model: ObservableObject {
     // Keep editable entries in one library. A source supplies the visible order
     // for rendering, keyboard navigation, range selection and batch exports.
     var collectionIDs:[UUID] {
+        if case .volume = collection { return [] }
         if showingEntireLibrary {return filmstrip.chronologicalIDs}
         if collection == .camera {
             let slots=cameraSync.selectedSlots
@@ -179,6 +185,7 @@ final class Model: ObservableObject {
         gridVisible=true
         librarySelection=[]
         collection=next
+        volumeDirectories=[]
         markFilmstripPresentation(urgent:true)
         if case .folder(let folder)=next {
             folderFiles=[]
@@ -194,6 +201,21 @@ final class Model: ObservableObject {
                         self.folderFiles=files
                         self.registerGridSelection()
                     case .failure(let error):self.folderMessage=error.localizedDescription
+                    }
+                }
+            }
+        } else if case .volume(let volume)=next {
+            cameraSync.reset()
+            scanningFolder=true
+            let token=scanGeneration
+            availabilityQueue.async {
+                let result=Result{try PhotoFolder.directories(of:volume)}
+                DispatchQueue.main.async {
+                    guard token==self.scanGeneration else{return}
+                    self.scanningFolder=false
+                    switch result {
+                    case .success(let directories): self.volumeDirectories=directories
+                    case .failure(let error): self.folderMessage=error.localizedDescription
                     }
                 }
             }
@@ -213,6 +235,15 @@ final class Model: ObservableObject {
                 }
             }
         }
+    }
+
+    func volumeAvailabilityChanged(_ url:URL,mounted:Bool) {
+        guard case .volume(let active)=collection,active.path==url.path else{return}
+        scanGeneration=UUID()
+        scanningFolder=false
+        volumeDirectories=[]
+        folderMessage=mounted ? nil:"This drive is offline."
+        if mounted { showCollection(.volume(active)) }
     }
 
     func editDeviceFile(_ id:UUID) {
@@ -3471,10 +3502,16 @@ struct ContentView: View {
              Text("Connect the device containing the original and select the photo again to import it. Saved previews are still available.")
          }
          .onReceive(NSWorkspace.shared.notificationCenter.publisher(for:NSWorkspace.didMountNotification)) {
-             if let url=$0.userInfo?[NSWorkspace.volumeURLUserInfoKey] as? URL {m.cameraSync.volumeChanged(url,mounted:true)}
+             if let url=$0.userInfo?[NSWorkspace.volumeURLUserInfoKey] as? URL {
+                 m.cameraSync.volumeChanged(url,mounted:true)
+                 m.volumeAvailabilityChanged(url,mounted:true)
+             }
          }
          .onReceive(NSWorkspace.shared.notificationCenter.publisher(for:NSWorkspace.didUnmountNotification)) {
-             if let url=$0.userInfo?[NSWorkspace.volumeURLUserInfoKey] as? URL {m.cameraSync.volumeChanged(url,mounted:false)}
+             if let url=$0.userInfo?[NSWorkspace.volumeURLUserInfoKey] as? URL {
+                 m.cameraSync.volumeChanged(url,mounted:false)
+                 m.volumeAvailabilityChanged(url,mounted:false)
+             }
          }
          .onReceive(Timer.publish(every:2,on:.main,in:.common).autoconnect()){_ in m.checkMissingPhotos()}
          .onReceive(NotificationCenter.default.publisher(for:NSApplication.willTerminateNotification)){_ in m.flushSettings();updater.cleanUp()}
