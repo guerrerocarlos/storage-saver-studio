@@ -425,6 +425,7 @@ import Darwin
             let replaced=try worker.request(["op":"preview","path":replaceable.path,"advanced":jpegAdvanced.dictionary,"settings":changed.dictionary])
             precondition(replaced["development_cached"] as? Bool==false && replaced["width"] as? Int==240 && replaced["height"] as? Int==320)
             print("Developed sample cache reuses revisited photos and invalidates modified files")
+            let measured=try worker.request(["op":"measure_export","path":jpegSource.path,"advanced":jpegAdvanced.dictionary,"settings":Controls().dictionary])
             let output=try worker.request(["op":"export","path":jpegSource.path,"advanced":jpegAdvanced.dictionary,"settings":Controls().dictionary,"destination":tmp.path,"editor_settings":[:]])
             let outputURL=URL(fileURLWithPath:output["file"] as! String)
             precondition(outputURL.resolvingSymlinksInPath() != jpegSource.resolvingSymlinksInPath())
@@ -433,6 +434,7 @@ import Darwin
             precondition(settingsURL.lastPathComponent==outputURL.lastPathComponent+".sss.json")
             let originalExport=try Data(contentsOf:outputURL)
             let copy=VirtualPhotoCopy(createdAt:Date(timeIntervalSince1970:1_765_000_000.123))
+            precondition((measured["sizes"] as? [String:Int64]) == (output["sizes"] as? [String:Int64]),"Measured export bytes must match published export")
             var variantRequest:[String:Any]=["op":"export","path":jpegSource.path,"advanced":jpegAdvanced.dictionary,"settings":changed.dictionary,"destination":tmp.path,"editor_settings":[:],"virtual_copy":copy]
             let variant=try worker.request(variantRequest)
             let variantURL=URL(fileURLWithPath:variant["file"] as! String)

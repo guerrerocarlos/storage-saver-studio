@@ -764,9 +764,9 @@ final class Worker {
             let path=URL(fileURLWithPath:q["destination"] as! String)
             try JSONSerialization.data(withJSONObject:p,options:[.prettyPrinted,.sortedKeys]).write(to:path,options:.withoutOverwriting)
             return ["preset":path.path]
-        case "export":
+        case "export","measure_export":
             guard let url=url else{throw nativeFailure("Open a RAW photo first")}
-            return try export(url,preset:preset,folder:URL(fileURLWithPath:q["destination"] as! String),editor:q["editor_settings"] ?? NSNull(),overwrite:q["overwrite"] as? [String:String],virtualCopy:q["virtual_copy"] as? VirtualPhotoCopy)
+            return try export(url,preset:preset,folder:URL(fileURLWithPath:q["destination"] as? String ?? NSTemporaryDirectory()),editor:q["editor_settings"] ?? NSNull(),overwrite:q["overwrite"] as? [String:String],virtualCopy:q["virtual_copy"] as? VirtualPhotoCopy,measureOnly:op=="measure_export")
         default:throw nativeFailure("Unknown native image operation: "+op)
         }
     }
@@ -785,7 +785,7 @@ final class Worker {
         }
         return ["file":result.0.path,"sidecar":result.1.path,"folder":folder.path,"sizes":["jpeg_original_container":before],"export_ms":milliseconds(started),"development_ms":0,"original_bytes":before,"target_width":w,"target_height":h,"original_hdr_gain_map":true,"hdr_source":"uncalibrated_original_preserved"]
     }
-    func export(_ url:URL,preset:[String:Any],folder:URL,editor:Any,overwrite:[String:String]?=nil,virtualCopy:VirtualPhotoCopy?=nil)throws->[String:Any] {
+    func export(_ url:URL,preset:[String:Any],folder:URL,editor:Any,overwrite:[String:String]?=nil,virtualCopy:VirtualPhotoCopy?=nil,measureOnly:Bool=false)throws->[String:Any] {
         pl_set_cpu_budget(Int32(cpuBudget));defer{pl_set_cpu_budget(0)}
         let started=now,source=url.resolvingSymlinksInPath()
         let before=try size(source),format=AdvancedSettings.outputName(preset["output_selection"] as? String ?? "jpeg_hdr")
@@ -836,6 +836,9 @@ final class Worker {
               let props=CGImageSourceCopyPropertiesAtIndex(decoded,0,nil) as? [String:Any],
               (props[kCGImagePropertyPixelWidth as String] as? NSNumber)?.intValue==w,
               (props[kCGImagePropertyPixelHeight as String] as? NSNumber)?.intValue==h else{throw nativeFailure("Output validation failed")}
+        if measureOnly {
+            return ["sizes":[format:Int64(image.count)],"original_bytes":before]
+        }
         let ext=format.hasPrefix("avif") ? ".avif":".jpg"
         let stem=virtualCopy?.stem(for:source) ?? source.deletingPathExtension().lastPathComponent
         let result=try ExportPairWriter.publish(source:source,folder:folder,stem:stem,ext:ext,image:image,overwrite:overwrite) {file in

@@ -2340,11 +2340,41 @@ final class Model: ObservableObject {
         }
     }
     private let previewQueue=DispatchQueue(label:"PhotoLab.preview",qos:.userInitiated)
+    private let measurementQueue=DispatchQueue(label:"PhotoLab.export-measurement",qos:.utility)
+    private var measurementWork:DispatchWorkItem?
+    private func measureExportSize(key:RenderKey,itemID:UUID?) {
+        measurementWork?.cancel()
+        guard let source=key.source,let itemID,!exporting,sliderDraft==nil,
+              !exportTimings.contains(where:{$0.key==key}) else{return}
+        let token=estimateToken
+        let cancellation=DispatchWorkItem {}
+        measurementWork=cancellation
+        measurementQueue.asyncAfter(deadline:.now()+1) { [weak self] in
+            guard let self,!cancellation.isCancelled else{return}
+            do {
+                let worker=try Worker(quality:.utility,cpuBudget:1)
+                let result=try worker.request(["op":"measure_export","path":source.path,
+                    "settings":key.controls.dictionary,"advanced":key.advanced.dictionary])
+                DispatchQueue.main.async {
+                    guard self.estimateToken==token,self.timingKey==key,self.filmstrip.selectedID==itemID,
+                          self.sliderDraft==nil,!self.exporting,
+                          let sizes=result["sizes"] as? [String:NSNumber] else{return}
+                    self.exportTimings.removeAll{$0.key==key}
+                    self.exportTimings.append(.init(key:key,ms:0,sizes:sizes.mapValues{$0.int64Value}))
+                    if self.exportTimings.count>50 {self.exportTimings.removeFirst()}
+                    self.acceptSizes(result,exact:true)
+                }
+            } catch {
+                // Keep the provisional estimate if full encoding is unavailable.
+            }
+        }
+    }
     private let estimateQueue=DispatchQueue(label:"PhotoLab.preview-encoding",qos:.utility)
     private let encodedDecodeQueue=DispatchQueue(label:"PhotoLab.preview-readback",qos:.utility)
     private var cachedDecodeWork:DispatchWorkItem?
     private func decodeCachedFile(_ render:PreviewCache<RenderKey>.Render,for id:UUID) {
         guard render.format==render.key.advanced.outputSelection,!render.data.isEmpty else{return}
+        measureExportSize(key:render.key,itemID:id)
         let token=estimateToken,key=render.key
         cachedDecodeWork?.cancel()
         let work=DispatchWorkItem {
@@ -2362,6 +2392,7 @@ final class Model: ObservableObject {
     private var pendingEstimate:(()->Void)?
     private var estimateToken=UUID()
     private func invalidateEstimate() {
+        measurementWork?.cancel();measurementWork=nil
         estimateToken=UUID();pendingEstimate=nil
         cachedDecodeWork?.cancel();cachedDecodeWork=nil
     }
@@ -2400,6 +2431,7 @@ final class Model: ObservableObject {
                                 self.status=decoded==nil ? "Encoded preview unavailable":"Encoded preview"
                                 self.acceptSizes(output,exact:false)
                                 self.installEncodedPresentation(decoded)
+                                self.measureExportSize(key:key,itemID:itemID)
                             }
                         }
                         self.startEstimate()
