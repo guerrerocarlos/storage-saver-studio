@@ -2865,9 +2865,9 @@ final class Model: ObservableObject {
                 self.startBackgroundPreview()
                 for job in jobs {self.filmstripThumbnails[job.id,default:FilmstripThumbnail()].renderState.exportActivity=nil}
                 self.notices.reportSave(outputs:outputs,folder:url,errors:errors)
-                if requestedPicker && !outputs.isEmpty {
+                if !outputs.isEmpty {
                     NSWorkspace.shared.open(url)
-                    if jobs.count==1,let output=outputs.first {
+                    if requestedPicker && jobs.count==1,let output=outputs.first {
                         NSWorkspace.shared.open([output],withApplicationAt:URL(fileURLWithPath:"/System/Applications/Preview.app"),configuration:NSWorkspace.OpenConfiguration())
                     }
                 }
@@ -3871,7 +3871,12 @@ struct ContentView: View {
             // One visual pill with independently accessible Save and menu actions.
             HStack(spacing:0) {
                 Button {m.export()} label:{
-                    Text("Save").font(.system(size:13,weight:.medium))
+                    ZStack {
+                        Text("Save").font(.system(size:13,weight:.medium)).opacity(m.exporting ? 0:1)
+                        if m.exporting {
+                            ProgressView().controlSize(.small).accessibilityLabel("Saving photos")
+                        }
+                    }
                         .padding(.horizontal,14)
                         .frame(height:28)
                         .contentShape(Rectangle())

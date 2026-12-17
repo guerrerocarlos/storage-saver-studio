@@ -456,3 +456,6 @@ reused within preview loads and exports without altering color or metadata.
 Large filmstrips use indexed photo and source lookup for bulk imports and
 viewport demand. Undo restores removed photos relative to surviving neighbors
 in one pass, preserving independently inserted virtual copies and edits.
+
+During an export, the Save button shows a spinner until all files finish. A notice at the top of the live view confirms completion or reports any failed saves.
+The destination folder opens in Finder when saving finishes, including repeat saves to the session folder.

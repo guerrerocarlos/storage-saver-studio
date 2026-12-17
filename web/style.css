@@ -1396,3 +1396,18 @@ body.drag #stage:after {
 #copyBrew:hover {
   background: white;
 }
+
+#export.saving { position: relative; }
+#export.saving > * { visibility: hidden; }
+#export.saving::after {
+  content: "";
+  position: absolute;
+  width: 14px;
+  height: 14px;
+  left: calc(50% - 8px);
+  top: calc(50% - 8px);
+  border: 2px solid #ffffff40;
+  border-top-color: white;
+  border-radius: 50%;
+  animation: spin 750ms linear infinite;
+}

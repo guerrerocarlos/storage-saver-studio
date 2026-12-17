@@ -99,3 +99,5 @@ The bundled sample JPEGs come from [Unsplash](https://unsplash.com/license). Eac
 - [1500534623283-312aade485b7](https://images.unsplash.com/photo-1500534623283-312aade485b7?w=1920&q=85&fm=jpg)
 - [1501785888041-af3ef285b470](https://images.unsplash.com/photo-1501785888041-af3ef285b470?w=1920&q=85&fm=jpg)
 - [1519681393784-d120267933ba](https://images.unsplash.com/photo-1519681393784-d120267933ba?w=1920&q=85&fm=jpg)
+
+During an export, the Save button shows a spinner until all files finish. A notice at the top of the live view confirms completion or reports any failed saves.

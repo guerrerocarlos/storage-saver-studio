@@ -256,6 +256,8 @@ function strip() {
   by("next").disabled = !active || active === photos.at(-1);
   for (const id of ["crop", "eye", "compare", "full", "fit", "minus", "plus"])
     by(id).disabled = !active;
+  by("export").classList.toggle("saving", saving);
+  by("export").setAttribute("aria-busy", saving);
   by("export").disabled = !active || saving || !!crop;
   by("saveAll").disabled = !active || saving || !!crop;
   statusDot();
