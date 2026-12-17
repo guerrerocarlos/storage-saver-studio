@@ -71,7 +71,9 @@ sidebar context menu to cache previews and copy checked originals to this
 Mac. Turn it off to work directly from the folder again. The two modes keep
 separate selections. Existing local copies stay on disk in either mode.
 
-Selecting a folder shows a grid of the supported photos directly inside it.
+Selecting a folder shows a grid of supported photos throughout that folder and
+its subfolders. Hidden files, package contents, symbolic links and non-photo
+files are skipped. Selection applies to the photos found across the full tree.
 Use **⌘+** (or **⌘=**) and **⌘−**, or pinch on the trackpad, to resize
 the grid thumbnails. Grid zoom is shared across folders and cameras for the session
 and is independent of photo preview zoom. During the session, **All Photos**,

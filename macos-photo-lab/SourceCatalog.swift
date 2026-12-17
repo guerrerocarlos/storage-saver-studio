@@ -133,12 +133,26 @@ struct PhotoFolder: Codable, Equatable, Identifiable {
     var id: URL { url }
 
     static func contents(of folder: URL) throws -> [URL] {
-        let files = try FileManager.default.contentsOfDirectory(at: folder,
-            includingPropertiesForKeys: [.isRegularFileKey], options: [.skipsHiddenFiles])
-        return files.filter {
-            PhotoSource.isPhoto($0) && (try? $0.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true
-        }.map(\.standardizedFileURL).sorted {
-            $0.lastPathComponent.localizedStandardCompare($1.lastPathComponent) == .orderedAscending
+        let manager = FileManager.default
+        var pending = [folder]
+        var photos: [URL] = []
+        while let directory = pending.popLast() {
+            let children = try manager.contentsOfDirectory(at: directory,
+                includingPropertiesForKeys: [.isRegularFileKey, .isDirectoryKey, .isSymbolicLinkKey],
+                options: [.skipsHiddenFiles, .skipsPackageDescendants])
+            for child in children {
+                let values = try child.resourceValues(forKeys: [.isRegularFileKey, .isDirectoryKey, .isSymbolicLinkKey])
+                guard values.isSymbolicLink != true else { continue }
+                if values.isDirectory == true {
+                    pending.append(child)
+                } else if values.isRegularFile == true && PhotoSource.isPhoto(child) {
+                    photos.append(child.standardizedFileURL)
+                }
+            }
+        }
+        return photos.sorted {
+            let order = $0.path.localizedStandardCompare($1.path)
+            return order == .orderedSame ? $0.path < $1.path : order == .orderedAscending
         }
     }
 

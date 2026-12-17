@@ -104,8 +104,14 @@ import Foundation
         for name in ["A10.RAF", "A2.RAF", "A1.HEIC", "A11.JPG", ".preview.jpg", "video.MOV", "sidecar.json"] {
             try Data([1, 2]).write(to: root.appendingPathComponent(name))
         }
+        let nested = root.appendingPathComponent("nested/deeper", isDirectory: true)
+        try fm.createDirectory(at: nested, withIntermediateDirectories: true)
+        try Data([3, 4]).write(to: nested.appendingPathComponent("B1.CR3"))
+        try Data([5, 6]).write(to: nested.appendingPathComponent("clip.MOV"))
         let files = try PhotoFolder.contents(of: root)
-        precondition(files.map(\.lastPathComponent) == ["A1.HEIC", "A2.RAF", "A10.RAF", "A11.JPG"])
+        precondition(files.map { String($0.path.dropFirst(root.path.count + 1)) } == [
+            "A1.HEIC", "A2.RAF", "A10.RAF", "A11.JPG", "nested/deeper/B1.CR3"
+        ])
         var folder = PhotoFolder(url: root)
         folder.toggle(files[1], in: files, anchor: nil)
         folder.toggle(files[3], in: files, anchor: files[1])
