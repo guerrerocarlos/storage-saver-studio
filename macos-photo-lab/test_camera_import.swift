@@ -53,8 +53,95 @@ import AppKit
         }
         let remaining = try fm.contentsOfDirectory(atPath: folder.path)
         precondition(Set(remaining) == [name, "DSCF0001-2.RAF"])
+        try await deviceCopies(folder)
         try await selectedImports(folder)
         print("Camera import tests passed")
+    }
+
+    @MainActor static func deviceCopies(_ root: URL) async throws {
+        let fm = FileManager.default
+        let drive = root.appendingPathComponent("device", isDirectory: true)
+        let nested = drive.appendingPathComponent("DCIM/100CAM", isDirectory: true)
+        let output = root.appendingPathComponent("backup", isDirectory: true)
+        try fm.createDirectory(at: nested, withIntermediateDirectories: true)
+        try fm.createDirectory(at: output, withIntermediateDirectories: true)
+        let a = drive.appendingPathComponent("frame.JPG"), b = nested.appendingPathComponent("frame.JPG")
+        try Data([1, 2]).write(to: a)
+        try Data([3, 4]).write(to: b)
+        try Data([1]).write(to: nested.appendingPathComponent("movie.mov"))
+        try fm.createSymbolicLink(at: nested.appendingPathComponent("link.jpg"), withDestinationURL: a)
+        try Data([9, 9]).write(to: output.appendingPathComponent("frame.JPG"))
+        let sync = CameraSync(root: root.appendingPathComponent("copy-session"))
+        let copy = sync.deviceCopy
+        func wait(_ ready: () -> Bool, line: UInt = #line) async throws {
+            for _ in 0..<500 {
+                if ready() { return }
+                try await Task.sleep(for: .milliseconds(10))
+            }
+            preconditionFailure("Copy timed out at line \(line)")
+        }
+        for _ in 0..<2 {
+            sync.copyAll(.disk(drive), to: output)
+            precondition(copy.running && copy.uses(drive) && copy.uses(output))
+            try await wait { !copy.running }
+            precondition(copy.total == 2 && copy.copied == 2 && copy.percent == 100 && copy.issues.isEmpty, "\(copy.issues)")
+            precondition(copy.contains(.file(a)) && copy.contains(.file(b)) && sync.imported.isEmpty)
+            let names = try fm.contentsOfDirectory(atPath: output.path)
+            precondition(Set(names) == ["frame.JPG", "frame-2.JPG", "frame-3.JPG"])
+            let data = try names.map { try Data(contentsOf: output.appendingPathComponent($0)) }
+            precondition(Set(data) == [Data([9,9]), Data([1,2]), Data([3,4])])
+        }
+        sync.copyAll(.disk(drive), to: nested)
+        try await wait { !copy.running }
+        precondition(copy.total == 0 && copy.message.contains("outside"))
+        let calls = NSLock()
+        var log = [String]()
+        var late: DeviceDownload.Completion?
+        let handle = Progress(totalUnitCount: 1)
+        let names = ["timeout", "short", "broken", "retry", "healthy"]
+        let items = names.map { stem -> DeviceCopy.Item in
+            let name = stem + ".RAF"
+            return .init(key: .file(drive.appendingPathComponent(name)), name: name, bytes: 2) { staging, finish in
+                let first = calls.withLock { () -> Bool in
+                    let first = !log.contains(stem)
+                    log.append(stem)
+                    return first
+                }
+                if stem == "timeout" {
+                    calls.withLock { late = finish }
+                    return handle
+                }
+                if stem == "broken" || (stem == "retry" && first) {
+                    finish(.failure(CocoaError(.fileReadUnknown)))
+                    return nil
+                }
+                do {
+                    try Data(stem == "short" ? [1] : [7, 8]).write(to: staging.appendingPathComponent(name))
+                    finish(.success(name))
+                    finish(.failure(CocoaError(.fileReadUnknown))) // duplicate late callback
+                } catch { finish(.failure(error)) }
+                return nil
+            }
+        }
+        copy.start(source: .camera("test"), destination: output, timeout: .milliseconds(100)) { .init(items: items) }
+        try await wait { !copy.running }
+        calls.withLock { late?(.success("timeout.RAF")) }
+        precondition(handle.isCancelled && log == names + Array(names.dropLast()))
+        precondition(copy.total == 5 && copy.copied == 2 && copy.processed == 5 && copy.percent == 40)
+        precondition(copy.issues.count == 3 && !copy.contains(items[0].key) && copy.contains(items[3].key) && copy.contains(items[4].key))
+        let files = try fm.contentsOfDirectory(atPath: output.path)
+        precondition(!files.contains(where: { $0.hasPrefix(".sss-import") || $0 == "short.RAF" || $0 == "timeout.RAF" }))
+        precondition(files.contains("healthy.RAF") && files.contains("retry.RAF"))
+        copy.start(source: .camera("test"), destination: output) { .init(items: items) }
+        try await wait { calls.withLock { log.count > 9 } }
+        copy.stop()
+        try await wait { !copy.running }
+        precondition(copy.copied == 0 && copy.message == "Stopped")
+        let unavailable = root.appendingPathComponent("unmounted", isDirectory: true)
+        sync.copyAll(.disk(drive), to: unavailable)
+        try await wait { !copy.running }
+        precondition(copy.copied == 0 && !fm.fileExists(atPath: unavailable.path))
+        print("Device copy verified recursive discovery, collisions, repeated runs, partials, late callbacks, timeouts, retry, progress and Stop")
     }
 
     @MainActor static func selectedImports(_ root: URL) async throws {

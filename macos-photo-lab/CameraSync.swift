@@ -90,6 +90,7 @@ final class CameraSync: ObservableObject {
     typealias Slot = DeviceCatalog.Slot
     typealias Capture = DeviceCatalog.Capture
     let browser = CameraBrowser()
+    let deviceCopy = DeviceCopy()
     private let receipts: CameraReceipts
     private let previews: DevicePreviews
     private let manifest: URL
@@ -145,6 +146,46 @@ final class CameraSync: ObservableObject {
         manifest = root.appendingPathComponent("Devices.json")
         receipts = CameraReceipts(manifest: root.appendingPathComponent("Camera Copies.json"))
         previews = DevicePreviews(root: root.appendingPathComponent("Device Previews"))
+        deviceCopy.stateChanged = { [weak self] in
+            guard let self else { return }
+            self.objectWillChange.send()
+            if !self.deviceCopy.running { self.run() }
+        }
+    }
+
+    var copyingCamera: Bool {
+        if case .camera = deviceCopy.source { return deviceCopy.running }
+        return false
+    }
+
+    func copyKey(_ slot: Slot) -> DeviceCopy.Key {
+        if let url = mounted[slot.id] { return .file(url) }
+        return .capture(slot.capture)
+    }
+
+    @MainActor func copyAll(_ source: DeviceCopy.Source, to destination: URL) {
+        switch source {
+        case .disk(let root):
+            deviceCopy.start(source: source, destination: destination) {
+                try DeviceCopy.scan(root, destination: destination)
+            }
+        case .camera(let id):
+            guard !scanning, !transferring, let camera, camera === browser.active,
+                  camera.studioID == id, camera.hasOpenSession, !browser.photos.isEmpty else { return }
+            // Snapshot only live device objects, including unselected photos
+            // and those already imported for editing. Never copy offline slots.
+            let photos = browser.photos
+            deviceCopy.start(source: source, destination: destination) {
+                var plan = DeviceCopy.Plan()
+                for photo in photos {
+                    try Task.checkCancellation()
+                    let key = DeviceCopy.Key.capture(photo.capture(device: id))
+                    plan.items.append(.init(key: key, name: photo.name, bytes: photo.bytes,
+                                            download: photo.download(to:complete:)))
+                }
+                return plan
+            }
+        }
     }
 
     func discover() {
@@ -267,6 +308,7 @@ final class CameraSync: ObservableObject {
     }
 
     private func endSession() {
+        if copyingCamera { deviceCopy.stop("Camera disconnected or changed") }
         generation = UUID()
         thumbnailTask?.cancel()
         thumbnailTask = nil
@@ -342,6 +384,7 @@ final class CameraSync: ObservableObject {
     }
 
     func volumeChanged(_ url: URL, mounted: Bool) {
+        if !mounted && deviceCopy.uses(url) { deviceCopy.stop("Drive disconnected") }
         hiddenVolumes.remove(url)
         guard let folder = active?.folder, folder.path.hasPrefix(url.path + "/") || folder == url else { return }
         if mounted { openFolder(folder) }
@@ -511,7 +554,7 @@ final class CameraSync: ObservableObject {
     }
 
     private func run() {
-        guard !running, !paused, order.count > 0 else { return }
+        guard !running, !paused, !copyingCamera, order.count > 0 else { return }
         running = true
         let token = generation
         Task { @MainActor in

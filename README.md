@@ -6,6 +6,13 @@ Photo editor and compressor for macOS, Windows, Linux and the browser. Import ca
 
 On macOS, [use the Sources sidebar](macos-photo-lab/README.md#sources-and-folder-selection) to browse folders in place and choose which photos appear in the carousel. Select an unlocked iPhone or USB camera such as the Fujifilm X100VI or Canon EOS R to cache previews and import only the photos you select. For device libraries over 128 photos, Studio loads previews on demand for the carousel and visible grid. The carousel runs from oldest to newest by capture time, with the newest photos on the right. It shows cached previews while imports finish. Right-click a device and choose **Remove Device…** to clear its previews and keep imported photos. **All Photos** combines folders and local imports. Studio remembers the scroll position of each grid during the session. **File → Import from Camera…** (⌘I) also lets you choose a destination.
 
+On Mac, select a camera, iPhone, SD card or external drive under **Devices**
+and choose **Copy To…** to save all supported original photos to another
+folder or drive. The header shows the verified count and percentage. A
+brighter frame marks each verified photo in the grid. Studio skips stalled
+transfers, retries failures once and keeps the originals on the device.
+[See how device copying works](macos-photo-lab/README.md#copy-all-device-photos).
+
 JPEG and AVIF exports retain available RAW capture details, including camera
 and lens information, exposure and GPS. The native Mac app and CLI also
 retain precise EXIF values, ratings, keywords, captions and usage rights

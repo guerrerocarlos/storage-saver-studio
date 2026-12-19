@@ -285,6 +285,7 @@ final class Model: ObservableObject {
         showCollection(.camera)
     }
     func openManualImport() {
+        guard !cameraSync.copyingCamera else {showMessage("Finish or stop Copy To before importing manually.");return}
         guard !cameraSync.transferring else {showMessage("Pause camera sync and let the current copy finish first.");return}
         if cameraSync.pending && !cameraSync.paused {showMessage("Pause camera sync before importing manually.");return}
         if collection == .camera {showCollection(.all)}

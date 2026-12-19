@@ -199,7 +199,7 @@ struct SourcePanel: View {
     }
 
     private func canEject(_ volume: URL) -> Bool {
-        guard ejectingVolume == nil, !model.exporting, !model.cropEditing else { return false }
+        guard ejectingVolume == nil, !sync.deviceCopy.uses(volume), !model.exporting, !model.cropEditing else { return false }
         if let folder = sync.active?.folder, folder.path == volume.path || folder.path.hasPrefix(volume.path + "/") {
             return !sync.transferring && (!sync.pending || sync.paused)
         }
@@ -295,11 +295,101 @@ actor FolderThumbnails {
     }
 }
 
+private struct DeviceCopyBar: View {
+    @ObservedObject var copy: DeviceCopy
+    let sync: CameraSync
+    let source: DeviceCopy.Source
+    let enabled: Bool
+    @State private var details = false
+
+    private func chooseDestination() {
+        let panel = NSOpenPanel()
+        panel.title = "Copy All Photos"
+        panel.prompt = "Copy To"
+        panel.canChooseFiles = false
+        panel.canChooseDirectories = true
+        panel.canCreateDirectories = true
+        panel.allowsMultipleSelection = false
+        if case .disk(let root) = source {
+            panel.message = "Copy all photos in " + root.lastPathComponent + " and its subfolders. Originals stay in place."
+        } else {
+            panel.message = "Copy all photos on the device, including unselected photos. Originals stay on the device."
+        }
+        if panel.runModal() == .OK, let destination = panel.url {
+            sync.copyAll(source, to: destination)
+        }
+    }
+
+    private var status: String {
+        let progress = "\(copy.copied)/\(copy.total) · \(copy.percent)%"
+        if copy.running {
+            if !copy.message.isEmpty { return copy.message }
+            return (copy.retrying ? "Retrying " : "Copying ") + progress
+        }
+        if copy.total == 0 { return copy.issues.isEmpty ? copy.message : "Copy issues" }
+        return progress + (copy.issues.isEmpty ? "" : " · \(copy.issues.count) issues")
+    }
+
+    var body: some View {
+        HStack(spacing: 6) {
+            if copy.source == source || copy.running {
+                Button { details.toggle() } label: {
+                    HStack(spacing: 5) {
+                        if copy.running { ProgressView().controlSize(.small) }
+                        else if !copy.issues.isEmpty || copy.copied < copy.total { Image(systemName: "exclamationmark.triangle") }
+                        Text(status).font(.caption.monospacedDigit()).lineLimit(1)
+                    }
+                }.buttonStyle(.plain).help("Copy details and destination")
+                .popover(isPresented: $details) {
+                    VStack(alignment: .leading, spacing: 10) {
+                        Text(copy.running ? "Copying originals" : copy.message).font(.headline)
+                        Text("\(copy.copied) of \(copy.total) verified · \(copy.percent)%").monospacedDigit()
+                        if let destination = copy.destination {
+                            Text(destination.path).font(.caption).textSelection(.enabled)
+                            Button("Show in Finder") { NSWorkspace.shared.open(destination) }
+                        }
+                        if !copy.issues.isEmpty {
+                            Divider()
+                            Text("Copy issues (\(copy.issues.count))").font(.headline)
+                            ScrollView {
+                                Text(copy.issues.joined(separator: "\n")).font(.caption).textSelection(.enabled)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                            }.frame(maxHeight: 180)
+                        }
+                    }.padding().frame(width: 330)
+                }
+            }
+            if copy.running {
+                Button { copy.stop() } label: { Image(systemName: "stop.circle") }
+                    .buttonStyle(.plain).help("Stop copying and keep verified photos").accessibilityLabel("Stop copying")
+            } else {
+                Button("Copy To…", action: chooseDestination)
+                    .disabled(!enabled)
+                    .help("Copy all original photos to another folder or drive, independent of selection")
+            }
+        }
+    }
+}
+
+/// Only the thin inner frame observes copy progress. Selection continues
+/// to use the outer outline and checkmark.
+private struct CopyBorder: View {
+    @ObservedObject var copy: DeviceCopy
+    let key: DeviceCopy.Key
+    var body: some View {
+        if copy.contains(key) {
+            RoundedRectangle(cornerRadius: 3).strokeBorder(.white.opacity(0.58), lineWidth: 1.5)
+                .allowsHitTesting(false).accessibilityLabel("Copied to destination")
+        }
+    }
+}
+
 private struct PhotoGridTile: View {
     let name: String
     let file: URL?
     var cameraPreview: NSImage? = nil
     var deviceManaged = false
+    var copied: CopyBorder? = nil
     var offline = false
     var disposition:PhotoDisposition = .unmarked
     let selected: Bool
@@ -333,6 +423,7 @@ private struct PhotoGridTile: View {
                                 .background(UITheme.color("viewer.background"), in: Circle()).padding(6)
                         }
                     }
+                    .overlay { copied }
                 Text(name).font(.caption).lineLimit(1).truncationMode(.middle)
             }
             .padding(5)
@@ -363,7 +454,7 @@ private struct CameraGridTile: View {
 
     var body: some View {
         PhotoGridTile(name: slot.capture.name, file: slot.local, cameraPreview: preview, deviceManaged: true,
-                      offline: offline, disposition:disposition, selected: selected, toggle: toggle)
+                      copied: CopyBorder(copy: sync.deviceCopy, key: sync.copyKey(slot)), offline: offline, disposition:disposition, selected: selected, toggle: toggle)
             .onAppear { preview = sync.thumbnail(slot.id) }
             .onReceive(sync.thumbnailReady) { id in
                 if id == slot.id { preview = sync.thumbnail(id) }
@@ -638,6 +729,12 @@ struct SourceBrowserView: View {
                 }
             }
             Spacer()
+            if importing, let id = sync.activeID {
+                DeviceCopyBar(copy: sync.deviceCopy, sync: sync,
+                              source: folder.map(DeviceCopy.Source.disk) ?? .camera(id),
+                              enabled: !sync.scanning && !sync.transferring && !sync.available.isEmpty &&
+                                  (folder != nil || (sync.camera != nil && browser.scanStage == nil && !browser.photos.isEmpty)))
+            }
             if let folder {
                 FlatSwitch(title: "Import Selected", isOn: Binding(get: { importing },
                     set: { model.setImportSelected($0, for: folder) }), showsTitle: true)
@@ -725,8 +822,9 @@ struct SourceBrowserView: View {
             .simultaneousGesture(shortcutGesture(url))
             .help("Double-click to open " + url.lastPathComponent + " or drag it to Folders")
         case .photo:
-            PhotoGridTile(name: url.lastPathComponent, file: url, disposition: model.gridDisposition(url),
-                          selected: selected, toggle: toggle).help(url.path)
+            PhotoGridTile(name: url.lastPathComponent, file: url,
+                          copied: CopyBorder(copy: sync.deviceCopy, key: .file(url)),
+                          disposition: model.gridDisposition(url), selected: selected, toggle: toggle).help(url.path)
         case .other:
             driveTile(url, icon: "doc") { NSWorkspace.shared.activateFileViewerSelecting([url]) }
                 .help("Double-click to show " + url.lastPathComponent + " in Finder")
@@ -751,6 +849,7 @@ struct SourceBrowserView: View {
                         .font(.caption).foregroundStyle(.secondary).lineLimit(1)
                 }
                 Spacer()
+                DeviceCopyBar(copy: sync.deviceCopy, sync: sync, source: .disk(root), enabled: !model.activeVolumeIsOffline)
                 if !model.folderFiles.isEmpty {
                     Text("\(selection.count) of \(model.folderFiles.count) selected").font(.caption).foregroundStyle(.secondary)
                     Button("Select All") { model.selectGrid(true) }

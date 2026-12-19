@@ -48,6 +48,36 @@ photo drops through the native window import target. This also covers the
 sidebar, preview footer and empty window areas. Videos and other non-photo files are silently skipped, including in mixed drops with photos.
 
 
+## Copy all device photos
+
+Select a connected camera, unlocked iPhone, SD card or drive in **Devices**.
+When its catalog is ready, click **Copy To…** in the device header and
+choose a destination folder on another drive. The command includes every
+available supported photo, even unselected or previously imported ones.
+It leaves the device, carousel, editing selections and local import records
+unchanged. Videos and offline cached previews are excluded.
+
+For mounted drives, Studio reads the entire drive from its root, even when
+you’re browsing a subfolder. For a folder using **Import Selected**, the
+command covers that folder tree. Hidden files, packages and symlinks are
+skipped. Choose a destination outside the source tree. Studio puts originals
+directly in the chosen folder. It reuses a byte-identical file with the same
+name and adds suffixes like `-2` when different photos share a name.
+
+Studio copies one original at a time through a private staging folder and
+checks its file size before making it visible. An extraction gets 60 seconds.
+Failed or timed-out items get one more attempt after the first pass.
+The header shows verified photos / total photos and the percentage verified.
+A bright inner frame identifies each verified photo in the source grid for
+the current copy job. Click the count to inspect issues and reveal the
+destination in Finder. **Stop** keeps completed files. Run **Copy To…**
+again with the same folder to check existing files and fill gaps.
+
+Keep the phone unlocked and the device connected. Switching USB cameras
+or disconnecting the active source stops its transfer. Selected camera
+imports wait until the device copy ends. Eject is disabled for drives
+involved in an active copy.
+
 ## Sources and folder selection
 
 Use the sidebar button beside the window controls to show or hide Sources.

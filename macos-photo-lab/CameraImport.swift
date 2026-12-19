@@ -13,14 +13,15 @@ enum CameraImport {
     // PTP objects have no filesystem path. Keep partial downloads out of the
     // filmstrip and publish on the same volume only after checking the size.
     static func copy(name: String, bytes: Int64, to folder: URL,
-                     download: (URL) async throws -> String) async throws -> URL {
+                     createDestination: Bool = true, download: (URL) async throws -> String) async throws -> URL {
         guard accepts(name), bytes > 0 else { throw CocoaError(.fileReadCorruptFile) }
         let fm = FileManager.default
-        try fm.createDirectory(at: folder, withIntermediateDirectories: true)
+        if createDestination { try fm.createDirectory(at: folder, withIntermediateDirectories: true) }
         let staging = folder.appendingPathComponent(".sss-import-" + UUID().uuidString, isDirectory: true)
         try fm.createDirectory(at: staging, withIntermediateDirectories: false)
         defer { try? fm.removeItem(at: staging) }
         let saved = try await download(staging)
+        try Task.checkCancellation()
         guard saved == name else { throw CocoaError(.fileReadInvalidFileName) }
         let source = staging.appendingPathComponent(name)
         let values = try source.resourceValues(forKeys: [.fileSizeKey, .isRegularFileKey, .isSymbolicLinkKey])
@@ -31,6 +32,7 @@ enum CameraImport {
         var target = original
         var suffix = 1
         while fm.fileExists(atPath: target.path) {
+            try Task.checkCancellation()
             // Reopening the same capture should restore its existing edits.
             if let existing = try? target.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey]),
                existing.isRegularFile == true, existing.isSymbolicLink != true, existing.fileSize == Int(bytes),
@@ -39,6 +41,7 @@ enum CameraImport {
             target = folder.appendingPathComponent(original.deletingPathExtension().lastPathComponent + "-\(suffix)")
                 .appendingPathExtension(original.pathExtension)
         }
+        try Task.checkCancellation()
         try fm.moveItem(at: source, to: target)
         return target
     }
@@ -64,19 +67,21 @@ struct CameraPhoto: Identifiable {
         format = (name as NSString).pathExtension.uppercased()
     }
 
+    func download(to staging: URL, complete: @escaping DeviceDownload.Completion) -> Progress? {
+        let options: [ICDownloadOption: Any] = [
+            .downloadsDirectoryURL: staging, .saveAsFilename: name,
+            .deleteAfterSuccessfulDownload: false, .overwrite: false, .sidecarFiles: false
+        ]
+        return file.requestDownload(options: options) { saved, error in
+            if let error { complete(.failure(error)) }
+            else if let saved { complete(.success(saved)) }
+            else { complete(.failure(CocoaError(.fileReadUnknown))) }
+        }
+    }
+
     func copy(to folder: URL) async throws -> URL {
         try await CameraImport.copy(name: name, bytes: bytes, to: folder) { staging in
-            try await withCheckedThrowingContinuation { continuation in
-                let options: [ICDownloadOption: Any] = [
-                    .downloadsDirectoryURL: staging, .saveAsFilename: name,
-                    .deleteAfterSuccessfulDownload: false, .overwrite: false, .sidecarFiles: false
-                ]
-                _ = file.requestDownload(options: options) { saved, error in
-                    if let error { continuation.resume(throwing: error) }
-                    else if let saved { continuation.resume(returning: saved) }
-                    else { continuation.resume(throwing: CocoaError(.fileReadUnknown)) }
-                }
-            }
+            try await DeviceDownload.run(timeout: .seconds(60)) { complete in download(to: staging, complete: complete) }
         }
     }
 }
