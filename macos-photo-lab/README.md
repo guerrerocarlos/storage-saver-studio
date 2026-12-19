@@ -338,7 +338,7 @@ The native close, minimize and zoom/full-screen buttons share the top toolbar, w
    **Format** remembers independent JPEG and AVIF settings for resolution,
    quality, HDR mapping and encoding. JPEG offers SDR or Ultra HDR with an
    embedded gain map. AVIF offers 8-bit SDR, 10-bit SDR or 10-bit PQ HDR.
-   The HDR panel switch enables HDR independently of panel visibility.
+   The **HDR** switch turns HDR output on or off for the current format. Closing the panel keeps that choice.
    The Save pill's chevron opens save options.
    For SDR AVIF, choose AV1 speed and **Lossless** directly in the top toolbar.
    Lossless mode hides quality and chroma controls and uses full-resolution

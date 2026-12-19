@@ -1600,7 +1600,7 @@ for (const [id, action] of Object.entries({
     action();
   };
 function hdrPanel() {
-  heading("HDR Settings", () => {
+  heading("HDR", () => {
     Object.assign(output, hdrDefaults);
     outputChanged();
   });

@@ -4115,7 +4115,7 @@ struct ContentView: View {
     var hdrSettingsPanel:some View {
         VStack(alignment:.leading,spacing:18) {
             HStack(spacing:8) {
-                Text("HDR SETTINGS").font(.caption2.weight(.semibold)).foregroundStyle(UITheme.color("text.secondary"))
+                Text("HDR").font(.caption2.weight(.semibold)).foregroundStyle(UITheme.color("text.secondary"))
                 Toggle("Enable HDR",isOn:Binding(get:{m.advanced.outputIsHDR},set:{enabled in
                     m.setOutputVariant(m.advanced.outputFamily=="JPEG" ? (enabled ? "jpeg_hdr":"jpeg_sdr"):(enabled ? "avif_pq":"avif_sdr"))
                 })).labelsHidden().toggleStyle(.switch).controlSize(.small).focusEffectDisabled().pointingCursor()
