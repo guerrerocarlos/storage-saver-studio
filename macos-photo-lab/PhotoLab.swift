@@ -1085,7 +1085,9 @@ final class Model: ObservableObject {
             return (exported.standardizedFileURL,entry.source)
         }
         let deviceDates=cameraSync.localCaptureDates
+        let archiveRoots=folders.filter{$0.importSelected != true}.map(\.url)
         profileQueue.async {
+            let archive=OriginalArchive(roots:archiveRoots)
             var resolved:[(source:URL,imported:ExportedPhotoImport?)]=[]
             var missing:[ExportedPhotoImport]=[]
             var failures:[String]=[]
@@ -1100,7 +1102,7 @@ final class Model: ObservableObject {
                 do {
                     let imported=try ExportedPhotoImport(image:url,association:association,meter:{source,preset in try NativePipeline.reopenMeter(source,preset:preset)})
                     let linked=associated.filter{$0.0==imported.image}.map{$0.1}
-                    if let source=imported.resolve(known:known,associated:linked) {resolved.append((source,imported))}
+                    if let source=imported.resolve(known:known,associated:linked,archive:archive) {resolved.append((source,imported))}
                     else {missing.append(imported)}
                 } catch {failures.append(url.lastPathComponent+": "+error.localizedDescription)}
             }
@@ -1120,7 +1122,10 @@ final class Model: ObservableObject {
                     let panel=NSOpenPanel()
                     panel.title="Locate Original Photo"
                     panel.message="Locate "+imported.sourceName+" for "+imported.image.lastPathComponent
-                    panel.canChooseFiles=true;panel.canChooseDirectories=false;panel.allowsMultipleSelection=false
+                    if let hint=imported.archiveHint {
+                        panel.message+="\n"+hint+"\nChoose the original file or its backup folder."
+                    }
+                    panel.canChooseFiles=true;panel.canChooseDirectories=imported.archiveHint != nil;panel.allowsMultipleSelection=false
                     panel.directoryURL=imported.image.deletingLastPathComponent()
                     if panel.runModal() == .OK,let source=panel.url {
                         chosen.append((source,imported))
@@ -1128,7 +1133,8 @@ final class Model: ObservableObject {
                 }
                 self.profileQueue.async {
                     for (source,imported) in chosen {
-                        if imported.matchesSource(source) {resolved.append((source,imported))}
+                        let match=source.hasDirectoryPath ? imported.locate(in:OriginalArchive(roots:[source])):(imported.matchesSource(source) ? source:nil)
+                        if let match {resolved.append((match,imported))}
                         else {failures.append("The selected file does not match the original "+imported.sourceName+".")}
                     }
                     DispatchQueue.main.async {

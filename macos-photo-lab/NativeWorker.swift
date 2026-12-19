@@ -245,7 +245,6 @@ enum NativePipeline {
         let original=opened?.properties ?? source.flatMap {
             CGImageSourceCopyPropertiesAtIndex($0,0,nil) as? [String:Any]
         } ?? [:]
-        guard !original.isEmpty || !raw.isEmpty else{return [:]}
         var metadata:[String:Any]=[kCGImagePropertyOrientation as String:1]
         let tiffNames:Set<String>=["Make","Model","Artist","Copyright","DateTime","ImageDescription","DocumentName","Software",
                                   "XResolution","YResolution","ResolutionUnit"]
@@ -313,13 +312,16 @@ enum NativePipeline {
             supplemental=pl_rendered_properties(url.path,ext=="avif" ? 1:0) as? [String:Any] ?? [:]
         }
         metadata["Entries"]=supplemental["Entries"]
-        metadata["XMP"]=descriptiveXMP(supplemental["XMP"] as? Data,source:source)
+        let sources=metadataPackets(supplemental["XMP"] as? Data,source:source)
+        metadata["XMP"]=descriptiveXMP(sources)
+        metadata["SourceDates"]=OriginalDates.fields(for:url,exif:dictionary(original,kCGImagePropertyExifDictionary as String),
+            entries:supplemental["Entries"] as? [Int:Data] ?? [:],packets:sources)
         return metadata
     }
 
     // Rebuild a descriptive packet. In particular, never transfer the RAW's
     // development instructions, embedded previews, orientation or gain maps.
-    private static func descriptiveXMP(_ embedded:Data?,source:CGImageSource?)->Data? {
+    private static func metadataPackets(_ embedded:Data?,source:CGImageSource?)->[CGImageMetadata] {
         let packet=embedded.flatMap { data -> CGImageMetadata? in
             // ImageIO's standalone XMP reader requires a literal opening
             // sequence. Normalize Ultra HDR whitespace and ExifTool's single
@@ -333,7 +335,9 @@ enum NativePipeline {
             return CGImageMetadataCreateFromXMPData(xml as CFData)
         }
         let image=source.flatMap{CGImageSourceCopyMetadataAtIndex($0,0,nil)}
-        let sources=[packet,image].compactMap{$0}
+        return [packet,image].compactMap{$0}
+    }
+    private static func descriptiveXMP(_ sources:[CGImageMetadata])->Data? {
         guard !sources.isEmpty else{return nil}
         let dest=CGImageMetadataCreateMutable()
         let paths=[
@@ -484,6 +488,7 @@ enum NativePipeline {
         imageProperties[kCGImagePropertyExifDictionary as String]=tags
         imageProperties.removeValue(forKey:"Entries")
         imageProperties.removeValue(forKey:"XMP")
+        imageProperties.removeValue(forKey:"SourceDates")
         CGImageDestinationAddImage(dest,im,imageProperties as CFDictionary)
         guard CGImageDestinationFinalize(dest) else{return Data()}
         let b=[UInt8](out as Data);var i=2
@@ -956,9 +961,14 @@ final class Worker {
           let props=CGImageSourceCopyPropertiesAtIndex(src,0,nil) as? [String:Any],
           let w=props[kCGImagePropertyPixelWidth as String] as? Int,
           let h=props[kCGImagePropertyPixelHeight as String] as? Int else{throw nativeFailure("Cannot validate original JPEG container")}
+        let dates=OriginalDates.fields(for:source,exif:dictionary(props,kCGImagePropertyExifDictionary as String),
+            entries:[:],packets:[CGImageSourceCopyMetadataAtIndex(src,0,nil)].compactMap{$0})
+        let digest=try EmbeddedRecipe.fingerprint(source)
         let result=try ExportPairWriter.publish(source:source,folder:folder,stem:source.deletingPathExtension().lastPathComponent,ext:".jpg",image:original,overwrite:nil){file in
             let receipt:[String:Any]=["selected_file":file,"selected_format":"jpeg_original_container","selected_bytes":original.count,"width":w,"height":h,"original_hdr_gain_map":true,"hdr_source":"uncalibrated_original_preserved","raw_bytes":before]
-            return try JSONSerialization.data(withJSONObject:["photo_lab_sidecar_version":1,"source_file":source.lastPathComponent,"source_path":source.path,"output_file":file,"editor_settings":NSNull(),"pipeline_preset":preset,"export_result":receipt],options:[.prettyPrinted,.sortedKeys])
+            var document:[String:Any]=["photo_lab_sidecar_version":1,"source_file":source.lastPathComponent,"source_path":source.path,"output_file":file,"editor_settings":NSNull(),"pipeline_preset":preset,"export_result":receipt,"source_sha256":digest,"source_bytes":before]
+            for (key,value) in dates {document[key]=value}
+            return try JSONSerialization.data(withJSONObject:document,options:[.prettyPrinted,.sortedKeys])
         }
         return ["file":result.0.path,"sidecar":result.1.path,"folder":folder.path,"sizes":["jpeg_original_container":before],"export_ms":milliseconds(started),"development_ms":0,"original_bytes":before,"target_width":w,"target_height":h,"original_hdr_gain_map":true,"hdr_source":"uncalibrated_original_preserved"]
     }
@@ -1015,8 +1025,10 @@ final class Worker {
             "source_bytes":before,"editor_settings":editor,"pipeline_preset":effective,"export_result":capture]
         if let virtualCopy {recipe["virtual_copy"]=try JSONSerialization.jsonObject(with:JSONEncoder().encode(virtualCopy))}
         if (editor as? [String:Any])?.isEmpty==true {recipe["editor_settings"]=NSNull()}
-        metadata["XMP"]=try EmbeddedRecipe.packet(metadata["XMP"] as? Data,document:recipe,source:source,
+        for (key,value) in metadata["SourceDates"] as? [String:String] ?? [:] {recipe[key]=value}
+        let packet=try EmbeddedRecipe.packet(metadata["XMP"] as? Data,document:recipe,source:source,
             jpeg:format.hasPrefix("jpeg"),measureOnly:measureOnly)
+        metadata["XMP"]=packet.data
         let (image,selected)=try NativePipeline.encode(raw:a,styled:b,preset:effective,format:format,metadata:metadata,sourceHDR:hdr)
         guard selected==format,try size(source)==before,
               let decoded=CGImageSourceCreateWithData(image as CFData,nil),
@@ -1032,6 +1044,7 @@ final class Worker {
             var receipt:[String:Any]=["source":source.lastPathComponent,"width":w,"height":h,"raw_bytes":before,"development_seconds":Double(development)/1000,"selected_format":format,"selected_file":file,"selected_bytes":image.count,"export_ms":milliseconds(started),"original_hdr_gain_map":rendered?.hasGainMap ?? false,"hdr_source":hdr != nil ? "imageio_preserved":"none_or_raw"]
             if let metering=metering {receipt["auto_exposure"]=metering}
             var document=recipe
+            document["source_sha256"]=packet.digest
             document["source_path"]=source.path;document["output_file"]=file
             document["editor_settings"]=editor;document["export_result"]=receipt
             return try JSONSerialization.data(withJSONObject:document,options:[.prettyPrinted,.sortedKeys])

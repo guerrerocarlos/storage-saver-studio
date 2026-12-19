@@ -11,6 +11,20 @@ import Foundation
         try fm.createDirectory(at:b,withIntermediateDirectories:true)
         let raw=a.appendingPathComponent("photo.CR3"),other=b.appendingPathComponent("photo.CR3")
         try Data([1]).write(to:raw);try Data([2]).write(to:other)
+        precondition(ArchiveDay("2025-02-29")==nil && ArchiveDay("0000:00:00")==nil)
+        precondition(ArchiveDay("1996:02:29 23:31:45")?.prefix(for:"name.Jpeg")=="960229_JPEG")
+        let captured=OriginalDates.fields(for:raw,exif:["DateTimeOriginal":"2024-02-29T00:15:00+13:00",
+            "DateTimeDigitized":"2024:03:01 00:00:00"],entries:[:],packets:[])
+        precondition(captured["source_archive_date"]=="2024-02-29" && captured["source_archive_date_basis"]=="DateTimeOriginal")
+        let digitized=OriginalDates.fields(for:raw,exif:["DateTimeOriginal":"2023:02:29 00:00:00",
+            "DateTimeDigitized":"2023:03:01 00:00:00"],entries:[:],packets:[])
+        precondition(digitized["source_archive_date"]=="2023-03-01")
+        let modified=Calendar(identifier:.gregorian).date(from:DateComponents(year:2021,month:9,day:7,hour:23,minute:59))!
+        try fm.setAttributes([.modificationDate:modified],ofItemAtPath:raw.path)
+        let fallback=OriginalDates.fields(for:raw,exif:[:],entries:[:],packets:[])
+        precondition(fallback["source_archive_date"]=="2021-09-07" && fallback["source_archive_date_basis"]=="modified")
+        let iso=ISO8601DateFormatter();iso.formatOptions=[.withInternetDateTime,.withFractionalSeconds]
+        precondition(fallback["source_modified_at"]==iso.string(from:modified))
         let ordinary=dir.appendingPathComponent("ordinary.JPG")
         precondition(PhotoSource.isRendered(ordinary) && ExportedPhotoImport.matchingSidecar(for:ordinary)==nil)
         for ext in ["HEIC","heif","avif","PNG","tiff","webp","bmp","gif"] {

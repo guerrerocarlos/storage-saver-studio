@@ -12,10 +12,14 @@ retain precise EXIF values, ratings, keywords, captions and usage rights
 from RAW, JPEG and AVIF sources when available.
 
 New native JPEG and AVIF exports also carry their Studio edits, original
-filename, byte count and SHA-256 fingerprint in XMP. Drop a moved export
-onto Studio to reconnect it to the original, or choose **File → Load Settings…**
-to reuse its edits on another photo. The full source path stays in the local
-`.sss.json` sidecar. Review the filename, settings, location and serial
+filename, byte count, creation and modification timestamps, archive date
+and SHA-256 fingerprint in XMP. Drop a moved export onto Studio to reconnect
+it to the original. Studio can search pinned folders for the date folders
+used by `organize-backups`, including `YYMMDD_FORMAT` and
+`YYYY/YYMMDD_FORMAT` with optional camera suffixes. You can also choose the
+backup root when asked to locate the original. Choose **File → Load Settings…**
+to reuse edits on another photo. The full source path stays in the local
+`.sss.json` sidecar. Review the filename, dates, settings, location and serial
 numbers before sharing.
 
 ## Browser edition

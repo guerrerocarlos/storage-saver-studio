@@ -258,8 +258,9 @@ The native close, minimize and zoom/full-screen buttons share the top toolbar, w
    path for local use. With no matching sidecar, Studio looks for embedded
    settings even if you renamed or moved the export. It checks known carousel
    sources and the folder containing the export for the recorded filename,
-   verifying the byte count and SHA-256 fingerprint. If the source is missing
-   or ambiguous, Studio asks you to locate it. Keep the original to continue
+   verifying the byte count and SHA-256 fingerprint. For new exports, Studio
+   also checks [dated backups](#locate-an-original-in-a-dated-backup). If the
+   source is missing or ambiguous, Studio asks you to locate it. Keep the original to continue
    editing at full quality. The exported file contains the recipe, not a copy of
    the source pixels. **File → Load Settings…** and `sss-cli --preset` also accept
    a Studio JPEG or AVIF to apply its settings to another photo. Imported edits replace
@@ -381,6 +382,31 @@ The native close, minimize and zoom/full-screen buttons share the top toolbar, w
    updating the photo and its sidecar together. Prior unrelated files and
    the original source photo are never overwritten. A folder-picker export opens
    Finder and Preview; subsequent saves stay in Storage Saver Studio.
+
+### Locate an original in a dated backup
+
+Drop an export onto Studio. If the original has moved, Studio checks folders
+pinned in the sidebar for in-place editing. In **Locate Original Photo** you
+can also select the original, an archive root, a year folder, or the matching
+day folder. For example, a RAF captured on December 16, 2026 could be in
+`261216_RAF/` or `2026/261216_RAF_X100VI/`. These are the layouts used by
+`organize-backups`. The lookup reads directory listings only at those levels
+and never reorganizes your files. It checks the filename, including collision
+suffixes such as `__2`, then verifies size and SHA-256. If several copies
+match, choose a specific file.
+
+Newly encoded images and their local sidecars record the source file's
+filesystem creation and modification times when available. The XMP fields
+`sss:SourceCreatedAt` and `sss:SourceModifiedAt` use UTC with milliseconds.
+`sss:SourceArchiveDate` records the folder date as `YYYY-MM-DD`, and
+`sss:SourceArchiveDateBasis` identifies the date field used. Studio takes
+the first valid available capture date from DateTimeOriginal, CreationDate,
+CreateDate (including EXIF DateTimeDigitized), MediaCreateDate or TrackCreateDate.
+It keeps the camera's calendar day across time zones. Without a capture date
+it records the modification day in the exporting Mac's local time zone.
+Copying a file can change filesystem timestamps, so Studio verifies its
+contents even when the date matches. Older exports without these fields
+continue to use the existing path and filename lookup.
 
 ### Reuse exported settings
 

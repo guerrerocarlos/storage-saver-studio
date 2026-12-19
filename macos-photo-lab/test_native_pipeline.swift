@@ -292,6 +292,7 @@ import Darwin
             let job=NativePipeline.preset(settings:controls.dictionary,advanced:settings.dictionary,baseline:baseline,renderedSource:true)
             let estimate=try engine.export(original,preset:job,folder:tmp,editor:editor,virtualCopy:copy,measureOnly:true)
             let report=try engine.export(original,preset:job,folder:tmp,editor:editor,virtualCopy:copy)
+            let paired=try ExportedPhotoImport(image:URL(fileURLWithPath:report["file"] as! String))
             let standalone=tmp.appendingPathComponent("moved-"+format+ext)
             try fm.moveItem(at:URL(fileURLWithPath:report["file"] as! String),to:standalone)
             let saved=try Data(contentsOf:standalone)
@@ -314,6 +315,29 @@ import Darwin
             let tags=CGImageSourceCopyMetadataAtIndex(again,0,nil)!
             precondition(CGImageMetadataCopyStringValueWithPath(tags,nil,"xmp:Rating" as CFString) as String? == "4",format+" re-export rating")
             precondition(CGImageMetadataCopyStringValueWithPath(tags,nil,"dc:subject[0]" as CFString) as String? == "Asunción & river",format+" re-export keywords")
+            let embeddedJSON=try JSONSerialization.jsonObject(with:embedded.data) as! [String:Any]
+            let local=try JSONSerialization.jsonObject(with:Data(contentsOf:URL(fileURLWithPath:report["sidecar"] as! String))) as! [String:Any]
+            for (key,field) in OriginalDates.xmpNames {
+                let value=CGImageMetadataCopyStringValueWithPath(tags,nil,("sss:"+field) as CFString) as String?
+                precondition(value != nil && value==embeddedJSON[key] as? String && value==local[key] as? String,field)
+            }
+            precondition(embeddedJSON["source_archive_date"] as? String=="2026-12-09")
+            precondition(local["source_sha256"] as? String==embedded.digest)
+            let archiveRoot=tmp.appendingPathComponent("archive-"+format)
+            let prefix="261209_"+original.pathExtension.uppercased()
+            let daily=archiveRoot.appendingPathComponent((format.hasPrefix("jpeg") ? "2026/":"")+prefix+"_Camera")
+            try fm.createDirectory(at:daily,withIntermediateDirectories:true)
+            let archived=daily.appendingPathComponent(original.deletingPathExtension().lastPathComponent+"__2"+ext)
+            try fm.moveItem(at:original,to:archived)
+            try fm.copyItem(at:wrong,to:daily.appendingPathComponent(original.lastPathComponent))
+            let archive=OriginalArchive(roots:[archiveRoot])
+            precondition(reopened.resolve(known:[],associated:[],archive:archive)==archived)
+            precondition(paired.resolve(known:[],associated:[],archive:archive)==archived)
+            precondition(reopened.locate(in:OriginalArchive(roots:[daily]))==archived)
+            let duplicate=archiveRoot.appendingPathComponent(prefix)
+            try fm.createDirectory(at:duplicate,withIntermediateDirectories:true)
+            try fm.copyItem(at:archived,to:duplicate.appendingPathComponent(original.lastPathComponent))
+            precondition(reopened.locate(in:OriginalArchive(roots:[archiveRoot]))==nil)
             let properties=CGImageSourceCopyPropertiesAtIndex(again,0,nil) as! [String:Any]
             let lens=(properties[kCGImagePropertyExifDictionary as String] as? [String:Any])?["LensModel"] as? String
             precondition(lens=="Capture lens" && properties[kCGImagePropertyGPSDictionary as String] != nil)

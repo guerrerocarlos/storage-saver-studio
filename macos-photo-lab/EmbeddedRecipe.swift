@@ -35,7 +35,7 @@ struct EmbeddedRecipe {
         return "v1:\(json.count):"+buffer.prefix(Int(size)).base64EncodedString()
     }
 
-    static func packet(_ descriptive:Data?,document:[String:Any],source:URL,jpeg:Bool,measureOnly:Bool)throws->Data {
+    static func packet(_ descriptive:Data?,document:[String:Any],source:URL,jpeg:Bool,measureOnly:Bool)throws->(data:Data,digest:String) {
         // The fixed-length placeholder keeps exact size measurements free of extra source reads.
         let hash=try measureOnly ? String(repeating:"0",count:64):fingerprint(source)
         let recipe=try pack(document)
@@ -47,11 +47,15 @@ struct EmbeddedRecipe {
                   CGImageMetadataSetValueWithPath(metadata,nil,"sss:SourceSHA256" as CFString,hash as CFString),
                   CGImageMetadataSetValueWithPath(metadata,nil,"sss:Recipe" as CFString,recipe as CFString)
             else{return nil}
+            for (key,name) in OriginalDates.xmpNames {
+                if let date=document[key] as? String,
+                   !CGImageMetadataSetValueWithPath(metadata,nil,("sss:"+name) as CFString,date as CFString) {return nil}
+            }
             return CGImageMetadataCreateXMPData(metadata,nil) as Data?
         }
         // Reserve room in JPEG APP1 for the Ultra HDR container description.
-        if let packet=make(descriptive),!jpeg || packet.count<=60*1024 {return packet}
-        if let packet=make(nil),packet.count<=60*1024 {return packet}
+        if let packet=make(descriptive),!jpeg || packet.count<=60*1024 {return (packet,hash)}
+        if let packet=make(nil),packet.count<=60*1024 {return (packet,hash)}
         throw tooLarge
     }
 

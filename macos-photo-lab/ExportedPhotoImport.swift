@@ -8,6 +8,11 @@ struct ExportedPhotoImport {
     private let mapped:Bool
     private let sourceBytes:Int64?
     private let sourceDigest:String?
+    private let archiveDay:ArchiveDay?
+    var archiveHint:String? {
+        guard let archiveDay,sourceDigest != nil else{return nil}
+        return archiveDay.iso+" · "+archiveDay.prefix(for:sourceName)
+    }
     var sourceName:String {sidecar.sourceFile ?? ""}
 
     static func isExport(_ url:URL)->Bool {
@@ -92,19 +97,23 @@ struct ExportedPhotoImport {
         self.image=image.standardizedFileURL
         let settings=association ?? Association(image)
         let url=settings.url,embedded=settings.embedded
-        sourceDigest=embedded?.digest
-        if let data=try url.map({try Data(contentsOf:$0)}) ?? embedded?.data {
+        let data=try url.map({try Data(contentsOf:$0)}) ?? embedded?.data
+        let doc=try data.flatMap{try JSONSerialization.jsonObject(with:$0) as? [String:Any]}
+        sourceDigest=embedded?.digest ?? doc?["source_sha256"] as? String
+        archiveDay=ArchiveDay(doc?["source_archive_date"] as? String)
+        let bytes=embedded?.sourceBytes ?? (doc?["source_bytes"] as? NSNumber)?.int64Value
+        if let data {
             if let decoded=try? JSONDecoder().decode(PhotoLabSidecar.self,from:data) {
-                sidecar=decoded;useOutputReference=false;mapped=false;sourceBytes=embedded?.sourceBytes
+                sidecar=decoded;useOutputReference=false;mapped=false;sourceBytes=bytes
             } else {
-                guard let doc=try JSONSerialization.jsonObject(with:data) as? [String:Any],
+                guard let doc,
                       doc["photo_lab_sidecar_version"] as? Int==1,
                       let preset=doc["pipeline_preset"] as? [String:Any],
                       let name=doc["source_file"] as? String else{throw Self.failure("Invalid export settings.")}
                 let receipt=doc["export_result"] as? [String:Any]
                 let state=try FolderPhotoDefaults.recipeSnapshot(preset,meter:receipt?["auto_exposure"] as? [String:Any],requireMeter:true)
                 sidecar=PhotoLabSidecar(photoLabSidecarVersion:1,editorSettings:state,sourceFile:name,sourcePath:doc["source_path"] as? String,outputFile:doc["output_file"] as? String,virtualCopy:nil)
-                useOutputReference=true;mapped=false;sourceBytes=embedded?.sourceBytes
+                useOutputReference=true;mapped=false;sourceBytes=bytes
             }
         } else if let doc=settings.folder,
                   let folder=doc["original_folder"] as? String,folder.hasPrefix("/"),
@@ -138,8 +147,19 @@ struct ExportedPhotoImport {
     static func failure(_ message:String)->NSError {
         NSError(domain:"PhotoLab",code:12,userInfo:[NSLocalizedDescriptionKey:message])
     }
+    // organize-backups appends __2, __3, etc. on name collisions. Only
+    // allow alternate names when the exact original bytes can be verified.
+    private func matchesName(_ url:URL)->Bool {
+        if url.lastPathComponent==sourceName {return true}
+        let name=sourceName as NSString
+        let prefix=name.deletingPathExtension+"__"
+        let stem=url.deletingPathExtension().lastPathComponent
+        guard sourceDigest != nil,url.pathExtension==name.pathExtension,stem.hasPrefix(prefix) else{return false}
+        let suffix=stem.dropFirst(prefix.count)
+        return !suffix.isEmpty && suffix.allSatisfy{$0.isNumber}
+    }
     func matchesSource(_ url:URL)->Bool {
-        guard url.resolvingSymlinksInPath() != image.resolvingSymlinksInPath(),url.lastPathComponent==sourceName,
+        guard matchesName(url),url.resolvingSymlinksInPath() != image.resolvingSymlinksInPath(),
               let values=try? url.resourceValues(forKeys:[.isRegularFileKey,.fileSizeKey]),values.isRegularFile==true else{return false}
         if let sourceBytes,values.fileSize.map({Int64($0)}) != sourceBytes {return false}
         if let sourceDigest {return (try? EmbeddedRecipe.fingerprint(url))==sourceDigest}
@@ -147,7 +167,7 @@ struct ExportedPhotoImport {
     }
     /// Prefer the recorded path, then the exact known export association,
     /// then unambiguous same-name originals from the carousel or nearby.
-    func resolve(known:[URL],associated:[URL])->URL? {
+    func resolve(known:[URL],associated:[URL],archive:OriginalArchive?=nil)->URL? {
         if let path=sidecar.sourcePath,path.hasPrefix("/") {
             let url=URL(fileURLWithPath:path).standardizedFileURL
             if matchesSource(url) {return url}
@@ -160,7 +180,15 @@ struct ExportedPhotoImport {
         if linked.count==1 {return linked.first}
         let nearby=image.deletingLastPathComponent().appendingPathComponent(sourceName)
         let options=candidates(known+[nearby])
-        return options.count==1 ? options.first:nil
+        if !options.isEmpty {return options.count==1 ? options.first:nil}
+        guard let archive else{return nil}
+        return locate(in:archive)
+    }
+    func locate(in archive:OriginalArchive)->URL? {
+        guard let archiveDay,sourceDigest != nil else{return nil}
+        let files=archive.files(day:archiveDay,name:sourceName,matching:matchesName)
+        let matches=files.filter(matchesSource)
+        return matches.count==1 ? matches.first:nil
     }
     var state:PhotoEditState {
         var snapshot=sidecar.editorSettings
@@ -168,5 +196,51 @@ struct ExportedPhotoImport {
         snapshot.advanced.syncFavorites(hdrStrength:snapshot.controls.hdr)
         return PhotoEditState(controls:snapshot.controls,advanced:snapshot.advanced,
             profile:UnsavedSettings.selectionID,editTouched:snapshot.editTouched,curvesTouched:snapshot.curvesTouched)
+    }
+}
+
+/// One background reopen batch shares directory listings. Inspect just the
+/// archive root, the matching year and matching date/format directories.
+final class OriginalArchive {
+    private let roots:Set<URL>
+    private var listings:[URL:[URL]]=[:]
+
+    init(roots:[URL]) {self.roots=Set(roots.map{$0.standardizedFileURL})}
+
+    private func children(_ directory:URL)->[URL] {
+        if let cached=listings[directory] {return cached}
+        let urls=(try? FileManager.default.contentsOfDirectory(at:directory,
+            includingPropertiesForKeys:[.isSymbolicLinkKey,.isDirectoryKey],options:.skipsHiddenFiles)) ?? []
+        listings[directory]=urls
+        return urls
+    }
+
+    func files(day:ArchiveDay,name:String,matching:(URL)->Bool)->Set<URL> {
+        let prefix=day.prefix(for:name)
+        func isFolder(_ url:URL)->Bool {
+            let values=try? url.resourceValues(forKeys:[.isDirectoryKey,.isSymbolicLinkKey])
+            return values?.isDirectory==true && values?.isSymbolicLink==false
+        }
+        func isDay(_ url:URL)->Bool {
+            let label=url.lastPathComponent
+            return label==prefix || label.hasPrefix(prefix+"_")
+        }
+        var daily=Set<URL>()
+        for root in roots {
+            if isDay(root) {daily.insert(root);continue}
+            for folder in children(root) {
+                if isDay(folder),isFolder(folder) {daily.insert(folder)}
+                if folder.lastPathComponent==day.year,isFolder(folder) {
+                    daily.formUnion(children(folder).filter{isDay($0) && isFolder($0)})
+                }
+            }
+        }
+        var results=Set<URL>()
+        for folder in daily {
+            for file in children(folder) where matching(file) && (try? file.resourceValues(forKeys:[.isSymbolicLinkKey]).isSymbolicLink)==false {
+                results.insert(file.standardizedFileURL)
+            }
+        }
+        return results
     }
 }
