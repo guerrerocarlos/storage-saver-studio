@@ -214,10 +214,12 @@ import Darwin
         CGImageDestinationAddImage(metaDest,metadataImage,inputMetadata as CFDictionary)
         precondition(CGImageDestinationFinalize(metaDest))
         let sourceXMP=Data("""
-        <x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">
+        <x:xmpmeta xmlns:x='adobe:ns:meta/'><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">
         <rdf:Description rdf:about="" xmlns:xmp="http://ns.adobe.com/xap/1.0/" xmp:Rating="4"
           xmlns:crs="http://ns.adobe.com/camera-raw-settings/1.0/" crs:CropTop="0.5"
           xmlns:dc="http://purl.org/dc/elements/1.1/">
+          <dc:creator><rdf:Seq><rdf:li>Studio contributor</rdf:li></rdf:Seq></dc:creator>
+          <dc:rights><rdf:Alt><rdf:li xml:lang="x-default">Studio rights</rdf:li></rdf:Alt></dc:rights>
           <dc:subject><rdf:Bag><rdf:li>Asunción &amp; river</rdf:li><rdf:li>Landscape</rdf:li></rdf:Bag></dc:subject>
         </rdf:Description></rdf:RDF></x:xmpmeta>
         """.utf8)
@@ -276,6 +278,50 @@ import Darwin
             precondition(exportTIFF["Make"] as? String=="Test Camera Co" && exportTIFF["ImageDescription"] as? String=="Capture caption",format+" descriptive metadata")
             precondition(abs(((exportGPS["Latitude"] as? NSNumber)?.doubleValue ?? 0)-12.34)<0.01,format+" GPS")
             precondition((props[kCGImagePropertyOrientation as String] as? Int ?? 1)==1,format+" output orientation")
+            // Re-export an already rendered input and reopen a renamed file without its sidecar.
+            let ext=format.hasPrefix("jpeg") ? ".jpg":".avif"
+            let original=tmp.appendingPathComponent("Cámara & "+format+ext)
+            try bytes.write(to:original)
+            let copy=VirtualPhotoCopy()
+            var settings=AdvancedSettings.defaults
+            settings.outputFormat=format
+            var controls=Controls();controls.exposure=0.25
+            let snapshot=UnsavedSettings(controls:controls,advanced:settings,editTouched:true,curvesTouched:false)
+            let editor=try JSONSerialization.jsonObject(with:JSONEncoder().encode(snapshot))
+            let engine=try Worker()
+            let job=NativePipeline.preset(settings:controls.dictionary,advanced:settings.dictionary,baseline:baseline,renderedSource:true)
+            let estimate=try engine.export(original,preset:job,folder:tmp,editor:editor,virtualCopy:copy,measureOnly:true)
+            let report=try engine.export(original,preset:job,folder:tmp,editor:editor,virtualCopy:copy)
+            let standalone=tmp.appendingPathComponent("moved-"+format+ext)
+            try fm.moveItem(at:URL(fileURLWithPath:report["file"] as! String),to:standalone)
+            let saved=try Data(contentsOf:standalone)
+            precondition((estimate["sizes"] as? [String:Int64])?[format]==Int64(saved.count),format+" exact size with settings")
+            guard let embedded=EmbeddedRecipe.read(standalone) else{fatalError(format+" missing recipe")}
+            precondition(!String(decoding:embedded.data,as:UTF8.self).contains("source_path"))
+            let reopened=try ExportedPhotoImport(image:standalone)
+            precondition(reopened.sidecar.virtualCopy==copy && reopened.sidecar.editorSettings==snapshot)
+            precondition(reopened.sidecar.sourcePath==nil && reopened.sourceName==original.lastPathComponent)
+            precondition(reopened.resolve(known:[],associated:[])==original)
+            let wrong=tmp.appendingPathComponent("other-"+format).appendingPathComponent(original.lastPathComponent)
+            try fm.createDirectory(at:wrong.deletingLastPathComponent(),withIntermediateDirectories:true)
+            try Data(repeating:0,count:bytes.count).write(to:wrong)
+            precondition(!reopened.matchesSource(wrong))
+            precondition(saved.range(of:Data([0x94,5,0,10,0,0,0,1])) != nil,format+" re-export camera elevation")
+            let container=pl_rendered_properties(standalone.path,ext==".avif" ? 1:0) as! [String:Any]
+            let xmp=String(decoding:container["XMP"] as! Data,as:UTF8.self)
+            precondition(xmp.contains("Studio contributor") && xmp.contains("Studio rights"),format+" explicit XMP credits")
+            let again=CGImageSourceCreateWithData(saved as CFData,nil)!
+            let tags=CGImageSourceCopyMetadataAtIndex(again,0,nil)!
+            precondition(CGImageMetadataCopyStringValueWithPath(tags,nil,"xmp:Rating" as CFString) as String? == "4",format+" re-export rating")
+            precondition(CGImageMetadataCopyStringValueWithPath(tags,nil,"dc:subject[0]" as CFString) as String? == "Asunción & river",format+" re-export keywords")
+            let properties=CGImageSourceCopyPropertiesAtIndex(again,0,nil) as! [String:Any]
+            let lens=(properties[kCGImagePropertyExifDictionary as String] as? [String:Any])?["LensModel"] as? String
+            precondition(lens=="Capture lens" && properties[kCGImagePropertyGPSDictionary as String] != nil)
+            let tiff=properties[kCGImagePropertyTIFFDictionary as String] as! [String:Any]
+            precondition(tiff["Artist"] as? String=="Photographer" && tiff["Copyright"] as? String=="Copyright test")
+            if format=="jpeg_hdr" {
+                precondition(saved.withUnsafeBytes{pl_test_uhdr_decode($0.baseAddress,$0.count,320,240)}==1)
+            }
             if format=="jpeg_hdr" {
                 // Independently decode the gain map with libultrahdr; a real
                 // brighter-than-white pixel is required even on hosted VMs.

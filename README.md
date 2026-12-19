@@ -8,9 +8,15 @@ On macOS, [use the Sources sidebar](macos-photo-lab/README.md#sources-and-folder
 
 JPEG and AVIF exports retain available RAW capture details, including camera
 and lens information, exposure and GPS. The native Mac app and CLI also
-recover exact capture fractions and time zones from RAW EXIF and carry
-selected ratings, keywords, captions and rights into new XMP metadata.
-Review location and serial numbers before sharing.
+retain precise EXIF values, ratings, keywords, captions and usage rights
+from RAW, JPEG and AVIF sources when available.
+
+New native JPEG and AVIF exports also carry their Studio edits, original
+filename, byte count and SHA-256 fingerprint in XMP. Drop a moved export
+onto Studio to reconnect it to the original, or choose **File → Load Settings…**
+to reuse its edits on another photo. The full source path stays in the local
+`.sss.json` sidecar. Review the filename, settings, location and serial
+numbers before sharing.
 
 ## Browser edition
 
@@ -137,7 +143,7 @@ the build does not remove the old app bundle.
 - [Learned profiles](profiles/)
 - [Development handoff](AGENTS.md)
 
-Save (⌘S) writes a photo into the chosen folder and its format-specific settings sidecar (e.g. `IMG_1234.jpg.sss.json`) into the hidden `.sss/` subfolder; subsequent saves reuse the folder and replace that session’s exported pair. A floating top-of-image notice confirms the actual saved destination without resizing the preview. Use ⌘⇧S (Save As) to choose a destination again and save selected photos. The Save dropdown offers Set Save Path (choose a folder without writing files) and Save All (save every carousel photo without changing the selection). Choose **Save all except rejected (X)** to save picked and unmarked photos in the current carousel. Drop the sidecar onto the viewer to reuse the settings, or drop an exported JPEG/AVIF with its matching sidecar to reopen the original source photo and restore its edits. New sidecars include the original local source path.
+Save (⌘S) writes a photo into the chosen folder and its format-specific settings sidecar (e.g. `IMG_1234.jpg.sss.json`) into the hidden `.sss/` subfolder; subsequent saves reuse the folder and replace that session’s exported pair. A floating top-of-image notice confirms the actual saved destination without resizing the preview. Use ⌘⇧S (Save As) to choose a destination again and save selected photos. The Save dropdown offers Set Save Path (choose a folder without writing files) and Save All (save every carousel photo without changing the selection). Choose **Save all except rejected (X)** to save picked and unmarked photos in the current carousel. Drop the sidecar onto the viewer to reuse the settings, or drop an exported JPEG/AVIF to reopen the original source photo and restore its edits. Studio uses the matching sidecar first and embedded settings when the sidecar is missing. New sidecars include the original local source path.
 
 ### Folder defaults
 

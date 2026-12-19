@@ -2,7 +2,7 @@
 #include "NativeImage.h"
 #include "../../shared/Pixel.h"
 #include <libraw/libraw.h>
-#include "RawCapture.h"
+#include "RenderedCapture.h"
 #include <jpeglib.h>
 #include "../../shared/Avif.h"
 #include "ultrahdr_api.h"
@@ -20,6 +20,15 @@
 
 struct PLImage { int w,h; PixelStorage<RGB> pixels; NSDictionary *captureInfo=nil; PLImage(int w,int h):w(w),h(h),pixels(size_t(w)*h){} };
 extern "C" CFDictionaryRef pl_capture_properties(const PLImage *p){return p ? (__bridge CFDictionaryRef)p->captureInfo : nullptr;}
+extern "C" CFDictionaryRef pl_rendered_properties(const char *path,int avif) {
+    NSMutableDictionary *entries=[NSMutableDictionary dictionary];
+    NSMutableDictionary *info=[@{@"Entries":entries} mutableCopy];
+    try {
+        if (avif) capture::collectAVIF(entries,info,path);
+        else capture::collectJPEG(entries,info,path);
+    } catch (const std::exception &) {return nullptr;}
+    return (__bridge_retained CFDictionaryRef)info;
+}
 static thread_local std::string lastError;
 extern "C" const char *pl_error(){return lastError.c_str();}
 extern "C" int pl_metal_available(){return metal().available();}

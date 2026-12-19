@@ -255,9 +255,14 @@ The native close, minimize and zoom/full-screen buttons share the top toolbar, w
    sources are automatically removed from the carousel at startup or during use. No files are deleted. Drop an exported JPEG or AVIF onto either viewer
    or filmstrip to reopen the original source photo with the matching
    full-filename .sss.json settings in the hidden .sss subfolder (or legacy full-filename or stem-only .photolab.json sidecars in .photolab or beside the image). New sidecars include the absolute source
-   path (local path information); older sidecars resolve against known
-   carousel sources or an original photo beside the export. If the source is missing
-   or ambiguous, Storage Saver Studio asks you to locate it. Imported edits replace
+   path for local use. With no matching sidecar, Studio looks for embedded
+   settings even if you renamed or moved the export. It checks known carousel
+   sources and the folder containing the export for the recorded filename,
+   verifying the byte count and SHA-256 fingerprint. If the source is missing
+   or ambiguous, Studio asks you to locate it. Keep the original to continue
+   editing at full quality. The exported file contains the recipe, not a copy of
+   the source pixels. **File → Load Settings…** and `sss-cli --preset` also accept
+   a Studio JPEG or AVIF to apply its settings to another photo. Imported edits replace
    only that photo's settings, not the other selected photos. ImageIO accepts standalone photos including JPEG, AVIF, HEIC/HEIF, PNG, TIFF, WebP, BMP and GIF where supported by the system. Camera RAW stays on LibRaw. They start with neutral edits and SDR output (or HDR for a calibrated HDR source) at the active compression quality and resolution; the RAW development controls are hidden. ImageIO honors EXIF orientation and converts the source color profile to sRGB before the native editing pipeline. Save produces a new JPEG or AVIF and a matching sidecar without modifying the original file.
    The manifest is stored locally in
    `~/Library/Application Support/SS Photo Lab/Filmstrip.json` and contains
@@ -343,13 +348,24 @@ The native close, minimize and zoom/full-screen buttons share the top toolbar, w
    original/digitized timestamps (and offsets/subseconds when available), exposure,
    ISO, focal length, aperture/shutter, metering, flash, white balance, capture
    settings, author/copyright/caption, comments and GPS. The Mac app and CLI
-   read standard RAW tags during development, including precise fractions,
-   time zone offsets and environmental data such as camera elevation angle.
+   read standard EXIF tags in RAW, JPEG and AVIF sources, including precise
+   fractions, time zone offsets and environmental data such as camera elevation angle.
    They rebuild descriptive XMP from available fields such as rating, label,
    keywords, title, location, credits and usage rights. Ultra HDR JPEG keeps
    these in the same primary packet as its new gain map description.
-   Oversized packets that cannot fit in a JPEG marker are omitted.
-   Check location and serial numbers before sharing. EXIF output dimensions
+   Each newly encoded JPEG or AVIF carries its own Studio XMP fields
+   (`https://carlosguerrero.com/ns/sss/1.0/`). `sss:SourceFile` and
+   `sss:SourceSHA256` identify the original. `sss:Recipe` stores
+   `v1:<uncompressed byte count>:<base64 of zlib-compressed UTF-8 JSON>`.
+   The JSON includes the source name and size, editor snapshot when available,
+   effective pipeline preset, output format and dimensions, and any virtual
+   copy identity or automatic exposure measurement. Studio replaces previous
+   Studio recipes on re-encoding. The local sidecar retains the absolute path,
+   final filename, file size and timings. Byte-for-byte HDR passthrough keeps
+   the original metadata unchanged and records the new recipe only in the sidecar.
+   If descriptive XMP and settings together exceed the 60 KiB JPEG packet
+   budget, Studio prioritizes the settings. Review filename, edits, location
+   and serial numbers before sharing. EXIF output dimensions
    and orientation describe the actual resized/cropped/rotated result. Camera
    maker notes, original thumbnails, source geometry, RAW-specific offsets,
    old color profiles and arbitrary source XMP are not copied into a newly
@@ -368,19 +384,20 @@ The native close, minimize and zoom/full-screen buttons share the top toolbar, w
 
 ### Reuse exported settings
 
-Open a RAW, then drop its `.sss.json` sidecar onto the viewer or choose
-**File → Load Settings…** (hidden folders are visible in this picker). Existing full-filename and stem-only .photolab.json sidecars (hidden or adjacent) remain readable and are not moved automatically. The complete editor state is restored without
+Open the photo you want to edit. Choose **File → Load Settings…** and
+select a Studio JPEG, AVIF or `.sss.json` sidecar. You can also drop a sidecar
+onto the viewer. Dropping an exported image instead reopens its original. Existing full-filename and stem-only .photolab.json sidecars (hidden or adjacent) remain readable and are not moved automatically. The complete editor state is restored without
 changing the original RAW. Legacy `.photolab` folders and their
 `settings.json` files can also be loaded using this command. Existing
 profiles under `~/Library/Application Support/SS Photo Lab/Saved Settings/`
 are retained for compatibility, including the built-in presets.
 
-Apply the exported sidecar or a legacy portable pipeline preset without
-the editor:
+The CLI can apply an exported image’s embedded recipe, a sidecar or a
+portable pipeline preset. For example, reuse the edits from a JPEG on a RAW file.
 
 ```sh
 "$HOME/Applications/Storage Saver Studio.app/Contents/MacOS/storage-saver-studio-cli" \
-  --preset "/path/to/.sss/IMG_1234.jpg.sss.json" --source "/path/to/photo.CR3" \
+  --preset "/path/to/IMG_1234.jpg" --source "/path/to/photo.CR3" \
   --out "/path/to/new-output-folder"
 ```
 

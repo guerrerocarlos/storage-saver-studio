@@ -1090,12 +1090,15 @@ final class Model: ObservableObject {
             var missing:[ExportedPhotoImport]=[]
             var failures:[String]=[]
             for url in urls {
-                if cameraOriginals || !ExportedPhotoImport.isExport(url) ||
-                    (PhotoSource.isRendered(url) && !ExportedPhotoImport.hasAssociation(for:url)) {
+                if cameraOriginals || !ExportedPhotoImport.isExport(url) {
+                    resolved.append((url,nil));continue
+                }
+                let association=ExportedPhotoImport.Association(url)
+                if PhotoSource.isRendered(url) && !association.exists {
                     resolved.append((url,nil));continue
                 }
                 do {
-                    let imported=try ExportedPhotoImport(image:url,meter:{source,preset in try NativePipeline.reopenMeter(source,preset:preset)})
+                    let imported=try ExportedPhotoImport(image:url,association:association,meter:{source,preset in try NativePipeline.reopenMeter(source,preset:preset)})
                     let linked=associated.filter{$0.0==imported.image}.map{$0.1}
                     if let source=imported.resolve(known:known,associated:linked) {resolved.append((source,imported))}
                     else {missing.append(imported)}
@@ -1112,6 +1115,7 @@ final class Model: ObservableObject {
             let hdrSources=Set(resolved.filter{$0.imported==nil && PhotoSource.isRendered($0.source) && AuxiliaryImage.calibratedHDR($0.source) != nil}.map{$0.source.standardizedFileURL})
             let dates=PhotoCaptureTime().dates(for:resolved.map{$0.source.standardizedFileURL},deviceDates:deviceDates)
             DispatchQueue.main.async {
+                var chosen:[(URL,ExportedPhotoImport)]=[]
                 for imported in missing {
                     let panel=NSOpenPanel()
                     panel.title="Locate Original Photo"
@@ -1119,12 +1123,19 @@ final class Model: ObservableObject {
                     panel.canChooseFiles=true;panel.canChooseDirectories=false;panel.allowsMultipleSelection=false
                     panel.directoryURL=imported.image.deletingLastPathComponent()
                     if panel.runModal() == .OK,let source=panel.url {
-                        if imported.matchesSource(source) {resolved.append((source,imported))}
-                        else {failures.append("Expected "+imported.sourceName+"; the selected file was not used.")}
+                        chosen.append((source,imported))
                     }
                 }
-                self.applyReopenedExports(resolved,dates:dates,hdrSources:hdrSources,folderDefaults:folderDefaults,completion:completion)
-                if !failures.isEmpty {self.showError(failures.joined(separator:"\n"))}
+                self.profileQueue.async {
+                    for (source,imported) in chosen {
+                        if imported.matchesSource(source) {resolved.append((source,imported))}
+                        else {failures.append("The selected file does not match the original "+imported.sourceName+".")}
+                    }
+                    DispatchQueue.main.async {
+                        self.applyReopenedExports(resolved,dates:dates,hdrSources:hdrSources,folderDefaults:folderDefaults,completion:completion)
+                        if !failures.isEmpty {self.showError(failures.joined(separator:"\n"))}
+                    }
+                }
             }
         }
         return true
@@ -1798,8 +1809,8 @@ final class Model: ObservableObject {
         let targetID=filmstrip.selectedID
         profileQueue.async {
             do {
-                let data=try Data(contentsOf:settingsURL)
-                if settingsURL.lastPathComponent.lowercased().hasSuffix(".photolab.json") || settingsURL.lastPathComponent.lowercased().hasSuffix(".sss.json") {
+                let data=try EmbeddedRecipe.settingsData(settingsURL)
+                if PhotoSource.isRendered(settingsURL) || settingsURL.lastPathComponent.lowercased().hasSuffix(".photolab.json") || settingsURL.lastPathComponent.lowercased().hasSuffix(".sss.json") {
                     let snapshot=try FolderPhotoDefaults.decode(data)
                     DispatchQueue.main.async {
                         guard !self.busy && !self.exporting,self.filmstrip.selectedID==targetID else{return}
@@ -1866,10 +1877,10 @@ final class Model: ObservableObject {
         guard !busy && !exporting else{return}
         let panel=NSOpenPanel()
         panel.title="Load Storage Saver Studio Settings"
-        panel.message="Choose a .sss.json sidecar or folder default, or a legacy .photolab settings file or folder."
+        panel.message="Choose a Studio JPEG or AVIF, a .sss.json sidecar or folder default, or legacy .photolab settings."
         panel.showsHiddenFiles=true
         panel.canChooseFiles=true;panel.canChooseDirectories=true;panel.allowsMultipleSelection=false
-        panel.allowedContentTypes=[.json,.directory]
+        panel.allowedContentTypes=[.json,.directory,.jpeg]+[UTType(filenameExtension:"avif")].compactMap{$0}
         if panel.runModal() == .OK,let url=panel.url {importSettings(from:url)}
     }
     func saveProfile(_ item:SavedSettings,select:Bool,destination:URL?=nil,completion:(()->Void)?=nil) {
@@ -2354,7 +2365,7 @@ final class Model: ObservableObject {
         finishSwitchPreview(for:filmstrip.selectedID)
         refreshMountedPreview()
         originalBytes=render.originalBytes
-        if let exported=exportTimings.last(where:{$0.key==render.key}) {
+        if let exported=measuredExport(render.key) {
             outputSizes=exported.sizes;sizesExact=true
         } else {outputSizes=render.sizes;sizesExact=false}
         previewFormat=render.format
@@ -2366,15 +2377,24 @@ final class Model: ObservableObject {
     }
     private struct ExportTiming {
         let key:RenderKey
+        let id:UUID
+        let settings:UnsavedSettings
         let ms:Int
         let sizes:[String:Int64]
     }
     @Published private var exportTimings:[ExportTiming]=[]
+    private var currentSnapshot:UnsavedSettings {
+        UnsavedSettings(controls:controls,advanced:advanced,editTouched:editTouched,curvesTouched:curvesTouched)
+    }
+    private func measuredExport(_ key:RenderKey)->ExportTiming? {
+        let snapshot=currentSnapshot
+        return exportTimings.last{$0.id==filmstrip.selectedID && $0.key==key && $0.settings==snapshot}
+    }
     private var timingKey:RenderKey {RenderKey(source:sourceURL,controls:controls,advanced:advanced.renderIdentity)}
     var exportMS:Int? {
         guard !exportTimings.isEmpty else{return nil}
         let key=timingKey
-        return exportTimings.last(where:{$0.key==key})?.ms
+        return measuredExport(key)?.ms
     }
     func acceptSizes(_ response:[String:Any],exact:Bool) {
         if let n=response["original_bytes"] as? NSNumber {originalBytes=n.int64Value}
@@ -2382,7 +2402,7 @@ final class Model: ObservableObject {
             if let d=response["sizes"] as? [String:NSNumber] {outputSizes=d.mapValues{$0.int64Value}}
             sizesExact=true
         } else {
-            if let exported=exportTimings.last(where:{$0.key==timingKey}) {
+            if let exported=measuredExport(timingKey) {
                 outputSizes=exported.sizes;sizesExact=true
             } else if !sizesExact,let d=response["sizes"] as? [String:NSNumber] {outputSizes=d.mapValues{$0.int64Value}}
             sizesPending=false
@@ -2401,7 +2421,8 @@ final class Model: ObservableObject {
     private func measureExportSize(key:RenderKey,itemID:UUID?) {
         measurementWork?.cancel()
         guard let source=key.source,let itemID,!exporting,sliderDraft==nil,
-              !exportTimings.contains(where:{$0.key==key}) else{return}
+              measuredExport(key)==nil else{return}
+        let snapshot=currentSnapshot,copy=filmstrip.entry(id:itemID)?.virtualCopy
         let token=estimateToken
         let cancellation=DispatchWorkItem {}
         measurementWork=cancellation
@@ -2409,14 +2430,17 @@ final class Model: ObservableObject {
             guard let self,!cancellation.isCancelled else{return}
             do {
                 let worker=try Worker(quality:.utility,cpuBudget:1)
-                let result=try worker.request(["op":"measure_export","path":source.path,
-                    "settings":key.controls.dictionary,"advanced":key.advanced.dictionary])
+                let editor=try JSONSerialization.jsonObject(with:JSONEncoder().encode(snapshot))
+                var request:[String:Any]=["op":"measure_export","path":source.path,"editor_settings":editor,
+                    "settings":snapshot.controls.dictionary,"advanced":snapshot.advanced.dictionary]
+                if let copy {request["virtual_copy"]=copy}
+                let result=try worker.request(request)
                 DispatchQueue.main.async {
-                    guard self.estimateToken==token,self.timingKey==key,self.filmstrip.selectedID==itemID,
+                    guard self.estimateToken==token,self.timingKey==key,self.filmstrip.selectedID==itemID,self.currentSnapshot==snapshot,
                           self.sliderDraft==nil,!self.exporting,
                           let sizes=result["sizes"] as? [String:NSNumber] else{return}
-                    self.exportTimings.removeAll{$0.key==key}
-                    self.exportTimings.append(.init(key:key,ms:0,sizes:sizes.mapValues{$0.int64Value}))
+                    self.exportTimings.removeAll{$0.id==itemID && $0.key==key}
+                    self.exportTimings.append(.init(key:key,id:itemID,settings:snapshot,ms:0,sizes:sizes.mapValues{$0.int64Value}))
                     if self.exportTimings.count>50 {self.exportTimings.removeFirst()}
                     self.acceptSizes(result,exact:true)
                 }
@@ -2937,12 +2961,12 @@ final class Model: ObservableObject {
                             if self.wantedThumbnail(job.id) {self.queueStoredExportThumbnail(id:job.id,url:exportedURL)}
                             self.persistSettings()
                             if let ms=(r["export_ms"] as? NSNumber)?.intValue {
-                                self.exportTimings.removeAll(where:{$0.key==job.key})
+                                self.exportTimings.removeAll(where:{$0.id==job.id && $0.key==job.key})
                                 let sizes=(r["sizes"] as? [String:NSNumber] ?? [:]).mapValues{$0.int64Value}
-                                self.exportTimings.append(.init(key:job.key,ms:ms,sizes:sizes))
+                                self.exportTimings.append(.init(key:job.key,id:job.id,settings:job.snapshot,ms:ms,sizes:sizes))
                                 if self.exportTimings.count>50 {self.exportTimings.removeFirst()}
                             }
-                            if self.timingKey==job.key {self.acceptSizes(r,exact:true)}
+                            if self.filmstrip.selectedID==job.id && self.currentSnapshot==job.snapshot && self.timingKey==job.key {self.acceptSizes(r,exact:true)}
                             if let folder=r["folder"] as? String {self.lastOutput=URL(fileURLWithPath:folder)}
                             self.lastJPEG=exportedURL
                         }

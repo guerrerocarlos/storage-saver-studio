@@ -356,6 +356,7 @@ enum FolderPhotoDefaults {
               coeff.count==13,coeff.allSatisfy({$0.count==3}) else {throw CocoaError(.coderInvalidValue)}
         a.defaultToneIn=x;a.defaultToneOut=y;a.defaultCoefficients=coeff
         a.toneStrength=n(p,"tone_strength",1);a.colorStrength=n(p,"color_strength",1);a.residualLimit=n(p,"residual_limit",0.18)
+        if let crop=p["crop"] as? [String:Any] {a.crop=CropSettings(dictionary:crop)}
         let l=dict("live_light"),v=dict("slider_approximation"),raw=dict("raw_options"),hue=dict("hue_adjustments"),detail=dict("detail_options"),ex=dict("export_options"),hdr=dict("hdr_options"),auto=dict("auto_exposure")
         c.exposure=n(l,"exposure",0);c.contrast=n(l,"contrast",0);c.highlights=n(l,"highlights",0);c.shadows=n(l,"shadows",0);c.warmth=n(l,"warmth",0);c.tint=n(l,"tint",0)
         c.saturation=n(v,"saturation_response",0)*0.16;c.vibrance=n(v,"vibrance_response",0)*0.26;c.hdr=n(p,"hdr_strength",1)

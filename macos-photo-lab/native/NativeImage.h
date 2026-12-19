@@ -18,6 +18,7 @@ void pl_free_bytes(PLBytes bytes);
 void pl_release(PLImage *image);
 int pl_width(const PLImage *image);
 int pl_height(const PLImage *image);
+CFDictionaryRef pl_rendered_properties(const char *path,int avif) CF_RETURNS_RETAINED;
 CFDictionaryRef pl_capture_properties(const PLImage *image) CF_RETURNS_NOT_RETAINED;
 PLImage *pl_from_srgb8(const unsigned char *rgba,int width,int height);
 PLImage *pl_from_linear_rgba(const float *rgba,int width,int height,float scale);

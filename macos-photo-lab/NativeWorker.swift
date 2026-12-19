@@ -240,9 +240,9 @@ enum NativePipeline {
     }
     /// Preserve capture facts and descriptive metadata, not properties that
     /// describe the source's pixel encoding, RAW layout or old edit geometry.
-    static func captureProperties(_ url:URL,opened:[String:Any]?=nil,raw:[String:Any]=[:])->[String:Any] {
-        let source=opened == nil ? CGImageSourceCreateWithURL(url as CFURL,nil) : nil
-        let original=opened ?? source.flatMap {
+    static func captureProperties(_ url:URL,opened:RenderedSource?=nil,raw:[String:Any]=[:])->[String:Any] {
+        let source=opened?.imageSource ?? CGImageSourceCreateWithURL(url as CFURL,nil)
+        let original=opened?.properties ?? source.flatMap {
             CGImageSourceCopyPropertiesAtIndex($0,0,nil) as? [String:Any]
         } ?? [:]
         guard !original.isEmpty || !raw.isEmpty else{return [:]}
@@ -307,15 +307,31 @@ enum NativePipeline {
         let gpsKey=kCGImagePropertyGPSDictionary as String
         let gps=dictionary(original,gpsKey).merging(dictionary(raw,gpsKey)){original,_ in original}
         if !gps.isEmpty {metadata[gpsKey]=gps}
-        metadata["Entries"]=raw["Entries"]
-        metadata["XMP"]=descriptiveXMP(raw["XMP"] as? Data,source:source)
+        let ext=url.pathExtension.lowercased()
+        var supplemental=raw
+        if raw.isEmpty,["jpg","jpeg","avif"].contains(ext) {
+            supplemental=pl_rendered_properties(url.path,ext=="avif" ? 1:0) as? [String:Any] ?? [:]
+        }
+        metadata["Entries"]=supplemental["Entries"]
+        metadata["XMP"]=descriptiveXMP(supplemental["XMP"] as? Data,source:source)
         return metadata
     }
 
     // Rebuild a descriptive packet. In particular, never transfer the RAW's
     // development instructions, embedded previews, orientation or gain maps.
     private static func descriptiveXMP(_ embedded:Data?,source:CGImageSource?)->Data? {
-        let packet=embedded.flatMap{CGImageMetadataCreateFromXMPData($0 as CFData)}
+        let packet=embedded.flatMap { data -> CGImageMetadata? in
+            // ImageIO's standalone XMP reader requires a literal opening
+            // sequence. Normalize Ultra HDR whitespace and ExifTool's single
+            // quotes only on the namespace declaration, leaving values intact.
+            if let parsed=CGImageMetadataCreateFromXMPData(data as CFData) {return parsed}
+            let header=String(decoding:data.prefix(2048),as:UTF8.self)
+            guard let match=header.range(of:#"<x:xmpmeta\s+xmlns:x\s*=\s*['"]adobe:ns:meta/['"]"#,options:.regularExpression),
+                  let range=data.range(of:Data(header[match].utf8)) else{return nil}
+            var xml=data
+            xml.replaceSubrange(range,with:#"<x:xmpmeta xmlns:x="adobe:ns:meta/""#.utf8)
+            return CGImageMetadataCreateFromXMPData(xml as CFData)
+        }
         let image=source.flatMap{CGImageSourceCopyMetadataAtIndex($0,0,nil)}
         let sources=[packet,image].compactMap{$0}
         guard !sources.isEmpty else{return nil}
@@ -543,7 +559,10 @@ enum NativePipeline {
             if let hdr=sourceHDR {return pl_encode_preserved_hdr(raw.pointer,styled.pointer,hdr.pointer,p,f,ic.baseAddress,ic.count,ex.baseAddress,ex.count,xm.baseAddress,xm.count)}
             return pl_encode(raw.pointer,styled.pointer,p,f,ic.baseAddress,ic.count,ex.baseAddress,ex.count,xm.baseAddress,xm.count)
         }}}}})
-        return (format.hasPrefix("jpeg") ? jpegWithXMP(base,packet,hdr:format=="jpeg_hdr") : base,format)
+        guard format.hasPrefix("jpeg"),!packet.isEmpty else{return (base,format)}
+        let output=jpegWithXMP(base,packet,hdr:format=="jpeg_hdr")
+        guard output.count>base.count else{throw nativeFailure("Could not write JPEG metadata.")}
+        return (output,format)
     }
 
     static func preset(settings:[String:Any],advanced:[String:Any],baseline:[String:Any],renderedSource:Bool=false)->[String:Any] {
@@ -989,7 +1008,15 @@ final class Worker {
         }else{hdr=nil}
         let development=milliseconds(started)
         let rawInfo=pl_capture_properties(full.pointer) as? [String:Any] ?? [:]
-        let metadata=NativePipeline.captureProperties(source,opened:rendered?.properties,raw:rawInfo)
+        var metadata=NativePipeline.captureProperties(source,opened:rendered,raw:rawInfo)
+        var capture:[String:Any]=["width":w,"height":h,"selected_format":format]
+        if let metering {capture["auto_exposure"]=metering.filter{$0.key != "meter_ms"}}
+        var recipe:[String:Any]=["photo_lab_sidecar_version":1,"source_file":source.lastPathComponent,
+            "source_bytes":before,"editor_settings":editor,"pipeline_preset":effective,"export_result":capture]
+        if let virtualCopy {recipe["virtual_copy"]=try JSONSerialization.jsonObject(with:JSONEncoder().encode(virtualCopy))}
+        if (editor as? [String:Any])?.isEmpty==true {recipe["editor_settings"]=NSNull()}
+        metadata["XMP"]=try EmbeddedRecipe.packet(metadata["XMP"] as? Data,document:recipe,source:source,
+            jpeg:format.hasPrefix("jpeg"),measureOnly:measureOnly)
         let (image,selected)=try NativePipeline.encode(raw:a,styled:b,preset:effective,format:format,metadata:metadata,sourceHDR:hdr)
         guard selected==format,try size(source)==before,
               let decoded=CGImageSourceCreateWithData(image as CFData,nil),
@@ -1004,8 +1031,9 @@ final class Worker {
         let result=try ExportPairWriter.publish(source:source,folder:folder,stem:stem,ext:ext,image:image,overwrite:overwrite) {file in
             var receipt:[String:Any]=["source":source.lastPathComponent,"width":w,"height":h,"raw_bytes":before,"development_seconds":Double(development)/1000,"selected_format":format,"selected_file":file,"selected_bytes":image.count,"export_ms":milliseconds(started),"original_hdr_gain_map":rendered?.hasGainMap ?? false,"hdr_source":hdr != nil ? "imageio_preserved":"none_or_raw"]
             if let metering=metering {receipt["auto_exposure"]=metering}
-            var document:[String:Any]=["photo_lab_sidecar_version":1,"source_file":source.lastPathComponent,"source_path":source.path,"output_file":file,"editor_settings":editor,"pipeline_preset":effective,"export_result":receipt]
-            if let virtualCopy=virtualCopy {document["virtual_copy"]=try JSONSerialization.jsonObject(with:JSONEncoder().encode(virtualCopy))}
+            var document=recipe
+            document["source_path"]=source.path;document["output_file"]=file
+            document["editor_settings"]=editor;document["export_result"]=receipt
             return try JSONSerialization.data(withJSONObject:document,options:[.prettyPrinted,.sortedKeys])
         }
         var report:[String:Any]=["file":result.0.path,"sidecar":result.1.path,"folder":folder.path,"sizes":[format:Int64(image.count)],"export_ms":milliseconds(started),"development_ms":development,"original_bytes":before,"target_width":w,"target_height":h,"original_hdr_gain_map":rendered?.hasGainMap ?? false,"hdr_source":hdr != nil ? "imageio_preserved":"none_or_raw"]

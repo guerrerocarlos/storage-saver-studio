@@ -7,7 +7,7 @@ import Foundation
     static func run()throws {
         let args=Array(CommandLine.arguments.dropFirst())
         if args.isEmpty || args.contains("--help") {
-            print("Usage: storage-saver-studio-cli [--preset SIDE_CAR_OR_PIPELINE_JSON] --source PHOTO [PHOTO ...] --out NEW_DIRECTORY [--preserve-jpeg | --preserve-jpeg-sdr] [--jobs 1-4] [--threads N]")
+            print("Usage: storage-saver-studio-cli [--preset SETTINGS_JSON_OR_STUDIO_IMAGE] --source PHOTO [PHOTO ...] --out NEW_DIRECTORY [--preserve-jpeg | --preserve-jpeg-sdr] [--jobs 1-4] [--threads N]")
             print("Without --preset, read .sss/default.sss.json from each source folder.")
             print("       storage-saver-studio-cli --meter RAW [target_fraction] [highlight_ceiling]")
             return
@@ -53,7 +53,7 @@ import Foundation
         let stems=sourceURLs.map{$0.deletingPathExtension().lastPathComponent.lowercased()}
         guard Set(stems).count==stems.count,sourceURLs.allSatisfy({fm.fileExists(atPath:$0.path)}) else{throw invalid("Missing source or duplicate source stem")}
         func readRecipe(_ url:URL,source:URL)throws->(preset:[String:Any],editor:Any) {
-            let data=try Data(contentsOf:url)
+            let data=try EmbeddedRecipe.settingsData(url)
             guard let doc=try JSONSerialization.jsonObject(with:data) as? [String:Any] else{throw invalid("Invalid preset")}
             if let preset=doc["pipeline_preset"] as? [String:Any] {return (preset,doc["editor_settings"] ?? NSNull())}
             if doc["tone_in"] != nil {return (doc,NSNull())}
