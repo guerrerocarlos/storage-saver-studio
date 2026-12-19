@@ -1358,7 +1358,7 @@ function panel() {
       request();
     });
     setting(
-      "Keep JPEG EXIF and GPS",
+      "Keep RAW and JPEG EXIF and GPS",
       output.metadata,
       (v) => (output.metadata = v),
     );
@@ -1379,7 +1379,7 @@ function panel() {
       area,
       "p",
       "",
-      "Only JPEG inputs can pass through selected capture details. Disable metadata to remove location data.",
+      "RAW and JPEG exports can include camera serial numbers and location. Turn off metadata to omit these details.",
     );
     element(
       area,

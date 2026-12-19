@@ -55,7 +55,7 @@ The toolbar follows the macOS editor. Choose JPEG or AVIF, quality, resolution a
 - Drag the crop handles, choose a ratio or rotate in quarter turns. Hold Shift to resize freely. Press Return to apply or Escape to cancel. Command-click Crop (Ctrl-click on Windows and Linux) to reset crop and rotation for the selection. Scroll to zoom and drag to pan.
 - Hold Space for the original or press B to compare side by side. Attach a display-only reference in Edit or Option-drop one image on the left half of the viewer. Hold Control-Space to see that reference. Copies inherit the link. Attaching a reference does not change export pixels.
 - Shift-click a range, Command-click individual photos, or press Command-A for all. Shift-Left and Shift-Right extend or shorten a range one photo at a time. Use P or Z to pick, X to reject and U to unmark. Repeating a key keeps the mark in place. Use Command-D for virtual copies, Command-C/V for internal edit transfer and Command-Z to undo. Use Control for Command on Windows or Linux. Delete removes photos from this session only.
-- Choose **Save → Output settings** for compression preview, JPEG metadata and settings. A single export downloads an image. Multiple exports or settings download as one ZIP. Download location and completion belong to the browser. Export before closing unless you enable session storage.
+- Choose **Save → Output settings** for compression preview, RAW and JPEG metadata and settings. A single export downloads an image. Multiple exports or settings download as one ZIP. Download location and completion belong to the browser. Export before closing unless you enable session storage.
 - To reuse a recipe, enable **Include web settings in ZIP**, extract the archive, select photos and drop one JSON file on the page. It restores edits, crop, format, quality and size. Local metadata and ZIP choices stay unchanged. Web JSON is separate from the desktop sidecar format.
 
 ## Saving a session
@@ -78,7 +78,7 @@ The preview worker keeps one developed sample and one pending update. Separate w
 
 The browser and macOS CPU renderer share `shared/Pixel.h` for light, OKLab color and generated HDR gain. Live adjustments use WebGPU when available. Final color processing runs in WebAssembly. RAW development and the base editing surface use 8-bit sRGB, with linear float16 for the HDR rendition. Resampling, curves, detail processing and codec choices differ from macOS, so results can vary. Use the native app for lossless AVIF, fine-angle straightening and desktop profiles.
 
-Transparency flattens onto white. JPEG inputs can pass selected EXIF fields including timestamps, camera and lens information, serial numbers and GPS to JPEG and AVIF outputs. Disable **Keep JPEG EXIF and GPS** to omit those fields. Other input and output combinations omit source metadata.
+Transparency flattens onto white. RAW and JPEG inputs can pass selected EXIF fields including timestamps, camera and lens information, exposure, serial numbers and GPS to JPEG and AVIF outputs. Disable **Keep RAW and JPEG EXIF and GPS** to omit those fields. The browser uses the fields available from LibRaw for RAW photos. It omits private maker notes, source XMP and unsupported tags.
 
 Large RAW files and HDR buffers must fit in browser memory. Output rasters are capped at 64 megapixels and 16384 pixels on either edge. Batches render sequentially and hold compressed results in memory until the ZIP downloads. Split large batches if memory is limited.
 

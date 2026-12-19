@@ -6,6 +6,12 @@ Photo editor and compressor for macOS, Windows, Linux and the browser. Import ca
 
 On macOS, [use the Sources sidebar](macos-photo-lab/README.md#sources-and-folder-selection) to browse folders in place and choose which photos appear in the carousel. Select an unlocked iPhone or USB camera such as the Fujifilm X100VI or Canon EOS R to cache previews and import only the photos you select. For device libraries over 128 photos, Studio loads previews on demand for the carousel and visible grid. The carousel runs from oldest to newest by capture time, with the newest photos on the right. It shows cached previews while imports finish. Right-click a device and choose **Remove Device…** to clear its previews and keep imported photos. **All Photos** combines folders and local imports. Studio remembers the scroll position of each grid during the session. **File → Import from Camera…** (⌘I) also lets you choose a destination.
 
+JPEG and AVIF exports retain available RAW capture details, including camera
+and lens information, exposure and GPS. The native Mac app and CLI also
+recover exact capture fractions and time zones from RAW EXIF and carry
+selected ratings, keywords, captions and rights into new XMP metadata.
+Review location and serial numbers before sharing.
+
 ## Browser edition
 
 [Storage Saver Studio Web](https://carlosguerrero.com/app/storage-saver-studio) runs offline in one HTML file. Develop RAW photos, compare edits and export JPEG, Ultra HDR JPEG, 10-bit SDR AVIF or PQ HDR AVIF. Choose **Session → Remember session** to keep local copies and edits between visits. The web and native apps share C++ color and highlight processing. Each has its own settings format.

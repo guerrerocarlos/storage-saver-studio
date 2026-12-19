@@ -2,6 +2,7 @@
 #include "NativeImage.h"
 #include "../../shared/Pixel.h"
 #include <libraw/libraw.h>
+#include "RawCapture.h"
 #include <jpeglib.h>
 #include "../../shared/Avif.h"
 #include "ultrahdr_api.h"
@@ -17,7 +18,8 @@
 #include <thread>
 #include <dlfcn.h>
 
-struct PLImage { int w,h; PixelStorage<RGB> pixels; PLImage(int w,int h):w(w),h(h),pixels(size_t(w)*h){} };
+struct PLImage { int w,h; PixelStorage<RGB> pixels; NSDictionary *captureInfo=nil; PLImage(int w,int h):w(w),h(h),pixels(size_t(w)*h){} };
+extern "C" CFDictionaryRef pl_capture_properties(const PLImage *p){return p ? (__bridge CFDictionaryRef)p->captureInfo : nullptr;}
 static thread_local std::string lastError;
 extern "C" const char *pl_error(){return lastError.c_str();}
 extern "C" int pl_metal_available(){return metal().available();}
@@ -168,7 +170,10 @@ extern "C" PLImage *pl_from_linear_rgba(const float *rgba,int w,int h,float scal
 }
 static PLImage *developImage(const char *path,const char *options,int edge,int *fw,int *fh,bool miniature){
     @autoreleasepool{try{
-        configureLibRawThreads();NSDictionary *d=json(options);auto rawOwner=std::make_unique<LibRaw>();auto &raw=*rawOwner;checkRaw(raw.open_file(path));auto &p=raw.imgdata.params;
+        configureLibRawThreads();NSDictionary *d=json(options);auto rawOwner=std::make_unique<LibRaw>();auto &raw=*rawOwner;
+        NSMutableDictionary *entries=edge==0 ? [NSMutableDictionary dictionary] : nil;
+        if(entries)raw.set_exifparser_handler(capture::tag,(__bridge void *)entries);
+        checkRaw(raw.open_file(path));auto &p=raw.imgdata.params;
         NSString *wb=str(d,@"wb",@"camera");p.use_camera_wb=[wb isEqual:@"camera"];p.use_auto_wb=[wb isEqual:@"auto"];p.output_color=1;p.gamm[0]=1;p.gamm[1]=1;p.output_bps=16;p.no_auto_bright=!num(d,@"auto_bright",1);p.highlight=num(d,@"highlight_mode",2);p.fbdd_noiserd=num(d,@"fbdd");p.med_passes=num(d,@"median");p.threshold=num(d,@"noise");p.user_qual=num(d,@"demosaic",-1);p.adjust_maximum_thr=num(d,@"raw_maximum",.75);p.aber[0]=num(d,@"ca_red",1);p.aber[2]=num(d,@"ca_blue",1);p.exp_shift=exp2(num(d,@"raw_ev"));p.exp_correc=num(d,@"raw_ev")!=0;p.exp_preser=num(d,@"raw_preserve");
         auto sizes=raw.imgdata.sizes;
         // Half-size development is an approximation only for small
@@ -195,7 +200,11 @@ static PLImage *developImage(const char *path,const char *options,int edge,int *
         if(miniature&&std::max(w,h)<edge)return nullptr;
         *fw=w*divisor;*fh=h*divisor;auto src=std::make_unique<PLImage>(w,h);auto q=src.get();auto pixels=reinterpret_cast<const uint16_t*>(bitmap->data);int stride=bitmap->width;
         rows(h,^(int j){for(int i=0;i<w;i++){auto a=pixels+(size_t(j+y)*stride+i+x)*3;q->pixels[size_t(j)*w+i]={a[0]/65535.f,a[1]/65535.f,a[2]/65535.f};}});
-        double scale=edge>0?std::min(1.,double(edge)/std::max(w,h)):1.;int nw=even(w*scale,w),nh=even(h*scale,h);if(nw==w&&nh==h)return src.release();return resizeImage(src.get(),nw,nh);
+        double scale=edge>0?std::min(1.,double(edge)/std::max(w,h)):1.;int nw=even(w*scale,w),nh=even(h*scale,h);
+        if(nw!=w || nh!=h)src.reset(resizeImage(src.get(),nw,nh));
+        // Odd sensor dimensions can require a resize even at full resolution.
+        if(entries)src->captureInfo=capture::properties(raw.imgdata,entries);
+        return src.release();
     }catch(const std::exception&e){lastError=e.what();return nullptr;}}
 }
 extern "C" PLImage *pl_develop(const char *path,const char *options,int edge,int *fw,int *fh){return developImage(path,options,edge,fw,fh,false);}
@@ -311,10 +320,12 @@ static std::vector<uint8_t> hdr(const PLImage *raw,const PLImage *p,NSDictionary
     checkHDR(uhdr_encode(e));auto result=uhdr_get_encoded_stream(e);if(!result||!is_uhdr_image(result->data,(int)result->data_sz))throw std::runtime_error("Encoded JPEG has no Ultra HDR gain map");auto d=(uint8_t*)result->data;return {d,d+result->data_sz};
 }
 static std::vector<uint8_t> encodeAVIF(const PLImage *raw,const PLImage *image,NSDictionary *preset,
-                                       bool pq,const PLImage *sourceHDR,const void *meta,size_t metaN) {
+                                       bool pq,const PLImage *sourceHDR,const void *meta,size_t metaN,const void *xmp,size_t xmpN) {
     auto ex=dict(preset,@"export_options");
     studio::AvifOptions opt;
     opt.hdr=pq;
+    opt.xmp=static_cast<const uint8_t*>(xmp);
+    opt.xmpSize=xmpN;
     opt.depth=pq ? 10 : num(ex,@"avif_bit_depth",10);
     opt.lossless=!pq && num(ex,@"avif_lossless");
     opt.quality=num(ex,@"avif_quality",40);
@@ -371,12 +382,12 @@ extern "C" PLBytes pl_encode_map_avif(const unsigned char *gray,int width,int he
     } catch(const std::exception &e){lastError=e.what();return {};}
 }
 static PLBytes encodeImage(const PLImage *raw,const PLImage *styled,const PLImage *sourceHDR,const char *preset,
-                           const char *format,const void *icc,size_t iccN,const void *meta,size_t metaN) {
+                           const char *format,const void *icc,size_t iccN,const void *meta,size_t metaN,const void *xmp,size_t xmpN) {
     @autoreleasepool{try{
         auto p=json(preset);
         std::string f(format);
         std::vector<uint8_t> data;
-        if(f=="avif_sdr" || f=="avif_pq") data=encodeAVIF(raw,styled,p,f=="avif_pq",sourceHDR,meta,metaN);
+        if(f=="avif_sdr" || f=="avif_pq") data=encodeAVIF(raw,styled,p,f=="avif_pq",sourceHDR,meta,metaN,xmp,xmpN);
         else if(f=="jpeg_sdr" || f=="jpeg_hdr") {
             data=jpeg(styled,dict(p,@"export_options"),icc,iccN,meta,metaN);
             if(f=="jpeg_hdr") data=hdr(raw,styled,p,data,sourceHDR);
@@ -384,12 +395,12 @@ static PLBytes encodeImage(const PLImage *raw,const PLImage *styled,const PLImag
         return bytes(data.data(),data.size());
     }catch(const std::exception&e){lastError=e.what();return {};}}
 }
-extern "C" PLBytes pl_encode(const PLImage *raw,const PLImage *styled,const char *preset,const char *format,const void *icc,size_t iccN,const void *meta,size_t metaN){
-    return encodeImage(raw,styled,nullptr,preset,format,icc,iccN,meta,metaN);
+extern "C" PLBytes pl_encode(const PLImage *raw,const PLImage *styled,const char *preset,const char *format,const void *icc,size_t iccN,const void *meta,size_t metaN,const void *xmp,size_t xmpN){
+    return encodeImage(raw,styled,nullptr,preset,format,icc,iccN,meta,metaN,xmp,xmpN);
 }
-extern "C" PLBytes pl_encode_preserved_hdr(const PLImage *raw,const PLImage *styled,const PLImage *originalHDR,const char *preset,const char *format,const void *icc,size_t iccN,const void *meta,size_t metaN){
+extern "C" PLBytes pl_encode_preserved_hdr(const PLImage *raw,const PLImage *styled,const PLImage *originalHDR,const char *preset,const char *format,const void *icc,size_t iccN,const void *meta,size_t metaN,const void *xmp,size_t xmpN){
     if(!originalHDR){lastError="Missing genuine HDR source";return {};}
-    return encodeImage(raw,styled,originalHDR,preset,format,icc,iccN,meta,metaN);
+    return encodeImage(raw,styled,originalHDR,preset,format,icc,iccN,meta,metaN,xmp,xmpN);
 }
 extern "C" PLImage *pl_test_image(int w,int h){try{auto p=new PLImage(w,h);for(int y=0;y<h;y++)for(int x=0;x<w;x++){float v=float(x)/(w-1);p->pixels[size_t(y)*w+x]={v,v*.95f,v*.8f};}return p;}catch(...){return nullptr;}}
 

@@ -213,7 +213,19 @@ import Darwin
         ]
         CGImageDestinationAddImage(metaDest,metadataImage,inputMetadata as CFDictionary)
         precondition(CGImageDestinationFinalize(metaDest))
-        let captureMetadata=NativePipeline.captureProperties(metadataFixture)
+        let sourceXMP=Data("""
+        <x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">
+        <rdf:Description rdf:about="" xmlns:xmp="http://ns.adobe.com/xap/1.0/" xmp:Rating="4"
+          xmlns:crs="http://ns.adobe.com/camera-raw-settings/1.0/" crs:CropTop="0.5"
+          xmlns:dc="http://purl.org/dc/elements/1.1/">
+          <dc:subject><rdf:Bag><rdf:li>Asunción &amp; river</rdf:li><rdf:li>Landscape</rdf:li></rdf:Bag></dc:subject>
+        </rdf:Description></rdf:RDF></x:xmpmeta>
+        """.utf8)
+        let extras:[Int:Data]=[0x9011:Data([2])+Data("-03:00\0".utf8),
+                               0x9405:Data([10,255,255,255,167,0,0,0,10]),
+                               0x8822:Data([3,0,3])]
+        let captureMetadata=NativePipeline.captureProperties(metadataFixture,raw:[
+            "Entries":extras,"XMP":sourceXMP,"{TIFF}":["Make":"Fallback"],"{Exif}":["LensMake":"Lens brand"]])
         let captureExif=captureMetadata[kCGImagePropertyExifDictionary as String] as! [String:Any]
         precondition(captureExif["ExposureProgram"] as? Int==3 && captureExif["FocalLenIn35mmFilm"] as? Int==75)
         precondition(captureExif["BodySerialNumber"] as? String=="body-123" && captureExif["LensSerialNumber"] as? String=="lens-456")
@@ -250,6 +262,13 @@ import Darwin
             let exportGPS=props[kCGImagePropertyGPSDictionary as String] as? [String:Any] ?? [:]
             precondition(exportExif["DateTimeOriginal"] as? String=="2026:12:09 12:34:56",format+" capture time")
             precondition(exportExif["LensModel"] as? String=="Capture lens",format+" lens")
+            precondition(exportExif["LensMake"] as? String=="Lens brand",format+" RAW lens fallback")
+            precondition(exportExif["OffsetTimeOriginal"] as? String=="-03:00",format+" RAW timezone")
+            guard let description=CGImageSourceCopyMetadataAtIndex(src,0,nil) else{fatalError("Missing metadata")}
+            precondition(CGImageMetadataCopyStringValueWithPath(description,nil,"xmp:Rating" as CFString) as String? == "4",format+" rating")
+            precondition(CGImageMetadataCopyStringValueWithPath(description,nil,"dc:subject[0]" as CFString) as String? == "Asunción & river",format+" keywords")
+            precondition(bytes.range(of:Data("CropTop".utf8))==nil)
+            precondition(bytes.range(of:Data([0x94,5,0,10,0,0,0,1])) != nil,format+" elevation")
             precondition(exportExif["ExposureProgram"] as? Int==3 && exportExif["FocalLenIn35mmFilm"] as? Int==75,format+" exposure details")
             precondition(exportExif["BodySerialNumber"] as? String=="body-123" && exportExif["LensSerialNumber"] as? String=="lens-456",format+" serial metadata")
             precondition(exportExif["UserComment"] as? String=="Capture note" && exportExif["WhiteBalance"] as? Int==1,format+" capture notes and white balance")

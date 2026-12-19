@@ -17,6 +17,8 @@ struct AvifOptions {
     int depth=10,quality=40,speed=8,threads=1;
     avifPixelFormat chroma=AVIF_PIXEL_FORMAT_YUV420;
     bool hdr=false,lossless=false;
+    const uint8_t *xmp=nullptr;
+    size_t xmpSize=0;
 };
 
 template<class Fill>
@@ -35,6 +37,10 @@ avifResult encodeAvif(int w,int h,const AvifOptions &opt,const void *exif,size_t
     im->yuvRange=AVIF_RANGE_FULL;
     if (exif && length>6) {
         auto status=avifImageSetMetadataExif(im.get(),static_cast<const uint8_t*>(exif)+6,length-6);
+        if (status!=AVIF_RESULT_OK) return status;
+    }
+    if (opt.xmp && opt.xmpSize) {
+        auto status=avifImageSetMetadataXMP(im.get(),opt.xmp,opt.xmpSize);
         if (status!=AVIF_RESULT_OK) return status;
     }
     avifRGBImage rgb;

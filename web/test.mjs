@@ -507,6 +507,11 @@ try {
   await page.click("#apply");
   const rotated = await download();
   assert.deepEqual(await dimensions(rotated.data), [256, 384]);
+  const rawTags = exif.load(rotated.data.toString("binary"));
+  assert.equal(rawTags["0th"][271], "Studio");
+  assert.equal(rawTags["0th"][274], 1);
+  assert.equal(rawTags.Exif[40962], 256);
+  assert.equal(rawTags.Exif[40963], 384);
   console.log("LibRaw DNG import and rotated JPEG export passed");
 
   await page.click("[data-tab=Output]");
@@ -520,6 +525,7 @@ try {
   for (const format of ["avif", "pq", "ultra"]) {
     await page.selectOption("#opt-Format", format);
     const { data, name } = await download();
+    assert(data.includes(Buffer.from("Studio\0")), format + " RAW make");
     if (format === "ultra") {
       assert(data.includes(Buffer.from("MPF\0")));
       assert(data.includes(Buffer.from("hdrgm:")));

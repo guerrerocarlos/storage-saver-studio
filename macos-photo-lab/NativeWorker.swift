@@ -240,11 +240,12 @@ enum NativePipeline {
     }
     /// Preserve capture facts and descriptive metadata, not properties that
     /// describe the source's pixel encoding, RAW layout or old edit geometry.
-    static func captureProperties(_ url:URL,opened:[String:Any]?=nil)->[String:Any] {
-        let properties=opened ?? CGImageSourceCreateWithURL(url as CFURL,nil).flatMap {
+    static func captureProperties(_ url:URL,opened:[String:Any]?=nil,raw:[String:Any]=[:])->[String:Any] {
+        let source=opened == nil ? CGImageSourceCreateWithURL(url as CFURL,nil) : nil
+        let original=opened ?? source.flatMap {
             CGImageSourceCopyPropertiesAtIndex($0,0,nil) as? [String:Any]
-        }
-        guard let original=properties else{return [:]}
+        } ?? [:]
+        guard !original.isEmpty || !raw.isEmpty else{return [:]}
         var metadata:[String:Any]=[kCGImagePropertyOrientation as String:1]
         let tiffNames:Set<String>=["Make","Model","Artist","Copyright","DateTime","ImageDescription","DocumentName","Software",
                                   "XResolution","YResolution","ResolutionUnit"]
@@ -261,7 +262,8 @@ enum NativePipeline {
             "SensingMethod","FocalPlaneXResolution","FocalPlaneYResolution","FocalPlaneResolutionUnit",
             "ExposureIndex","GainControl","Contrast","Saturation","Sharpness",
             "UserComment","ImageUniqueID","SpectralSensitivity","Temperature","Humidity","Pressure",
-            "WaterDepth","Acceleration","CameraElevationAngle"
+            "WaterDepth","Acceleration","CameraElevationAngle","CompositeImage",
+            "SourceImageNumberOfCompositeImage","SourceExposureTimesOfCompositeImage","CustomRendered"
         ]
         var tiff=dictionary(original,kCGImagePropertyTIFFDictionary as String).filter{tiffNames.contains($0.key)}
         var capture=dictionary(original,kCGImagePropertyExifDictionary as String).filter{exifNames.contains($0.key)}
@@ -270,8 +272,8 @@ enum NativePipeline {
         // ExifAux. Map into standardized EXIF tags when the primary tag is absent.
         for (target,candidates) in [("BodySerialNumber",["BodySerialNumber","SerialNumber"]),
                                     ("LensSerialNumber",["LensSerialNumber"]),
-                                    ("LensModel",["LensModel","Lens"]),
-                                    ("CameraOwnerName",["OwnerName"])] {
+                                    ("LensModel",["LensModel","Lens"]),("LensMake",["LensMake"]),
+                                    ("CameraOwnerName",["CameraOwnerName","OwnerName"])] {
             if capture[target]==nil {
                 let value:String?=candidates.compactMap{aux[$0] as? String}.first
                 if let value=value {capture[target]=value}
@@ -291,10 +293,52 @@ enum NativePipeline {
         if tiff["Artist"]==nil {
             tiff["Artist"]=(iptc["Byline"] as? [String])?.joined(separator:", ") ?? iptc["Byline"] as? String
         }
+        func supplement(_ fields:inout [String:Any],_ key:CFString) {
+            for (name,value) in dictionary(raw,key as String) {
+                guard let text=value as? String,!text.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty,
+                      (fields[name] as? String ?? "").isEmpty else{continue}
+                fields[name]=text
+            }
+        }
+        supplement(&tiff,kCGImagePropertyTIFFDictionary)
+        supplement(&capture,kCGImagePropertyExifDictionary)
         if !tiff.isEmpty {metadata[kCGImagePropertyTIFFDictionary as String]=tiff}
         if !capture.isEmpty {metadata[kCGImagePropertyExifDictionary as String]=capture}
-        if let gps=original[kCGImagePropertyGPSDictionary as String] {metadata[kCGImagePropertyGPSDictionary as String]=gps}
+        let gpsKey=kCGImagePropertyGPSDictionary as String
+        let gps=dictionary(original,gpsKey).merging(dictionary(raw,gpsKey)){original,_ in original}
+        if !gps.isEmpty {metadata[gpsKey]=gps}
+        metadata["Entries"]=raw["Entries"]
+        metadata["XMP"]=descriptiveXMP(raw["XMP"] as? Data,source:source)
         return metadata
+    }
+
+    // Rebuild a descriptive packet. In particular, never transfer the RAW's
+    // development instructions, embedded previews, orientation or gain maps.
+    private static func descriptiveXMP(_ embedded:Data?,source:CGImageSource?)->Data? {
+        let packet=embedded.flatMap{CGImageMetadataCreateFromXMPData($0 as CFData)}
+        let image=source.flatMap{CGImageSourceCopyMetadataAtIndex($0,0,nil)}
+        let sources=[packet,image].compactMap{$0}
+        guard !sources.isEmpty else{return nil}
+        let dest=CGImageMetadataCreateMutable()
+        let paths=[
+            "xmp:Rating","xmp:Label","dc:title","dc:description","dc:creator","dc:rights","dc:subject",
+            "dc:contributor","dc:publisher","dc:language","dc:source","dc:identifier","dc:coverage",
+            "photoshop:Headline","photoshop:Credit","photoshop:Source","photoshop:Instructions",
+            "photoshop:AuthorsPosition","photoshop:CaptionWriter","photoshop:City","photoshop:State",
+            "photoshop:Country","photoshop:Category","photoshop:SupplementalCategories","photoshop:Urgency",
+            "photoshop:TransmissionReference","Iptc4xmpCore:Location","Iptc4xmpCore:CountryCode",
+            "Iptc4xmpCore:SubjectCode","Iptc4xmpCore:IntellectualGenre","xmpRights:Marked",
+            "xmpRights:WebStatement","xmpRights:UsageTerms","xmpRights:Owner","lr:hierarchicalSubject"
+        ]
+        for path in paths {
+            for source in sources {
+                guard let tag=CGImageMetadataCopyTagWithPath(source,nil,path as CFString),
+                      let ns=CGImageMetadataTagCopyNamespace(tag),let prefix=CGImageMetadataTagCopyPrefix(tag) else{continue}
+                CGImageMetadataRegisterNamespaceForPrefix(dest,ns,prefix,nil)
+                if CGImageMetadataSetTagWithPath(dest,nil,path as CFString,tag){break}
+            }
+        }
+        return CGImageMetadataCreateXMPData(dest,nil) as Data?
     }
     private static func outputMetadata(_ properties:[String:Any],width:Int,height:Int)->[String:Any] {
         guard !properties.isEmpty else{return [:]}
@@ -308,7 +352,7 @@ enum NativePipeline {
     /// ImageIO overwrites EXIF dimensions with the placeholder raster's 1×1
     /// dimensions. Fix the generated TIFF's geometry in-place, leaving its
     /// byte order, offsets, capture metadata and the actual encoded pixels intact.
-    static func correctEXIFDimensions(_ payload:Data,width:Int,height:Int)->Data {
+    static func finalizeEXIF(_ payload:Data,width:Int,height:Int,entries:[Int:Data],jpeg:Bool)->Data {
         var bytes=[UInt8](payload)
         let base=6
         guard bytes.count>=14,Array(bytes.prefix(base))==[69,120,105,102,0,0],
@@ -332,6 +376,7 @@ enum NativePipeline {
             }
         }
         guard read(base+2,2)==42,let first=read(base+4,4) else{return payload}
+        var pointer:Int?
         func patchIFD(_ relative:UInt32,exif:Bool)->UInt32? {
             let offset=base+Int(relative)
             guard let count=read(offset,2),Int(count)<=(bytes.count-offset-2)/12 else{return nil}
@@ -339,7 +384,7 @@ enum NativePipeline {
             for i in 0..<Int(count) {
                 let entry=offset+2+i*12
                 guard let tag=read(entry,2),let type=read(entry+2,2),read(entry+4,4)==1 else{continue}
-                if !exif,tag==0x8769,type==4 {child=read(entry+8,4);continue}
+                if !exif,tag==0x8769,type==4 {pointer=entry+8;child=read(entry+8,4);continue}
                 let value:UInt32
                 switch tag {
                 case 0x0100 where !exif,0xA002 where exif:value=UInt32(width)
@@ -354,38 +399,151 @@ enum NativePipeline {
             }
             return child
         }
-        if let exifIFD=patchIFD(first,exif:false) {_=patchIFD(exifIFD,exif:true)}
+        guard let exifIFD=patchIFD(first,exif:false) else{return Data(bytes)}
+        _=patchIFD(exifIFD,exif:true)
+        // Preserve exact RAW fractions and fields ImageIO omits. Append a
+        // sorted EXIF directory so existing TIFF and GPS offsets stay valid.
+        let sizes:[UInt8:Int]=[2:1,3:2,4:4,5:8,7:1,10:8]
+        func merge(_ directory:UInt32,pointer:Int,entries:[Int:Data]) {
+            let offset=base+Int(directory)
+            guard !entries.isEmpty,let count=read(offset,2),
+                  offset+6+12*Int(count)<=bytes.count else{return}
+            var existing=[Int:Int]()
+            for i in 0..<Int(count) {
+                let pos=offset+2+12*i
+                if let tag=read(pos,2){existing[Int(tag)]=pos}
+            }
+            let entries=entries.filter { tag,raw in
+                guard (0...65535).contains(tag),let type=raw.first,let size=sizes[type] else{return false}
+                return raw.count>1 && (raw.count-1).isMultiple(of:size)
+            }
+            let tags=Set(existing.keys).union(entries.keys).sorted()
+            let start=(bytes.count+1) & ~1
+            let end=start+6+12*tags.count
+            let maxSize=end+entries.values.reduce(0){$0+$1.count+1}
+            guard maxSize<=65533 else{return}
+            bytes.append(contentsOf:repeatElement(0,count:end-bytes.count))
+            write(UInt32(start-base),pointer,4)
+            write(UInt32(tags.count),start,2)
+            for (i,tag) in tags.enumerated() {
+                let pos=start+2+12*i
+                guard let raw=entries[tag],let type=raw.first else{
+                    if let old=existing[tag] {bytes.replaceSubrange(pos..<pos+12,with:bytes[old..<old+12])}
+                    continue
+                }
+                let size=sizes[type]!
+                let unit=min(size,4)
+                var value=Array(raw.dropFirst())
+                if little && unit>1 {
+                    for j in stride(from:0,to:value.count,by:unit){value[j..<j+unit].reverse()}
+                }
+                write(UInt32(tag),pos,2)
+                write(UInt32(type),pos+2,2)
+                write(UInt32(value.count/size),pos+4,4)
+                if value.count<=4 {bytes.replaceSubrange(pos+8..<pos+8+value.count,with:value)}
+                else {
+                    write(UInt32(bytes.count-base),pos+8,4)
+                    bytes+=value
+                    if !bytes.count.isMultiple(of:2){bytes.append(0)}
+                }
+            }
+        }
+        if let pointer {merge(exifIFD,pointer:pointer,entries:entries)}
+        // libjpeg uses centered chroma. ImageIO omits this tag on its own.
+        if jpeg {merge(first,pointer:base+4,entries:[0x0213:Data([3,0,1])])}
         return Data(bytes)
     }
     /// Serialize capture metadata into a compact EXIF APP1 payload for the
     /// native JPEG and AVIF encoders without generating another full-size raster.
-    static func exif(_ properties:[String:Any],width:Int,height:Int)->Data {
+    static func exif(_ properties:[String:Any],width:Int,height:Int,format:String)->Data {
         guard !properties.isEmpty,let provider=CGDataProvider(data:Data([0,0,0]) as CFData),
               let im=CGImage(width:1,height:1,bitsPerComponent:8,bitsPerPixel:24,bytesPerRow:3,space:srgb,bitmapInfo:CGBitmapInfo(rawValue:0),provider:provider,decode:nil,shouldInterpolate:false,intent:.defaultIntent) else{return Data()}
         let out=NSMutableData()
         guard let dest=CGImageDestinationCreateWithData(out,UTType.jpeg.identifier as CFString,1,nil) else{return Data()}
-        CGImageDestinationAddImage(dest,im,properties as CFDictionary)
+        var imageProperties=properties
+        let jpeg=format.hasPrefix("jpeg")
+        var tags=dictionary(properties,kCGImagePropertyExifDictionary as String)
+        if jpeg {tags["ComponentsConfiguration"]=[1,2,3,0]}
+        tags["ColorSpace"]=format=="avif_pq" ? 65535 : 1
+        imageProperties[kCGImagePropertyExifDictionary as String]=tags
+        imageProperties.removeValue(forKey:"Entries")
+        imageProperties.removeValue(forKey:"XMP")
+        CGImageDestinationAddImage(dest,im,imageProperties as CFDictionary)
         guard CGImageDestinationFinalize(dest) else{return Data()}
         let b=[UInt8](out as Data);var i=2
         while i+4<b.count,b[i]==255,b[i+1] != 218 {
             let n=Int(b[i+2])*256+Int(b[i+3])
             guard n>=2,i+2+n<=b.count else{break}
             if b[i+1]==225,n>=8,Array(b[i+4..<i+10])==[69,120,105,102,0,0] {
-                return correctEXIFDimensions(Data(b[i+4..<i+2+n]),width:width,height:height)
+                return finalizeEXIF(Data(b[i+4..<i+2+n]),width:width,height:height,
+                                    entries:properties["Entries"] as? [Int:Data] ?? [:],jpeg:jpeg)
             }
             i+=2+n
         }
         return Data()
     }
+    // Operate only on Studio's freshly encoded JPEG. Ultra HDR already has
+    // a primary XMP packet, so merge descriptions without adding a second one.
+    static func jpegWithXMP(_ jpeg:Data,_ packet:Data,hdr:Bool)->Data {
+        let signature=Data("http://ns.adobe.com/xap/1.0/\0".utf8)
+        guard !packet.isEmpty,packet.count+signature.count+2<=65535,jpeg.starts(with:[0xff,0xd8]) else{return jpeg}
+        var pos=2,insert=2
+        var xmp:Range<Int>?,mpf:Range<Int>?
+        while pos+4<=jpeg.count,jpeg[pos]==255,jpeg[pos+1] != 218 {
+            let length=Int(jpeg[pos+2])*256+Int(jpeg[pos+3])
+            guard length>=2,pos+2+length<=jpeg.count else{return jpeg}
+            let body=pos+4..<pos+2+length
+            if jpeg[pos+1]==0xe1 && jpeg[body].starts(with:signature){xmp=body}
+            if jpeg[pos+1]==0xe2 && jpeg[body].starts(with:Data("MPF\0MM\0*".utf8)){mpf=body}
+            if jpeg[pos+1]==0xe0 || jpeg[pos+1]==0xe1 {insert=body.upperBound}
+            pos=body.upperBound
+        }
+        let begin=Data("<?xpacket begin=\"\u{FEFF}\" id=\"W5M0MpCehiHzreSzNTczkc9d\"?>\n".utf8)
+        let finish=Data("\n<?xpacket end=\"w\"?>".utf8)
+        var output=jpeg
+        if !hdr {
+            let xmpBody=signature+begin+packet+finish
+            let n=xmpBody.count+2
+            guard n<=65535 else{return jpeg}
+            let segment=Data([255,225,UInt8(n>>8),UInt8(n&255)])+xmpBody
+            output.insert(contentsOf:segment,at:insert)
+            return output
+        }
+        guard let xmp,let mpf,xmp.upperBound<=mpf.lowerBound,
+              let start=packet.range(of:Data("<rdf:Description".utf8)),
+              let end=packet.range(of:Data("</rdf:RDF>".utf8)),start.lowerBound<end.lowerBound,
+              let anchor=jpeg.range(of:Data("</rdf:RDF>".utf8),in:xmp) else{return jpeg}
+        var body=jpeg.subdata(in:xmp.lowerBound+signature.count..<xmp.upperBound)
+        body.insert(contentsOf:packet[start.lowerBound..<end.lowerBound],at:anchor.lowerBound-xmp.lowerBound-signature.count)
+        let replacement=signature+begin+body+finish
+        let delta=replacement.count-xmp.count
+        let n=replacement.count+2
+        // The pinned libultrahdr encoder writes a two-image, big-endian
+        // MP index. Both the MP header and gain map move by the same amount.
+        // Only the first image's byte count changes. Verify the layout first.
+        let tiff=mpf.lowerBound+4
+        func uint(_ p:Int)->Int {jpeg[p..<p+4].reduce(0){($0<<8)+Int($1)}}
+        guard n<=65535,mpf.count>=86,uint(tiff+4)==8,uint(tiff+34)==0xb0020007,
+              uint(tiff+42)==50 else{return jpeg}
+        let size=tiff+54,primary=uint(size)
+        guard tiff+uint(size+20)==primary,primary+uint(size+16)==jpeg.count,
+              primary+delta<=UInt32.max else{return jpeg}
+        output[xmp.lowerBound-2]=UInt8(n>>8)
+        output[xmp.lowerBound-1]=UInt8(n&255)
+        for i in 0..<4 {output[size+i]=UInt8(truncatingIfNeeded:(primary+delta)>>(24-8*i))}
+        output.replaceSubrange(xmp,with:replacement)
+        return output
+    }
     static func encode(raw:NativePixels,styled:NativePixels,preset:[String:Any],format:String,metadata:[String:Any]=[:],sourceHDR:NativePixels?=nil)throws->(Data,String) {
         guard ["jpeg_sdr","jpeg_hdr","avif_sdr","avif_pq"].contains(format) else{throw nativeFailure("Invalid output format")}
         let properties=outputMetadata(metadata,width:styled.width,height:styled.height)
-        let text=try jsonString(preset),exif=exif(properties,width:styled.width,height:styled.height)
-        let base=try data(text.withCString{p in format.withCString{f in icc.withUnsafeBytes{ic in exif.withUnsafeBytes{ex in
-            if let hdr=sourceHDR {return pl_encode_preserved_hdr(raw.pointer,styled.pointer,hdr.pointer,p,f,ic.baseAddress,ic.count,ex.baseAddress,ex.count)}
-            return pl_encode(raw.pointer,styled.pointer,p,f,ic.baseAddress,ic.count,ex.baseAddress,ex.count)
-        }}}})
-        return (base,format)
+        let text=try jsonString(preset),exif=exif(properties,width:styled.width,height:styled.height,format:format)
+        let packet=metadata["XMP"] as? Data ?? Data()
+        let base=try data(text.withCString{p in format.withCString{f in icc.withUnsafeBytes{ic in exif.withUnsafeBytes{ex in packet.withUnsafeBytes{xm in
+            if let hdr=sourceHDR {return pl_encode_preserved_hdr(raw.pointer,styled.pointer,hdr.pointer,p,f,ic.baseAddress,ic.count,ex.baseAddress,ex.count,xm.baseAddress,xm.count)}
+            return pl_encode(raw.pointer,styled.pointer,p,f,ic.baseAddress,ic.count,ex.baseAddress,ex.count,xm.baseAddress,xm.count)
+        }}}}})
+        return (format.hasPrefix("jpeg") ? jpegWithXMP(base,packet,hdr:format=="jpeg_hdr") : base,format)
     }
 
     static func preset(settings:[String:Any],advanced:[String:Any],baseline:[String:Any],renderedSource:Bool=false)->[String:Any] {
@@ -830,7 +988,9 @@ final class Worker {
             hdr=try original.cropped(crop,width:w,height:h)
         }else{hdr=nil}
         let development=milliseconds(started)
-        let (image,selected)=try NativePipeline.encode(raw:a,styled:b,preset:effective,format:format,metadata:NativePipeline.captureProperties(source,opened:rendered?.properties),sourceHDR:hdr)
+        let rawInfo=pl_capture_properties(full.pointer) as? [String:Any] ?? [:]
+        let metadata=NativePipeline.captureProperties(source,opened:rendered?.properties,raw:rawInfo)
+        let (image,selected)=try NativePipeline.encode(raw:a,styled:b,preset:effective,format:format,metadata:metadata,sourceHDR:hdr)
         guard selected==format,try size(source)==before,
               let decoded=CGImageSourceCreateWithData(image as CFData,nil),
               let props=CGImageSourceCopyPropertiesAtIndex(decoded,0,nil) as? [String:Any],

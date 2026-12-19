@@ -342,7 +342,14 @@ The native close, minimize and zoom/full-screen buttons share the top toolbar, w
    descriptive TIFF metadata including camera/lens identification and serials,
    original/digitized timestamps (and offsets/subseconds when available), exposure,
    ISO, focal length, aperture/shutter, metering, flash, white balance, capture
-   settings, author/copyright/caption, comments and GPS. EXIF output dimensions
+   settings, author/copyright/caption, comments and GPS. The Mac app and CLI
+   read standard RAW tags during development, including precise fractions,
+   time zone offsets and environmental data such as camera elevation angle.
+   They rebuild descriptive XMP from available fields such as rating, label,
+   keywords, title, location, credits and usage rights. Ultra HDR JPEG keeps
+   these in the same primary packet as its new gain map description.
+   Oversized packets that cannot fit in a JPEG marker are omitted.
+   Check location and serial numbers before sharing. EXIF output dimensions
    and orientation describe the actual resized/cropped/rotated result. Camera
    maker notes, original thumbnails, source geometry, RAW-specific offsets,
    old color profiles and arbitrary source XMP are not copied into a newly

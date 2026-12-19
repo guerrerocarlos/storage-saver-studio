@@ -36,9 +36,85 @@ export async function jpegTime(file) {
   }
 }
 
-export async function exifBytes(file, width, height) {
-  if (!/\.jpe?g$/i.test(file.name)) return null;
-  const src = exif.load(await binary(file));
+// LibRaw has already parsed the source. Keep only fields that describe the
+// capture, never its sensor layout, maker data or embedded preview geometry.
+export function rawProperties(m) {
+  const tiff = {},
+    tags = {},
+    GPS = {};
+  const text = (dict, key, value) => {
+    if (typeof value === "string" && /^[\x20-\x7e]{1,512}$/.test(value.trim()))
+      dict[key] = value.trim();
+  };
+  const fraction = (v) => {
+    const scale = Math.min(1000000, Math.floor(0xffffffff / v));
+    return [Math.round(v * scale), scale];
+  };
+  text(tiff, 271, m.camera_make);
+  text(tiff, 272, m.camera_model);
+  text(tiff, 270, m.desc);
+  text(tiff, 315, m.artist);
+  text(tiff, 305, m.software);
+  text(tags, 42033, m.shootinginfo?.BodySerial);
+  text(tags, 42035, m.lens?.LensMake);
+  text(tags, 42036, m.lens?.Lens);
+  text(tags, 42037, m.lens?.LensSerial);
+  for (const [key, v] of [
+    [33434, m.shutter],
+    [33437, m.aperture],
+    [37386, m.focal_len],
+  ])
+    if (v >= 0.000001 && v < 1000000) tags[key] = fraction(v);
+  for (const [key, v] of [
+    [34855, m.iso_speed],
+    [41989, m.lens?.FocalLengthIn35mmFormat],
+  ])
+    if (v >= 1 && v <= 65535) tags[key] = Math.round(v);
+  if (m.lens) {
+    const { MinFocal, MaxFocal, MaxAp4MinFocal, MaxAp4MaxFocal } = m.lens;
+    const values = [MinFocal, MaxFocal, MaxAp4MinFocal, MaxAp4MaxFocal];
+    if (values.every((v) => v > 0 && v < 1000000))
+      tags[42034] = values.map(fraction);
+  }
+  // LibRaw interprets the camera clock in local time. Restore that wall
+  // time without inventing a time zone for the original photo.
+  const date = new Date(m.timestamp * 1000);
+  if (m.timestamp > 0 && date.getFullYear() <= 9999) {
+    const two = (v) => String(v).padStart(2, "0");
+    const day = [date.getFullYear(), date.getMonth() + 1, date.getDate()];
+    const time = [date.getHours(), date.getMinutes(), date.getSeconds()];
+    tags[36867] = day.map(two).join(":") + " " + time.map(two).join(":");
+  }
+  const g = m.gps_data;
+  const valid = (a, max) =>
+    a?.length === 3 &&
+    a.every((v, i) => Number.isFinite(v) && v >= 0 && (i ? v < 60 : v <= max));
+  if (
+    g?.gpsparsed &&
+    ["N", "S"].includes(g.latref) &&
+    ["E", "W"].includes(g.longref) &&
+    valid(g.latitude, 90) &&
+    valid(g.longitude, 180)
+  ) {
+    GPS[1] = g.latref;
+    GPS[2] = g.latitude.map(fraction);
+    GPS[3] = g.longref;
+    GPS[4] = g.longitude.map(fraction);
+    if (
+      (g.altref === 0 || g.altref === 1) &&
+      g.altitude >= 0 &&
+      g.altitude < 100000
+    ) {
+      GPS[5] = g.altref;
+      GPS[6] = fraction(g.altitude);
+    }
+  }
+  return { "0th": tiff, Exif: tags, GPS };
+}
+
+export async function exifBytes(file, width, height, raw) {
+  if (!raw && !/\.jpe?g$/i.test(file.name)) return null;
+  const src = raw ?? exif.load(await binary(file));
   const pick = (dict, keys) =>
     Object.fromEntries(
       keys.filter((k) => dict[k] != null).map((k) => [k, dict[k]]),
@@ -54,7 +130,7 @@ export async function exifBytes(file, width, height) {
         [
           33434, 33437, 34850, 34855, 36867, 36868, 37377, 37378, 37379, 37380,
           37381, 37383, 37384, 37385, 37386, 37510, 37520, 37521, 37522, 41986,
-          41987, 41989, 42032, 42033, 42035, 42036, 42037,
+          41987, 41989, 42032, 42033, 42034, 42035, 42036, 42037,
         ],
       ),
       40962: width,
@@ -65,8 +141,8 @@ export async function exifBytes(file, width, height) {
   };
   return Uint8Array.from(exif.dump(clean), (v) => v.charCodeAt(0));
 }
-export async function withMetadata(file, { blob, width, height }) {
-  const data = await exifBytes(file, width, height);
+export async function withMetadata(file, { blob, width, height, rawMetadata }) {
+  const data = await exifBytes(file, width, height, rawMetadata);
   if (!data) return blob;
   const bytes = exif.insert(
     Array.from(data, (b) => String.fromCharCode(b)).join(""),

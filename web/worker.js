@@ -8,7 +8,7 @@ import {
   applyMatrix,
 } from "./processing.js";
 import { isRaw, development, isHDR, special } from "./options.js";
-import { exifBytes, jpegTime, withMetadata } from "./metadata.js";
+import { exifBytes, jpegTime, rawProperties, withMetadata } from "./metadata.js";
 import init from "libraw-wasm-nothread/dist/libraw.js";
 import wasm from "libraw-wasm-nothread/dist/libraw.wasm";
 
@@ -55,7 +55,13 @@ async function decode(file, small, options, job) {
       outputBps: 8,
       gamm: [1 / 2.4, 12.92],
     });
-    if (job?.readTime) {
+    if (job?.exporting && job.output.metadata) {
+      try {
+        job.rawMetadata = rawProperties(decoder.metadata(true));
+      } catch {
+        // A readable RAW can have an unsupported metadata block.
+      }
+    } else if (job?.readTime) {
       try {
         const seconds = decoder.metadata(false)?.timestamp;
         if (Number.isFinite(seconds) && seconds > 0)
@@ -104,6 +110,7 @@ async function sample(job, edge) {
     job.output?.box,
     raw,
     job.output?.type === "ultra",
+    Boolean(job.exporting && job.output?.metadata && isRaw(file)),
   ]);
   if (cache?.key === key) return cache;
   cache?.neutral?.close();
@@ -162,6 +169,7 @@ async function sample(job, edge) {
       w,
       h,
       original,
+      rawMetadata: job.rawMetadata,
       limit,
       neutral,
     });
@@ -228,7 +236,7 @@ async function render(job, preview) {
     if (!preview || (job.encoded && !draft)) {
       const metadata =
         !preview && output.metadata
-          ? await exifBytes(job.file, width, height)
+          ? await exifBytes(job.file, width, height, s.rawMetadata)
           : null;
       blob = await encodeSpecial(job, s, raw, p, metadata, false);
     } else if (isHDR(output.type))
@@ -238,7 +246,7 @@ async function render(job, preview) {
   } else if (!draft) {
     blob = await encodeJPEG(p, s.w, s.h, output);
   }
-  if (!preview) return { blob, width, height };
+  if (!preview) return { blob, width, height, rawMetadata: s.rawMetadata };
   let shown,
     codecUnavailable = false;
   if (job.encoded && blob) {
