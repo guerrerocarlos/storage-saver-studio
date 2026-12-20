@@ -144,6 +144,10 @@ import Foundation
         precondition(EditorPanelSizing.clamped(900,available:1100)==777)
         precondition(EditorPanelSizing.clamped(900,available:1440)==900)
         precondition(EditorPanelSizing.clamped(.nan,available:1440)==340)
+        for choice in [EditorSidebarMode.curves,.hdr,.edit,.hidden] {
+            precondition(choice.displayed(browsingSources:true) == .hidden)
+            precondition(choice.displayed(browsingSources:false) == choice)
+        }
         // Any active pill can be deselected; no separate None pill is needed.
         for active in [EditorSidebarMode.curves,.hdr,.edit] {
             precondition(active.toggling(active) == .hidden)
@@ -160,7 +164,7 @@ import Foundation
             precondition(EditorPanelSizing.isVisible(editor:editor,cropping:false,presentation:false)==prior)
             precondition(!EditorPanelSizing.isVisible(editor:editor,cropping:false,presentation:true))
         }
-        print("Toggleable sidebar modes, manual resize, crop visibility restoration and window constraints verified")
+        print("Toggleable sidebar modes, grid restoration, manual resize, crop visibility restoration and window constraints verified")
         print("Bézier insertion error \(maxSplit), direct bake error \(maxBake), \(xs.count) direct knots")
     }
 }

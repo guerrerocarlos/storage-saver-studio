@@ -3454,8 +3454,9 @@ struct ContentView: View {
     typealias SidebarMode=EditorSidebarMode
     @State private var sidebarMode:SidebarMode = .edit
     @State private var sidebarBeforeCrop:(SidebarMode,PhotoScopeMode)?
+    private var displayedSidebarMode:SidebarMode {sidebarMode.displayed(browsingSources:m.browsingSources)}
     private var rightPanelVisible:Bool {
-        EditorPanelSizing.isVisible(editor:sidebarMode.isVisible,cropping:m.cropEditing,presentation:m.imageFullscreen)
+        EditorPanelSizing.isVisible(editor:displayedSidebarMode.isVisible,cropping:m.cropEditing,presentation:m.imageFullscreen)
     }
     var body: some View {
         VStack(spacing:0) {
@@ -3516,7 +3517,7 @@ struct ContentView: View {
          .preferredColorScheme(.dark)
          .tint(UITheme.color("window.accent"))
          .accentColor(UITheme.color("window.accent"))
-         .onChange(of:sidebarMode){_,_ in updateOutputNavigation()}
+         .onChange(of:displayedSidebarMode){_,_ in updateOutputNavigation()}
          .onChange(of:m.cropEditing){_,active in
              navigation.presentationActive=active || m.imageFullscreen
              if active {
@@ -3593,12 +3594,11 @@ struct ContentView: View {
          .onDisappear { navigation.finishScroll();m.flushScrollAdjustment=nil;m.finishSliderDraft();m.onDragScope=nil;m.cropApplyAction=nil;m.removeSpaceMonitor();m.removeHistoryMonitor();navigation.remove() }
     }
     func selectSidebar(_ requested:SidebarMode) {
+        guard !m.browsingSources else{return}
         let mode=sidebarMode.toggling(requested)
         if mode == .curves && baseline==nil {
             do {baseline=try LearnedBaseline.load()}
             catch {m.showError(error.localizedDescription);return}
-        }
-        if mode != .curves {
         }
         sidebarMode=mode
     }
@@ -3676,7 +3676,7 @@ struct ContentView: View {
          .accessibilityAddTraits(selected ? .isSelected : [])
     }
     private func panelSegment(_ title:String,mode:SidebarMode)->some View {
-        pillSegment(title,selected:sidebarMode == mode){selectSidebar(mode)}
+        pillSegment(title,selected:displayedSidebarMode == mode){selectSidebar(mode)}
     }
     private var formatSelector:some View {
         HStack(spacing:2) {
@@ -3691,15 +3691,16 @@ struct ContentView: View {
     }
     var panelSelector:some View {
         HStack(spacing:2) {
-            panelSegment(m.curvesTouched ? "Curves •":"Curves",mode:.curves)
-            panelSegment(m.advanced.outputIsHDR ? "HDR •":"HDR",mode:.hdr)
-            panelSegment(m.advanced.hasEditAdjustments(m.controls) ? "Edit •":"Edit",mode:.edit)
+            panelSegment(!m.browsingSources && m.curvesTouched ? "Curves •":"Curves",mode:.curves)
+            panelSegment(!m.browsingSources && m.advanced.outputIsHDR ? "HDR •":"HDR",mode:.hdr)
+            panelSegment(!m.browsingSources && m.advanced.hasEditAdjustments(m.controls) ? "Edit •":"Edit",mode:.edit)
         }.padding(2)
          .background(UITheme.color("overlay.ink").opacity(0.075),in:Capsule())
          .frame(width:192)
          .accessibilityElement(children:.contain)
          .accessibilityLabel("Panel")
-         .help("Choose a right-hand panel; click the active panel again to hide it, including the scope. Dots indicate enabled HDR output, non-default Edit adjustments, or Curves modified since loading/resetting the preset.")
+         .help(m.browsingSources ? "Open a photo for editing to use these panels." :
+               "Choose a right-hand panel. Click the active panel again to hide it, including the scope. Dots indicate enabled HDR output, non-default Edit adjustments, or Curves modified since loading/resetting the preset.")
     }
     private func editorPanelResizeHandle(width:Double,available:Double)->some View {
         ZStack {
@@ -3861,13 +3862,13 @@ struct ContentView: View {
     }
 
     var outputControlNames:[String] {
-        guard sidebarMode == .hdr && m.advanced.outputIsHDR else{return []}
+        guard displayedSidebarMode == .hdr && m.advanced.outputIsHDR else{return []}
         let mapping=["Highlight boost","Maximum headroom","RAW scene scale","Highlight threshold","Transition width"]
         return m.advanced.outputFamily=="JPEG" ? mapping+["Target display peak","Gain map downsample","Gain map quality","Gain map gamma"]:mapping
     }
     func updateOutputNavigation() {
         navigation.outputNames=outputControlNames
-        navigation.adjustmentsVisible=sidebarMode == .edit
+        navigation.adjustmentsVisible=displayedSidebarMode == .edit
         navigation.repairSelection()
     }
     private var jpegQualityPicker:some View {
@@ -3998,7 +3999,7 @@ struct ContentView: View {
             }
             FlatSwitch(title:"HDR display",isOn:Binding(get:{m.effectiveHDRDisplay},set:{m.hdrDisplay=$0}),showsTitle:true).pointingCursor()
                 .help("Hold H to temporarily disable HDR display; release to restore the previous setting.")
-            panelSelector.disabled(m.cropEditing)
+            panelSelector.disabled(m.cropEditing || m.browsingSources)
             // One visual pill with independently accessible Save and menu actions.
             HStack(spacing:0) {
                 Button {m.export()} label:{

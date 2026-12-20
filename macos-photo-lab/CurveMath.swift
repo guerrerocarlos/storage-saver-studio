@@ -408,6 +408,8 @@ enum CurvePanelLayout {
 enum EditorSidebarMode:Hashable {
     case curves,hdr,edit,hidden
     func toggling(_ requested:Self)->Self {self==requested ? .hidden:requested}
+    // Browsing temporarily masks the selection without changing the editor preference.
+    func displayed(browsingSources:Bool)->Self {browsingSources ? .hidden:self}
     var isVisible:Bool {self != .hidden}
 }
 

@@ -129,6 +129,9 @@ in grid order. Reverse direction to shorten it. With no selection, **⇧→**
 starts at the first photo and **⇧←** starts at the last. The same device
 import and offline rules apply as when clicking.
 Double-click any photo to select it and open it in the editor.
+While browsing the grid, **Curves / HDR / Edit** is disabled and shows no
+selection or edit dots. Opening a photo restores the previous panel and
+its indicators. If you closed the panel before browsing, it stays closed.
 
 The carousel always runs from **oldest on the left to newest on the right**.
 Studio uses the capture timestamp, including fractional seconds and UTC offsets
