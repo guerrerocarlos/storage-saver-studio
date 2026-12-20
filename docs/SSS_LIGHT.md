@@ -1,15 +1,15 @@
-# SSS Light SDR renderer for CPU and NVIDIA CUDA
+# SSS Light SDR renderer for CPU, Apple Metal and NVIDIA CUDA
 
-The Mac and Beelink renderers share the high-level LibRaw C++ API. SSS Light can also [accelerate RAW processing with CUDA](#raw-development). On Mac the rest of the pipeline uses native Swift/Objective-C++ and Metal; Beelink uses portable C++/OpenMP. The production adaptive Q80 recipe develops RAW only once (bilinear demosaicing after the owner's later approval; earlier tests used the default):
+SSS Light shares a C++17 and LibRaw pipeline across macOS, Linux and WSL. It can [accelerate RAW processing with Metal or CUDA](#raw-development). The native macOS editor has its own Metal renderer. The production adaptive Q80 recipe develops RAW only once (bilinear demosaicing after the owner's later approval; earlier tests used the default):
 
 1. `LibRaw::open_file`: container recognition, camera and sensor metadata, geometry/crop/orientation, color matrices and black/white calibration.
 2. Configure camera WB, output color 1 (linear sRGB working primaries), gamma 1/1, 16-bit output, auto brightness enabled, highlight mode 2, default demosaic (-1), maximum adjustment threshold 0.75. No RAW EV correction, chromatic aberration multiplier 1/1, no FBDD/median/wavelet denoise. LibRaw internally selects camera-specific decoding and demosaic path; default is not a universal fixed demosaic algorithm.
 3. `unpack`: decompress and unpack the sensor samples (CR2/CR3), still before normal developed RGB.
 4. `dcraw_process`: sensor conversion, black correction/scaling, WB, demosaic, highlight handling, camera-to-output color conversion and auto brightness processing as applicable to the file. LibRaw is not just a container parser. See [C++ API](https://www.libraw.org/docs/API-CXX.html) and [output parameters](https://www.libraw.org/docs/API-datastruct.html).
-5. `dcraw_make_mem_image`: generate oriented RGB16 through LibRaw's output path; free with `dcraw_clear_mem`. SSS checks bitmap type, bit depth and three channels, applies valid inset crop in unrotated geometry, converts to float RGB.
+5. On eligible GPU inputs, apply LibRaw's 16-bit output curve directly to its working image. Otherwise `dcraw_make_mem_image` supplies an oriented RGB16 bitmap. Both paths preserve the valid inset crop for unrotated images and convert to floating-point RGB.
 6. Outside LibRaw: Lanczos-3 768px exposure sample from that same raster, median linear luminance target 20%, P99 brightest channel ceiling 150%, absolute ±2 EV. Fit to 3840 longest edge, no upscale; identity learned curves and zero learned RGB coefficients, then standard creative exposure/contrast/highlight/shadow/warmth, OKLab saturation/vibrance, Q80 optimized SDR JPEG 4:2:0, ICC and capture metadata. No HDR/gain-map generation for this recipe.
 
-Thumbnail unpacking is used only in the app's thumbnail path, not in production RAW export. JPEG/HEIC/HDR support, UI, learned profile features and Metal are not needed in a restricted pipeline executable; the CPU-only Light target removes the HDR dependency at link time and skips the no-op learned matrix/curve computation on valid identity profiles. It shares the existing CPU implementation rather than rewriting the CR3 decoder. Nonidentity profiles retain the original baseline stage. Metadata still uses ExifTool, and the full LibRaw library is still linked: deleting unused library functions does not inherently speed up active code. No production engine replaced.
+Light retains the full LibRaw decoder, skips the identity baseline on eligible recipes, and omits the HDR dependency. Nonidentity profiles retain the original baseline stage. ExifTool handles metadata. Production workers remain pinned separately.
 
 ## Build and run
 
@@ -23,7 +23,18 @@ On Linux/WSL install C++17/OpenMP, LibRaw, libjpeg-turbo, LittleCMS, nlohmann/js
 
 CR2/CR3/DNG and SDR JPEG only, identity crop; no HDR, HEIC, JPEG input, arbitrary crop or rotation. Same output tree and sidecar format as CPU SSS. New directory required. Stage timings are recorded in stdout and sidecar: RAW open, unpack, processing, RGB16 bitmap + float conversion, resize, baseline, creative, JPEG, metadata; creative auto-exposure receipt separately records meter time. Times exclude independent coordinator verification, transport and publication. `SSS_LIGHT_REFERENCE_BASELINE=1` is a benchmark-only control restoring the original baseline loop.
 
-## NVIDIA CUDA on Linux and WSL
+## GPU acceleration
+
+### Apple Metal on macOS
+
+The default macOS build embeds Metal shaders in the standalone CLI and compiles them once per process on the system GPU. Use `--metal` to require a macOS build or `--cpu` to omit Metal. The CLI uses shared Metal buffers. On the fused path the GPU packs RGB8 directly into the buffer that libjpeg-turbo reads, avoiding a full floating-point image copy back to the CPU. JPEG compression itself runs on CPU.
+
+```sh
+./linux-sss/build-light.sh --metal ./sss-light-cli
+python3 linux-sss/test-light-backends.py ./sss-light-cli --metal
+```
+
+### NVIDIA CUDA on Linux and WSL
 
 Use the same dependencies as the CPU build. With `nvcc` on PATH the standard Linux build includes CUDA automatically. Without it the build produces a CPU binary. Use `--cuda` **at build time** to require the toolkit or `--cpu` to omit CUDA. A CUDA-enabled binary needs a compatible NVIDIA driver at runtime. You can move it to a matching machine without installing the compiler there.
 
@@ -34,34 +45,63 @@ python3 linux-sss/test-light-backends.py ./sss-light-cli --cuda
 ./sss-light-cli --preset ADAPTIVE_SDR_PRESET.json --source PHOTO.CR3 --out NEW_DIRECTORY
 ```
 
-The Python test generates two Bayer DNGs in a temporary folder. Its GPU checks use ImageMagick and require an accessible CUDA device. Omit `--cuda` from the test for CPU and fallback checks only. To target the RTX 5070 directly with CUDA 12.8, prefix the build command with `SSS_CUDA_ARCH=sm_120`.
+When the toolkit includes the nvJPEG development headers and static libraries (`libnvjpeg_static.a` and `libculibos.a`), the build prints `Enabling nvJPEG`. Fused baseline JPEG exports keep pixels on the GPU through nvJPEG encoding. The CPU receives the compressed stream, attaches the sRGB profile and writes capture metadata. Quality, chroma sampling and Huffman optimization come from the recipe. Progressive JPEG, exact styling and builds without nvJPEG use libjpeg-turbo. Different JPEG encoders can produce different bytes, sizes and decoded pixels at the same quality setting.
+
+Use `--jpeg-encoder auto` (default) for automatic selection with CPU fallback, `--jpeg-encoder cpu` to keep libjpeg-turbo while accelerating image processing, or `--jpeg-encoder nvjpeg` to fail if the encoder cannot run. Add `--nvjpeg` to the Python CUDA test to require automatic nvJPEG selection.
+
+The tests generate Bayer DNGs and compare decoded GPU results against CPU output using ImageMagick. Omit GPU flags for CPU tests on a CPU build. To target the RTX 5070 directly with CUDA 12.8, prefix the build command with `SSS_CUDA_ARCH=sm_120`.
 
 | Runtime backend | Behavior |
 | --- | --- |
-| `auto` (default) | Prefer CUDA for every supported stage on the first visible device. Use CPU for unavailable stages or when the GPU fails. |
-| `cpu` | Run on CPU without probing CUDA. |
-| `cuda` | Require the fused CUDA renderer. Report an error for unavailable devices, incompatible presets or CUDA failures. Camera-specific operations still use LibRaw. |
+| `auto` (default) | Prefer the available GPU. Retry failed GPU operations on CPU. |
+| `cpu` | Run on CPU without probing GPU devices. |
+| `metal` or `cuda` | Require the named backend and a compatible fused preset. Fail on GPU rendering errors. JPEG encoder selection remains independent. |
 
-Choose a device with `CUDA_VISIBLE_DEVICES`. GPU operations share a lock across `--jobs` workers to bound GPU memory. CPU work on other photos can overlap a GPU transfer.
+GPU operations share a lock across `--jobs` workers to bound GPU memory. Other workers can overlap CPU work. Use `CUDA_VISIBLE_DEVICES` to select an NVIDIA device.
 
 ### RAW development
 
-LibRaw reads the sensor file, chooses calibration and white balance, and controls the processing order. Light overrides three of its processing loops on the GPU. The CUDA path keeps the selected demosaicing method, highlight handling, orientation and crop.
+LibRaw reads and unpacks the sensor file on CPU, chooses calibration and white balance, and controls processing order. Both accelerators keep the selected demosaicing method, orientation and crop.
 
-| Stage in `cuda_raw_stages` | What runs on the GPU |
+| Stage in `gpu_raw_stages` | What runs on the GPU |
 | --- | --- |
 | `scale` | Apply per-channel black offsets and white-balance multipliers. LibRaw handles repeating black-level maps. |
-| `bilinear` | Interpolate the interior of a standard Bayer mosaic when LibRaw calls its linear interpolation loop. LibRaw handles borders, other sensor patterns and other algorithms such as AHD. |
-| `camera_rgb` | Apply the three-channel camera matrix and build the histogram that LibRaw uses for auto brightness. |
-| `rgb16_to_float` | Convert the oriented, cropped bitmap to linear floating-point RGB on the GPU. |
+| `bilinear` | Interpolate the interior of a standard Bayer mosaic when requested. LibRaw handles borders, other patterns and algorithms such as AHD. |
+| `median` | Apply the requested number of 3×3 chroma median passes. FBDD and wavelet denoising remain in LibRaw. |
+| `highlight_blend` | Blend clipped highlights for mode 2. Higher recovery modes remain in LibRaw. |
+| `camera_rgb` | Apply the three-channel camera matrix and build the histogram used for auto brightness. |
+| `rgb16_to_float` | Apply the output curve on direct inputs or convert the oriented RGB16 bitmap to linear floating-point RGB. |
 
-A RAW kernel publishes its result to LibRaw only after the GPU readback succeeds. Automatic mode can retry a failed loop on the CPU without unpacking the sensor file again. After development, Light keeps the RGB16 bitmap available for CPU fallback until CUDA finishes.
+The median and highlight passes share the camera RGB transfer on compatible three-channel inputs with LibRaw 0.21 and 0.22. A failed transfer leaves the unmodified input available for CPU retry. With `raw_direct: true`, Light retains the unrotated LibRaw working buffer until rendering succeeds and skips the intermediate RGB16 bitmap. Rotated inputs retain LibRaw's orientation handling.
 
-CUDA also resizes the exposure sample and output with Lanczos, samples luminance and brightest channel, and applies fused tone and OKLab adjustments to compatible presets. Custom curves, hue adjustments, sharpening, smoothing and `--kernel exact` use CPU styling while retaining GPU development, metering and resizing in automatic mode. The CPU selects the exposure percentiles and EV, encodes JPEG and writes metadata.
+The GPU resizes the exposure sample and output with Lanczos, samples luminance and the brightest channel, and applies fused tone, OKLab, sharpening and smoothing on compatible presets. CPU code selects the exposure percentiles and EV. Custom curves, hue adjustments and `--kernel exact` use CPU styling while retaining supported GPU stages in automatic mode.
 
-Each JSON report and sidecar receipt lists the completed GPU development stages in `cuda_raw_stages`. The `engine` field identifies the fused CUDA path (`sss-light-cuda`), a mix of CUDA and CPU styling or fallback (`sss-light-hybrid`), or CPU only (`sss-light-cpu`). Check `cuda_device` and `cpu_reason` when present. The `raw_process_ms` timing includes LibRaw's CUDA loops and transfers. The GPU's `cuda_upload_ms` includes RGB16 conversion.
+Each JSON report and sidecar receipt records `engine` (`sss-light-metal`, `sss-light-cuda`, `sss-light-hybrid` or `sss-light-cpu`), `gpu_raw_stages`, `raw_direct`, and `jpeg_encoder`. Check `gpu_device`, `cpu_reason` and `jpeg_reason` when present. CUDA builds retain `cuda_device` and `cuda_raw_stages`. The `raw_process_ms` timing includes LibRaw's GPU loops and transfers. The `metal_upload_ms` or `cuda_upload_ms` timing includes conversion to float.
 
-### RTX 5070 RAW comparison, 2026-12-20
+### Apple M2 comparison, 2026-12-20
+
+Four copies of the same generated 6000 × 4000 Bayer DNG, bilinear demosaicing, 3840 × 2560 JPEG Q80, one job and four threads. CPU and Metal used the same binary and libjpeg-turbo. The second round reversed the order. Wall time includes startup and metadata.
+
+| Backend | First batch | Second batch | Mean |
+| --- | ---: | ---: | ---: |
+| CPU | 3.045 s | 2.756 s | 2.901 s |
+| Metal | 1.825 s | 1.747 s | 1.786 s |
+
+Metal reduced elapsed time by 38% for this synthetic batch. Both paths chose −0.70 EV. The decoded comparison measured 76.3 dB PSNR. Camera files and other presets can perform differently.
+
+### RTX 5070 with nvJPEG, 2026-12-20
+
+The same four-image test on Beelink used Ubuntu 24.04 under WSL, CUDA 12.8 and LibRaw 0.21.2. The test alternated CPU, previous CUDA and current CUDA, then ran them in reverse order. Automatic mode used the direct RAW path, mode 2 highlight blending and nvJPEG.
+
+| Renderer | First batch | Second batch | Mean |
+| --- | ---: | ---: | ---: |
+| CPU | 24.498 s | 16.916 s | 20.707 s |
+| [Previous CUDA](https://github.com/guerrerocarlos/storage-saver-studio/commit/107080e) with libjpeg-turbo | 11.452 s | 9.520 s | 10.486 s |
+| CUDA with nvJPEG | 5.874 s | 6.165 s | 6.019 s |
+
+The new path took about 43% less time than the previous CUDA build in these two runs. Load varied on this shared machine. All paths chose −0.70 EV and retained the sRGB profile and camera tags. CPU versus CUDA with nvJPEG measured 42.7 dB PSNR on the decoded JPEG. The smaller generated test charts measured at least 76 dB with libjpeg-turbo on both paths. Use `--jpeg-encoder cpu` to isolate rendering differences.
+
+### Earlier RTX 5070 RAW comparison before nvJPEG, 2026-12-20
 
 The test used Ubuntu 24.04 under WSL, LibRaw 0.21.2 and CUDA 12.8 on Beelink. Each run exported four copies of the same synthetic 6000 × 4000 Bayer DNG using one job and four threads. The input came from `chart` in [test-light-backends.py](../linux-sss/test-light-backends.py) with its default pattern. The preset used `recipe(3840)` with JPEG quality set to 80. Both CUDA builds used the default architecture setting.
 
@@ -127,7 +167,7 @@ The dedicated Light target is now built and installed on macOS and Linux/WSL. It
 
 - Bounded RAW preload into memory (up to 256 MiB per input) and `LibRaw::open_buffer`, avoiding expensive random reads over WSL NTFS; `--input-file` restores direct file I/O. Larger files use the direct path. Linux memory guard adds the buffer allowance to each active job.
 - `--kernel fused`: validate identity tone/zero matrix, then combine the two gamma/linear round trips, creative exposure and OKLab in place. Use a bounded 32,768-interval luminance gain table, exact low-light calculation, and 16,384-interval sRGB output transfer. Fall back to exact when the recipe is not eligible. `--kernel exact` selects the original mathematical path. This is not a bit-exact approximation to the old creative kernel.
-- Release LibRaw before allocating the floating raster; release the input buffer as soon as decoding finishes. Avoid the intermediate tone raster when fused.
+- The CPU path releases LibRaw before allocating the floating raster. The direct GPU path retains its input for fallback. Both skip the intermediate tone raster when fused.
 - `--metadata-process persistent`: independent long-lived ExifTool per C++ worker thread; exact same capture-tag list and explicit per-execute status check. No stale maker notes or source geometry. Timeout and per-file error handling; `--metadata-process per-file` restores individual process startup. No redundant JPEG read and write after metadata; rename the private encoded scratch only after successful metadata and source verification. Preserve independent publication/verification in the coordinator.
 
 ```sh

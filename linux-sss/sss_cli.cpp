@@ -40,11 +40,12 @@ struct RawStages {
     std::vector<std::string> completed;
     std::string failure;
 };
-#ifdef SSS_CUDA
+#if defined(SSS_CUDA) || defined(SSS_METAL)
+#define SSS_GPU
 #include "light_raw.h"
 static std::mutex deviceLock;
 #else
-class CudaFrame;
+class GpuFrame;
 #endif
 #ifndef SSS_LIGHT
 #include "ultrahdr_api.h"
@@ -70,17 +71,33 @@ static float linearExact(float x){return x<=.04045f?x/12.92f:powf((x+.055f)/1.05
 // No change to default Light or production behavior.
 static const bool fastTransfer=std::getenv("SSS_LIGHT_FAST_TRANSFER")!=nullptr;
 static bool fusedKernel=true, persistentMetadata=true, bufferRaw=true;
-static std::string backend="auto",cudaDevice,cudaUnavailable;
-static void selectBackend(){
-    if(backend=="cpu")return;
-    if(!fusedKernel&&backend=="cuda")throw std::runtime_error("CUDA requires --kernel fused");
-#ifdef SSS_CUDA
-    try {cudaDevice=CudaFrame::device();}
-    catch(const CudaFailure& e){cudaUnavailable=e.what();}
+static std::string backend="auto",jpegEncoder="auto",gpuDevice,gpuUnavailable;
+#if defined(SSS_CUDA)
+static const std::string gpuName="cuda";
+#elif defined(SSS_METAL)
+static const std::string gpuName="metal";
 #else
-    cudaUnavailable="CUDA not built (rebuild with nvcc on PATH)";
+static const std::string gpuName="none";
 #endif
-    if(backend=="cuda"&&!cudaUnavailable.empty())throw std::runtime_error(cudaUnavailable);
+static bool requireGpu(){return backend=="cuda"||backend=="metal";}
+static void selectBackend(){
+    if(jpegEncoder=="nvjpeg"){
+#ifndef SSS_NVJPEG
+        throw std::runtime_error("nvJPEG is not built into this binary");
+#endif
+        if(backend=="cpu"||!fusedKernel)throw std::runtime_error("nvJPEG requires fused CUDA rendering");
+    }
+    if(backend=="cpu")return;
+    std::string label=backend=="metal"?"Metal":"CUDA";
+    if(!fusedKernel&&requireGpu())throw std::runtime_error(label+" requires --kernel fused");
+    if(requireGpu()&&backend!=gpuName)throw std::runtime_error(label+" not built");
+#ifdef SSS_GPU
+    try {gpuDevice=GpuFrame::device();}
+    catch(const GpuFailure& e){gpuUnavailable=e.what();}
+#else
+    gpuUnavailable="GPU support not built";
+#endif
+    if((requireGpu()||jpegEncoder=="nvjpeg")&&!gpuUnavailable.empty())throw std::runtime_error(gpuUnavailable);
 }
 struct TransferTables {
     static constexpr int n=LightStyle::gammaSize;
@@ -129,13 +146,13 @@ static PLImage *resizeImage(const PLImage *src,int w,int h){
 }
 // Match the Mac creative meter: fixed 768-edge sample, median linear
 // luminance and bright-channel P99; same absolute ±2 EV bound.
-static json meterExposure(const PLImage *full,int width,int height,double target,double ceiling,CudaFrame *gpu){
+static json meterExposure(const PLImage *full,int width,int height,double target,double ceiling,GpuFrame *gpu){
     double scale=std::min({1.,768./width,768./height});
     auto evenSize=[](double n,int cap){return std::max(2,std::min(2*int(std::nearbyint(n/2)),cap/2*2));};
     int w=evenSize(width*scale,std::min(width,768)),h=evenSize(height*scale,std::min(height,768));
     std::vector<float> luma,bright;
     int step=std::max(1,int(std::ceil(std::sqrt(double(w)*h/65536.))));
-#ifdef SSS_CUDA
+#ifdef SSS_GPU
     if(gpu){
         for(auto point:gpu->meter(w,h,step)){
             luma.push_back(point.luma);bright.push_back(point.bright);
@@ -162,16 +179,24 @@ using RawBuffer=std::unique_ptr<libraw_processed_image_t,decltype(&LibRaw::dcraw
 struct RawBitmap {
     RawBuffer buffer;
     int w,h,x,y;
+    std::vector<uint8_t> input;
+    std::unique_ptr<LibRaw> owner;
+    int stride() const {return owner?owner->imgdata.sizes.width:buffer->width;}
+    const uint16_t *curve() const {return owner?owner->imgdata.color.curve:nullptr;}
+    void release(){owner.reset();buffer.reset();std::vector<uint8_t>().swap(input);}
     const uint16_t *pixels() const {
+        if(owner)return owner->imgdata.image[size_t(y)*stride()+x];
         return reinterpret_cast<const uint16_t*>(buffer->data)+(size_t(y)*buffer->width+x)*3;
     }
     std::unique_ptr<PLImage> linear() const {
         auto result=std::make_unique<PLImage>(w,h);
         auto src=pixels();
         rows(h,[&](int row){
-            auto in=src+size_t(row)*buffer->width*3;
+            auto in=src+size_t(row)*stride()*(owner?4:3);
             auto out=result->pixels.data()+size_t(row)*w;
-            for(int i=0;i<w;++i,in+=3)out[i]={in[0]/65535.f,in[1]/65535.f,in[2]/65535.f};
+            if(auto lut=curve()){
+                for(int i=0;i<w;++i,in+=4)out[i]={lut[in[0]]/65535.f,lut[in[1]]/65535.f,lut[in[2]]/65535.f};
+            }else for(int i=0;i<w;++i,in+=3)out[i]={in[0]/65535.f,in[1]/65535.f,in[2]/65535.f};
         });
         return result;
     }
@@ -182,8 +207,8 @@ static RawBitmap develop(const char *path,const json& d,json& timings,RawStages 
         std::vector<uint8_t> input;
 #endif
         std::unique_ptr<LibRaw> rawOwner;
-#ifdef SSS_CUDA
-        if(!cudaDevice.empty())rawOwner=std::make_unique<LightRaw>(deviceLock,stages);
+#ifdef SSS_GPU
+        if(!gpuDevice.empty())rawOwner=std::make_unique<LightRaw>(deviceLock,stages);
 #endif
         if(!rawOwner)rawOwner=std::make_unique<LibRaw>();
         auto &raw=*rawOwner;
@@ -202,16 +227,27 @@ static RawBitmap develop(const char *path,const json& d,json& timings,RawStages 
         auto &p=raw.imgdata.params;
         std::string wb=d.value("wb",std::string("camera"));p.use_camera_wb=wb=="camera";p.use_auto_wb=wb=="auto";p.output_color=1;p.gamm[0]=1;p.gamm[1]=1;p.output_bps=16;p.no_auto_bright=!num(d,"auto_bright");p.highlight=num(d,"highlight_mode",2);p.fbdd_noiserd=num(d,"fbdd");p.med_passes=num(d,"median");p.threshold=num(d,"noise");p.user_qual=num(d,"demosaic",-1);p.adjust_maximum_thr=num(d,"raw_maximum",.75);p.aber[0]=num(d,"ca_red",1);p.aber[2]=num(d,"ca_blue",1);p.exp_shift=exp2(num(d,"raw_ev"));p.exp_correc=num(d,"raw_ev")!=0;p.exp_preser=num(d,"raw_preserve");
         auto sizes=raw.imgdata.sizes;timings["raw_open_ms"]=ms(tick);tick=Clock::now();checkRaw(raw.unpack());timings["raw_unpack_ms"]=ms(tick);tick=Clock::now();checkRaw(raw.dcraw_process());timings["raw_process_ms"]=ms(tick);
-#ifdef SSS_CUDA
-        if(!stages.failure.empty()&&backend=="cuda")throw CudaFailure(stages.failure);
+        tick=Clock::now();
+        bool direct=false;
+#ifdef SSS_GPU
+        if(!stages.failure.empty()&&requireGpu())throw GpuFailure(stages.failure);
+        if(!gpuDevice.empty()&&stages.failure.empty())
+            direct=static_cast<LightRaw&>(raw).prepareDirect();
 #endif
-        tick=Clock::now();int status=0;RawBuffer bitmap(raw.dcraw_make_mem_image(&status),LibRaw::dcraw_clear_mem);checkRaw(status);
-        if(!bitmap||bitmap->type!=LIBRAW_IMAGE_BITMAP||bitmap->colors!=3||bitmap->bits!=16)throw std::runtime_error("Expected 16-bit RGB LibRaw image");
-        int w=bitmap->width,h=bitmap->height,x=0,y=0;auto crop=sizes.raw_inset_crops[0];
+        RawBuffer bitmap(nullptr,LibRaw::dcraw_clear_mem);
+        if(!direct){
+            int status=0;
+            bitmap.reset(raw.dcraw_make_mem_image(&status));checkRaw(status);
+            if(!bitmap||bitmap->type!=LIBRAW_IMAGE_BITMAP||bitmap->colors!=3||bitmap->bits!=16)throw std::runtime_error("Expected 16-bit RGB LibRaw image");
+        }
+        int w=direct?raw.imgdata.sizes.width:bitmap->width,h=direct?raw.imgdata.sizes.height:bitmap->height;
+        int x=0,y=0;auto crop=sizes.raw_inset_crops[0];
         if(sizes.flip==0&&crop.cwidth>0&&crop.cheight>0){int cx=int(crop.cleft)-sizes.left_margin,cy=int(crop.ctop)-sizes.top_margin;if(cx>=0&&cy>=0&&cx+crop.cwidth<=w&&cy+crop.cheight<=h){x=cx;y=cy;w=crop.cwidth;h=crop.cheight;}}
 #ifdef SSS_LIGHT
-        rawOwner.reset(); // LibRaw bitmap owns its memory independently.
-        std::vector<uint8_t>().swap(input);
+        if(direct){
+            timings["raw_bitmap_float_ms"]=ms(tick);
+            return {std::move(bitmap),w,h,x,y,std::move(input),std::move(rawOwner)};
+        }
 #endif
         timings["raw_bitmap_float_ms"]=ms(tick);
         return {std::move(bitmap),w,h,x,y};
@@ -235,30 +271,30 @@ static PLImage *style(const PLImage *src,json p,int stage){
 #ifdef SSS_LIGHT
 // For the production identity baseline, fuse the two transfer round-trips
 // with creative light and OKLab. Keep the near-black gate and clipping.
-static bool canFuse(const json& p){
+static bool canFuse(const json& p,bool gpu){
     auto d=dict(p,"detail_options"),h=dict(p,"hue_adjustments"),l=dict(p,"live_light"),s=dict(p,"slider_approximation");
-    if(num(d,"sharpen")!=0||num(d,"smooth")!=0||any(arr(h.value("saturation",json::array())))||any(arr(h.value("luminance",json::array())))||any(arr(h.value("shift",json::array()))))return false;
+    if((!gpu&&(num(d,"sharpen")!=0||num(d,"smooth")!=0))||any(arr(h.value("saturation",json::array())))||any(arr(h.value("luminance",json::array())))||any(arr(h.value("shift",json::array()))))return false;
     for(auto k:{"exposure","warmth","tint","shadows","highlights","contrast"})if(!std::isfinite(num(l,k))||fabs(num(l,k))>3)return false;
     return num(l,"contrast")>-.95&&std::isfinite(num(s,"saturation_response"))&&std::isfinite(num(s,"vibrance_response"));
 }
-static void fusedStyle(PLImage* image,const json& p,CudaFrame *gpu){
+static LightStyle makeStyle(const json& p,std::vector<float>& map){
     auto l=dict(p,"live_light"),s=dict(p,"slider_approximation");
     LightStyle style{};
-    style.ev=exp2(num(l,"exposure"));
-    style.wr=exp2(num(l,"warmth")*.45);
-    style.wg=exp2(-num(l,"tint")*.35);
-    style.wb=exp2(-num(l,"warmth")*.45);
-    style.shadow=num(l,"shadows");style.highlight=num(l,"highlights");
-    style.contrast=1+num(l,"contrast");
-    style.sat=num(s,"saturation_response")*.16;style.vib=num(s,"vibrance_response")*.26;
-    style.hi=std::max(1.f,lum({style.ev*style.wr,style.ev*style.wg,style.ev*style.wb}));
-    style.scale=style.toneSize/(style.hi-style.lo);
-    std::vector<float> map(style.toneSize+1);
-    for(int i=0;i<=style.toneSize;i++)map[i]=style.ratio(style.lo+(style.hi-style.lo)*i/style.toneSize);
+    style.params.ev=exp2(num(l,"exposure"));
+    style.params.wr=exp2(num(l,"warmth")*.45);
+    style.params.wg=exp2(-num(l,"tint")*.35);
+    style.params.wb=exp2(-num(l,"warmth")*.45);
+    style.params.shadow=num(l,"shadows");style.params.highlight=num(l,"highlights");
+    style.params.contrast=1+num(l,"contrast");
+    style.params.sat=num(s,"saturation_response")*.16;style.params.vib=num(s,"vibrance_response")*.26;
+    style.params.hi=std::max(1.f,lum({style.params.ev*style.params.wr,style.params.ev*style.params.wg,style.params.ev*style.params.wb}));
+    style.params.scale=style.toneSize/(style.params.hi-style.lo);
+    map.resize(style.toneSize+1);
+    for(int i=0;i<=style.toneSize;i++)map[i]=style.ratio(style.lo+(style.params.hi-style.lo)*i/style.toneSize);
     style.tone=map.data();style.gamma=transferTables().gamma.data();
-#ifdef SSS_CUDA
-    if(gpu){gpu->render(style,image->pixels.data(),image->pixels.size());return;}
-#endif
+    return style;
+}
+static void fusedStyle(PLImage* image,const LightStyle& style){
     rows(image->h,[&](int y){for(int x=0;x<image->w;x++){
         auto& pixel=image->pixels[size_t(y)*image->w+x];
         pixel=style.apply(pixel);
@@ -267,14 +303,20 @@ static void fusedStyle(PLImage* image,const json& p,CudaFrame *gpu){
 #endif
 struct JPEGError{jpeg_error_mgr mgr;jmp_buf jump;char message[JMSG_LENGTH_MAX];};
 static void jpegErr(j_common_ptr c){auto e=(JPEGError*)c->err;(*c->err->format_message)(c,e->message);longjmp(e->jump,1);}
-static std::vector<uint8_t> jpeg(const PLImage *p,const json& ex,const void *icc,size_t iccN,const void *metadata,size_t metadataN){
-    jpeg_compress_struct c{};JPEGError err{};c.err=jpeg_std_error(&err.mgr);err.mgr.error_exit=jpegErr;unsigned char *buffer=nullptr;unsigned long n=0;std::vector<uint8_t> row(p->w*3);
+static std::vector<uint8_t> jpeg(int w,int h,const RGB *pixels,uint8_t *packed,const json& ex,const void *icc,size_t iccN,const void *metadata,size_t metadataN){
+    jpeg_compress_struct c{};JPEGError err{};c.err=jpeg_std_error(&err.mgr);err.mgr.error_exit=jpegErr;unsigned char *buffer=nullptr;unsigned long n=0;std::vector<uint8_t> row(w*3);
     if(setjmp(err.jump)){jpeg_destroy_compress(&c);free(buffer);throw std::runtime_error(err.message);}
-    jpeg_create_compress(&c);jpeg_mem_dest(&c,&buffer,&n);c.image_width=p->w;c.image_height=p->h;c.input_components=3;c.in_color_space=JCS_RGB;jpeg_set_defaults(&c);int subs=num(ex,"jpeg_subsampling",2);c.comp_info[0].h_samp_factor=subs?2:1;c.comp_info[0].v_samp_factor=subs==2?2:1;c.comp_info[1].h_samp_factor=c.comp_info[1].v_samp_factor=c.comp_info[2].h_samp_factor=c.comp_info[2].v_samp_factor=1;
+    jpeg_create_compress(&c);jpeg_mem_dest(&c,&buffer,&n);c.image_width=w;c.image_height=h;c.input_components=3;c.in_color_space=JCS_RGB;jpeg_set_defaults(&c);int subs=num(ex,"jpeg_subsampling",2);c.comp_info[0].h_samp_factor=subs?2:1;c.comp_info[0].v_samp_factor=subs==2?2:1;c.comp_info[1].h_samp_factor=c.comp_info[1].v_samp_factor=c.comp_info[2].h_samp_factor=c.comp_info[2].v_samp_factor=1;
     jpeg_set_quality(&c,num(ex,"jpeg_quality",40),TRUE);c.optimize_coding=num(ex,"jpeg_optimize",1);if(num(ex,"jpeg_progressive"))jpeg_simple_progression(&c);jpeg_start_compress(&c,TRUE);
     if(icc&&iccN)jpeg_write_icc_profile(&c,(const JOCTET*)icc,(unsigned int)iccN);
     if(metadata&&metadataN&&metadataN<65534)jpeg_write_marker(&c,JPEG_APP0+1,(const JOCTET*)metadata,(unsigned int)metadataN);
-    while(c.next_scanline<c.image_height){auto src=p->pixels.data()+size_t(c.next_scanline)*p->w;for(int x=0;x<p->w;x++){row[x*3]=lrintf(clip(src[x].r)*255);row[x*3+1]=lrintf(clip(src[x].g)*255);row[x*3+2]=lrintf(clip(src[x].b)*255);}JSAMPROW ptr=row.data();jpeg_write_scanlines(&c,&ptr,1);}
+    while(c.next_scanline<c.image_height){
+        if(packed){
+            JSAMPROW scan=packed+size_t(c.next_scanline)*w*3;
+            jpeg_write_scanlines(&c,&scan,1);
+            continue;
+        }
+        auto src=pixels+size_t(c.next_scanline)*w;for(int x=0;x<w;x++){row[x*3]=lrintf(clip(src[x].r)*255);row[x*3+1]=lrintf(clip(src[x].g)*255);row[x*3+2]=lrintf(clip(src[x].b)*255);}JSAMPROW ptr=row.data();jpeg_write_scanlines(&c,&ptr,1);}
     jpeg_finish_compress(&c);std::vector<uint8_t> out(buffer,buffer+n);jpeg_destroy_compress(&c);free(buffer);return out;
 }
 #ifndef SSS_LIGHT
@@ -403,8 +445,11 @@ static json exportOne(const fs::path& source,const fs::path& out,const json& pre
     double scale=std::min({1.,double(bw)/bitmap.w,double(bh)/bitmap.h});
     int w=even(bitmap.w*scale,std::min(bitmap.w,bw)),h=even(bitmap.h*scale,std::min(bitmap.h,bh));
     std::unique_ptr<PLImage> raw,styled;
+    std::shared_ptr<uint8_t> packed;
+    std::vector<uint8_t> base;
+    auto icc=srgbProfile();
 #ifdef SSS_LIGHT
-    // Only the neutral baseline can use the fused CPU or CUDA path.
+    // Only the neutral baseline can use the fused path.
     bool neutral=effective["tone_in"]==effective["tone_out"]&&!effective.contains("tone_bezier")&&arr(dict(effective,"chroma_refinement").value("hue_gains",json::array())).empty();
     auto knots=curveArray(effective["tone_in"]);
     neutral=neutral&&knots.size()>=2&&knots.front()==0&&knots.back()==1&&std::adjacent_find(knots.begin(),knots.end(),[](double a,double b){return !std::isfinite(a)||!std::isfinite(b)||a>=b;})==knots.end();
@@ -414,17 +459,21 @@ static json exportOne(const fs::path& source,const fs::path& out,const json& pre
     neutral=neutral&&!std::getenv("SSS_LIGHT_REFERENCE_BASELINE")&&std::isfinite(num(effective,"tone_strength",1))&&std::isfinite(num(effective,"color_strength",1))&&num(effective,"residual_limit",.18)>=0;
     // The creative meter replaces exposure with an EV bounded to ±2.
     if(!autoExposure.empty())effective["live_light"]["exposure"]=0;
-    bool fused=neutral&&fusedKernel&&canFuse(effective);
-    std::string selectedKernel="exact",engine="sss-light-cpu",fallback=cudaUnavailable;
-    if(backend=="cuda"&&!fused)throw std::runtime_error("CUDA requires a fused-compatible preset");
+    bool fused=neutral&&fusedKernel&&canFuse(effective,true);
+    bool direct=bool(bitmap.owner);
+    std::string encoder="libjpeg-turbo",jpegReason;
+    if(jpegEncoder=="nvjpeg"&&(!fused||num(ex,"jpeg_progressive")))
+        throw std::runtime_error("nvJPEG requires a fused preset and baseline JPEG");
+    std::string selectedKernel="exact",engine="sss-light-cpu",fallback=gpuUnavailable;
+    if(requireGpu()&&!fused)throw std::runtime_error(gpuName+" requires a fused-compatible preset");
     if(!stages.failure.empty())fallback=stages.failure;
 #endif
-    auto process=[&](CudaFrame *gpu){
+    auto process=[&](GpuFrame *gpu){
         std::unique_ptr<PLImage> full;
         if(!gpu){
             auto convert=Clock::now();
             full=bitmap.linear();
-            bitmap.buffer.reset();
+            bitmap.release();
             timings["raw_bitmap_float_ms"]=timings["raw_bitmap_float_ms"].get<long>()+ms(convert);
         }
         if(!autoExposure.empty()){
@@ -436,11 +485,13 @@ static json exportOne(const fs::path& source,const fs::path& out,const json& pre
             metering={{"raw_ev",num(rawOptions,"raw_ev")},{"raw_auto_brightness",bool(num(rawOptions,"auto_bright"))},{"creative_ev",creativeMeter["ev"]},{"creative_median",creativeMeter["median"]},{"creative_peak",creativeMeter["peak"]},{"meter_ms",ms(meterStart)},{"raw_developments",1},{"target",target},{"highlightCeiling",ceiling}};
         }
         auto tick=Clock::now();
-#ifdef SSS_CUDA
+#ifdef SSS_GPU
         if(gpu){
             gpu->prepare(w,h);
-            raw=std::make_unique<PLImage>(w,h);
-            if(!fused)gpu->download(raw->pixels.data(),raw->pixels.size());
+            if(!fused){
+                raw=std::make_unique<PLImage>(w,h);
+                gpu->download(raw->pixels.data(),raw->pixels.size());
+            }
         }else
 #endif
         {
@@ -449,43 +500,80 @@ static json exportOne(const fs::path& source,const fs::path& out,const json& pre
         }
         timings["resize_ms"]=ms(tick);tick=Clock::now();
 #ifdef SSS_LIGHT
-        if(fused){
-            timings["baseline_ms"]=0;fusedStyle(raw.get(),effective,gpu);styled=std::move(raw);timings["creative_ms"]=ms(tick);selectedKernel="fused";
+        if(fused && (gpu||canFuse(effective,false))){
+            std::vector<float> map;
+            auto adjustments=makeStyle(effective,map);
+            timings["baseline_ms"]=0;
+#ifdef SSS_GPU
+            if(gpu){
+                auto d=dict(effective,"detail_options");
+                gpu->render(adjustments,num(d,"sharpen")-num(d,"smooth"));
+                timings["creative_ms"]=ms(tick);
+                tick=Clock::now();
+#ifdef SSS_NVJPEG
+                if(jpegEncoder!="cpu"&&!num(ex,"jpeg_progressive")){
+                    try {
+                        auto bytes=gpu->encode(num(ex,"jpeg_quality",40),num(ex,"jpeg_subsampling",2),num(ex,"jpeg_optimize",1));
+                        // A single APP2 segment holds our compact sRGB ICC profile.
+                        if(bytes.size()<4||bytes[0]!=255||bytes[1]!=216||icc.size()>65519)
+                            throw GpuFailure("Invalid nvJPEG output or ICC size");
+                        uint16_t n=uint16_t(icc.size()+16);
+                        std::vector<uint8_t> marker={255,226,uint8_t(n>>8),uint8_t(n),'I','C','C','_','P','R','O','F','I','L','E',0,1,1};
+                        marker.insert(marker.end(),icc.begin(),icc.end());
+                        bytes.insert(bytes.begin()+2,marker.begin(),marker.end());
+                        base=std::move(bytes);
+                        encoder="nvjpeg";
+                        timings["jpeg_ms"]=ms(tick);
+                    }catch(const GpuFailure& e){
+                        if(jpegEncoder=="nvjpeg")throw;
+                        jpegReason=e.what();
+                    }
+                }else if(jpegEncoder=="auto")jpegReason="Progressive JPEG uses libjpeg-turbo";
+#endif
+                if(base.empty())packed=gpu->rgb8();
+            }else
+#endif
+            {
+                fusedStyle(raw.get(),adjustments);
+                styled=std::move(raw);
+                timings["creative_ms"]=ms(tick);
+            }
+            selectedKernel="fused";
         }
 #endif
     };
-#ifdef SSS_CUDA
-    if(!cudaDevice.empty()&&stages.failure.empty()){
+#ifdef SSS_GPU
+    if(!gpuDevice.empty()&&stages.failure.empty()){
         // One resident frame per process. RAW development and JPEG encoding
         // can overlap this section on other --jobs workers.
         auto waitStart=Clock::now();
         std::lock_guard<std::mutex> lock(deviceLock);
-        timings["cuda_wait_ms"]=ms(waitStart);
+        timings[gpuName+"_wait_ms"]=ms(waitStart);
         try {
             auto upload=Clock::now();
-            CudaFrame frame(bitmap.pixels(),bitmap.w,bitmap.h,bitmap.buffer->width);
-            timings["cuda_upload_ms"]=ms(upload);
+            GpuFrame frame(bitmap.pixels(),bitmap.w,bitmap.h,bitmap.stride(),bitmap.curve());
+            timings[gpuName+"_upload_ms"]=ms(upload);
             process(&frame);
-            engine=fused?"sss-light-cuda":"sss-light-hybrid";
+            engine=fused?"sss-light-"+gpuName:"sss-light-hybrid";
             if(!fused)fallback="Exact style runs on CPU";
             stages.completed.push_back("rgb16_to_float");
-            bitmap.buffer.reset();
-        }catch(const CudaFailure& e){
-            if(backend=="cuda")throw;
+            bitmap.release();
+        }catch(const GpuFailure& e){
+            if(requireGpu()||jpegEncoder=="nvjpeg")throw;
             raw.reset();
             fallback=e.what();
         }
     }
 #endif
-    // CPU path, including retry from untouched developed pixels on CUDA failure.
-    if(!styled&&!raw){
+    // CPU path, including retry from untouched developed pixels on GPU failure.
+    if(!styled&&!raw&&!packed&&base.empty()){
         process(nullptr);
 #ifdef SSS_LIGHT
         if(!stages.completed.empty())engine="sss-light-hybrid";
 #endif
     }
     // Release the GPU lock before an exact CPU style pass.
-    if(!styled){
+    if(!styled&&!packed&&base.empty()){
         std::unique_ptr<PLImage> tone;
         auto tick=Clock::now();
 #ifdef SSS_LIGHT
@@ -501,9 +589,18 @@ static json exportOne(const fs::path& source,const fs::path& out,const json& pre
 #endif
         styled.reset(style(tone.get(),effective,1));timings["creative_ms"]=ms(tick);
     }
-    auto development=ms(start);
+#ifdef SSS_LIGHT
+    if(jpegEncoder=="nvjpeg" && base.empty())throw std::runtime_error("nvJPEG unavailable after GPU fallback");
+#endif
+    auto development=ms(start)-(base.empty()?0:timings["jpeg_ms"].get<long>());
     fs::path folder=out/source.stem();if(!fs::create_directory(folder))throw std::runtime_error("Output stem already exists");
-    auto tick=Clock::now();auto icc=srgbProfile();auto base=jpeg(styled.get(),ex,icc.data(),icc.size(),nullptr,0);timings["jpeg_ms"]=ms(tick);tick=Clock::now();
+    auto tick=Clock::now();
+    if(base.empty()){
+        base=jpeg(w,h,styled?styled->pixels.data():nullptr,packed.get(),ex,icc.data(),icc.size(),nullptr,0);
+        packed.reset();
+        timings["jpeg_ms"]=ms(tick);
+        tick=Clock::now();
+    }
     fs::path scratch=folder/".base.jpg";writeBytes(scratch,base);metadata(source,scratch);
     timings["metadata_ms"]=ms(tick);
     if(fs::file_size(source)!=bytes||fs::last_write_time(source)!=modified)throw std::runtime_error("Source changed during export");
@@ -520,8 +617,15 @@ static json exportOne(const fs::path& source,const fs::path& out,const json& pre
     receipt["stage_ms"]=timings;
 #ifdef SSS_LIGHT
     receipt["engine"]=engine;
-    receipt["cuda_raw_stages"]=stages.completed;
-    if(engine!="sss-light-cpu")receipt["cuda_device"]=cudaDevice;
+    receipt["gpu_raw_stages"]=stages.completed;
+    receipt["raw_direct"]=direct;
+    receipt["jpeg_encoder"]=encoder;
+    if(!jpegReason.empty())receipt["jpeg_reason"]=jpegReason;
+    if(engine!="sss-light-cpu")receipt["gpu_device"]=gpuDevice;
+    if(gpuName!="metal"){
+        receipt["cuda_raw_stages"]=stages.completed;
+        if(engine!="sss-light-cpu")receipt["cuda_device"]=gpuDevice;
+    }
     if(!fallback.empty())receipt["cpu_reason"]=fallback;
     receipt["kernel"]=selectedKernel;receipt["metadata_mode"]=persistentMetadata?"persistent":"per-file";receipt["input_buffer"]=bufferRaw&&bytes>0&&bytes<=256ull*1024*1024;
 #endif
@@ -530,7 +634,7 @@ static json exportOne(const fs::path& source,const fs::path& out,const json& pre
     if(!metering.is_null())report["auto_exposure"]=metering;
     report["stage_ms"]=timings;
 #ifdef SSS_LIGHT
-    for(auto key:{"engine","cuda_device","cuda_raw_stages","cpu_reason","kernel","metadata_mode","input_buffer"})
+    for(auto key:{"engine","gpu_device","gpu_raw_stages","raw_direct","jpeg_encoder","jpeg_reason","cuda_device","cuda_raw_stages","cpu_reason","kernel","metadata_mode","input_buffer"})
         if(receipt.contains(key))report[key]=receipt[key];
 #endif
     return report;
@@ -542,16 +646,22 @@ int main(int argc,char** argv){
             std::string a=argv[i];
             if(a=="--help"){
 #ifdef SSS_LIGHT
-                std::cout<<"Usage: sss-light-cli [--preset JSON] --source RAW [RAW ...] --out NEW_DIRECTORY [--threads 1-16] [--jobs 1-12] [--continue-on-error]\nLinux pilot / macOS: CR2/CR3/DNG, SDR JPEG only, identity crop. [--backend auto (default)|cpu|cuda] [--kernel exact|fused (default)] [--metadata-process persistent (default)|per-file] [--input-buffer (default)|--input-file]\n";
+                std::cout<<"Usage: sss-light-cli [--preset JSON] --source RAW [RAW ...] --out NEW_DIRECTORY [--threads 1-16] [--jobs 1-12] [--continue-on-error]\nLinux pilot / macOS: CR2/CR3/DNG, SDR JPEG only, identity crop. [--backend auto (default)|cpu|cuda|metal] [--jpeg-encoder auto (default)|cpu|nvjpeg] [--kernel exact|fused (default)] [--metadata-process persistent (default)|per-file] [--input-buffer (default)|--input-file]\n";
 #else
                 std::cout<<"Usage: sss-cli [--preset JSON] --source RAW [RAW ...] --out NEW_DIRECTORY [--threads 1-16] [--jobs 1-12] [--continue-on-error]\nLinux pilot: CR2/CR3, JPEG SDR/Ultra HDR, identity crop only.\n";
 #endif
                 return 0;}
 #ifdef SSS_LIGHT
+            if(a=="--jpeg-encoder"){
+                if(++i==argc)throw std::runtime_error("Missing JPEG encoder");
+                jpegEncoder=argv[i];
+                if(jpegEncoder!="auto"&&jpegEncoder!="cpu"&&jpegEncoder!="nvjpeg")throw std::runtime_error("Invalid JPEG encoder");
+                continue;
+            }
             if(a=="--backend"){
                 if(++i==argc)throw std::runtime_error("Missing backend");
                 backend=argv[i];
-                if(backend!="auto"&&backend!="cpu"&&backend!="cuda")throw std::runtime_error("Invalid backend");
+                if(backend!="auto"&&backend!="cpu"&&!requireGpu())throw std::runtime_error("Invalid backend");
                 continue;
             }
             if(a=="--input-buffer"||a=="--input-file"){bufferRaw=a=="--input-buffer";continue;}

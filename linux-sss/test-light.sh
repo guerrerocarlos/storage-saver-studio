@@ -11,7 +11,7 @@ if "$cli" --preset "$tmp/hdr.json" --source "$tmp/input.CR3" --out "$tmp/hdr" --
   echo "HDR unexpectedly accepted" >&2; exit 1
 fi
 grep -q 'only SDR JPEG' "$tmp/stderr"
-for option in "--kernel" "--metadata-process" "--backend"; do
+for option in "--kernel" "--metadata-process" "--backend" "--jpeg-encoder"; do
   if "$cli" "$option" invalid --preset "$tmp/hdr.json" --source "$tmp/input.CR3" --out "$tmp/options" --threads 1 >"$tmp/stdout" 2>"$tmp/stderr"; then
     echo "Invalid option unexpectedly accepted" >&2; exit 1
   fi

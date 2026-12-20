@@ -67,7 +67,7 @@ The [optional Linux desktop app](linux-desktop/README.md) remains available from
 
 SSS Light converts CR2, CR3 and DNG files to SDR JPEG in batches. It uses bounded in-memory RAW input, fused linear/OKLab processing for the neutral baseline, reusable ExifTool workers and per-stage timings. Build it with `./linux-sss/build-light.sh /path/to/sss-light-cli`. See the [LibRaw audit and benchmarks](docs/SSS_LIGHT.md). Pin and verify the Light build separately before using it in production.
 
-**NVIDIA acceleration on Linux and WSL.** The standard build includes CUDA when `nvcc` is on PATH. Light automatically uses an available GPU for supported RAW development, exposure sampling, resizing and tone and color adjustments. It keeps the selected demosaicing method and uses the CPU for remaining steps. Use `--backend cpu` for a reference run. See [CUDA setup, RAW stages and RTX 5070 benchmarks](docs/SSS_LIGHT.md#nvidia-cuda-on-linux-and-wsl). The native macOS editor uses [Metal](macos-photo-lab/native/NativeImage.mm).
+**GPU acceleration.** SSS Light automatically uses Metal on macOS or CUDA on Linux and WSL when built with `nvcc`. Both accelerate supported RAW development, exposure sampling, resizing, color, sharpening and smoothing. Eligible NVIDIA builds also encode baseline JPEGs with nvJPEG. Mac uses Metal to prepare pixels for libjpeg-turbo. Use `--backend cpu` for a reference run. See [GPU setup and measurements](docs/SSS_LIGHT.md#gpu-acceleration).
 
 ## RAW brightness and CLI metering
 
