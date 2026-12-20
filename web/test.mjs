@@ -260,6 +260,16 @@ try {
     sof > 0 && progressive.data[sof + 11] === 0x11,
     "Progressive 4:4:4 JPEG",
   );
+  for (const [label, width, height] of [
+    ["0.7K", 720, 480],
+    ["1K", 960, 640],
+  ]) {
+    await page.selectOption("#resolutionChoice", { label });
+    await idle();
+    assert.equal(await page.inputValue("#outWidth"), String(width));
+    assert.equal(await page.inputValue("#outHeight"), String(height));
+    assert.deepEqual(await dimensions((await download()).data), [width, height]);
+  }
   await page.selectOption("#resolutionChoice", "3840");
   await page.click('[data-family="avif"]');
   assert.equal(await page.inputValue("#quality"), "40");

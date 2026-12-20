@@ -380,6 +380,12 @@ import Darwin
         precondition(mapImage.width==256 && mapImage.height==8)
         precondition(String(decoding:mapData[4..<12],as:UTF8.self)=="ftypavif")
         let (w,h)=NativePipeline.fit(6000,4000,boxWidth:3840,boxHeight:3840);precondition(w==3840 && h==2560)
+        for (edge,short) in [(720,480),(960,640)] {
+            let options=["long_edge":edge]
+            precondition(NativePipeline.target(6000,4000,options:options)==(edge,short))
+            precondition(NativePipeline.target(4000,6000,options:options)==(short,edge))
+            precondition(NativePipeline.target(600,400,options:options)==(600,400))
+        }
         // Use an actual encoded JPEG, not a disguised RAW fixture. Check
         // color-managed decode, row orientation, preview, crop and publication.
         // Existing HDR sources must use their actual gain, not RAW scene synthesis.

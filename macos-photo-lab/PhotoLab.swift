@@ -3909,7 +3909,9 @@ struct ContentView: View {
                 let fields=m.resolutionChoice == -1 ? m.requestedDimensions:actual
                 HStack(spacing:5) {
                         Picker("Resolution",selection:Binding(get:{m.resolutionChoice},set:{m.setResolution($0)})) {
-                            Text("2K").tag(1920);Text("4K").tag(3840);Text("8K").tag(7680);Text("Native").tag(20000);Text("Custom").tag(-1)
+                            Text("0.7K").tag(720);Text("1K").tag(960)
+                            Text("2K").tag(1920);Text("4K").tag(3840);Text("8K").tag(7680)
+                            Text("Native").tag(20000);Text("Custom").tag(-1)
                         }.labelsHidden().frame(width:88).controlSize(.small).focusEffectDisabled().pointingCursor()
                         TextField("Width",value:Binding(get:{fields.0},set:{m.changeDimension($0,width:true)}),format:.number.grouping(.never))
                             .textFieldStyle(.roundedBorder).frame(width:54).monospacedDigit().help("Output fit-box width in pixels")

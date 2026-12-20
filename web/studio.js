@@ -810,7 +810,7 @@ function applyRecipe(data) {
   if (
     out &&
     Object.hasOwn(formats, out.type) &&
-    [0, 7680, 3840, 2560, 1920, 1440, 1080].includes(out.edge) &&
+    [0, 7680, 3840, 2560, 1920, 1440, 1080, 960, 720].includes(out.edge) &&
     Number.isInteger(out.quality) &&
     out.quality >= 1 &&
     out.quality <= 100
@@ -1307,6 +1307,8 @@ function panel() {
         [1920, "1920 px"],
         [1440, "1440 px"],
         [1080, "1080 px"],
+        [960, "1K · 960 px"],
+        [720, "0.7K · 720 px"],
         [0, "Original size"],
         ...(output.box ? [[-1, output.box.join(" × ")]] : []),
       ],
