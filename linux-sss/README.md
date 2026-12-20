@@ -36,6 +36,8 @@ Adaptive SDR RAW recipes can include `"auto_exposure":{"raw":false,"creative":tr
 
 ### SSS Light (SDR batch renderer)
 
+For NVIDIA acceleration on Linux or WSL, build with `./linux-sss/build-light.sh --cuda OUTPUT_BINARY`. The default `--backend auto` uses CUDA for compatible fused presets and falls back to CPU. Use `--backend cuda` to require GPU execution or `--backend cpu` for a CPU reference. See the [CUDA setup and comparison](../docs/SSS_LIGHT.md#nvidia-cuda-on-linux-and-wsl).
+
 Build the SDR-only target with `./linux-sss/build-light.sh OUTPUT_BINARY` on Linux or macOS; no libultrahdr dependency. Defaults: fused neutral-baseline creative kernel (exact fallback for unsupported profiles), persistent per-worker ExifTool, bounded input buffer up to 256 MiB. Select `--kernel exact`, `--metadata-process per-file` or `--input-file` for reference/fallback behavior. Light accepts CR2/CR3/DNG with the same LibRaw development path. The full CPU target retains HDR and its CR2/CR3-only input guard. Both print stage-level timings. See [LibRaw audit, dependencies, tests and measurements](../docs/SSS_LIGHT.md).
 
 New exports write full-filename sidecars in `.sss/`. Omit `--preset` to load the compiled pipeline recipe from each source folder’s `.sss/default.sss.json`; an explicit preset overrides it. GUI-created folder defaults contain the required `pipeline_preset`.

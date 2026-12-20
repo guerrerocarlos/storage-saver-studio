@@ -35,6 +35,12 @@
 #include <jpeglib.h>
 #include <lcms2.h>
 #include <nlohmann/json.hpp>
+#include "light_pixels.h"
+#ifdef SSS_CUDA
+#include "light_cuda.h"
+#else
+class CudaFrame;
+#endif
 #ifndef SSS_LIGHT
 #include "ultrahdr_api.h"
 #endif
@@ -42,7 +48,6 @@ using json=nlohmann::json;
 using Clock=std::chrono::steady_clock;
 static long ms(Clock::time_point t){return std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now()-t).count();}
 namespace fs=std::filesystem;
-struct RGB {float r,g,b;};
 struct PLImage {int w,h;std::vector<RGB> pixels;PLImage(int w,int h):w(w),h(h),pixels(size_t(w)*h){}};
 static double num(const json& d,const char*k,double def=0){if(!d.contains(k)||d[k].is_null())return def;return d[k].is_boolean()?double(d[k].get<bool>()):d[k].get<double>();}
 static json dict(const json& d,const char*k){return d.contains(k)&&d[k].is_object()?d[k]:json::object();}
@@ -53,8 +58,6 @@ template<class F> static void rows(int h,F f){
 }
 static void checkRaw(int r){if(r!=LIBRAW_SUCCESS)throw std::runtime_error(libraw_strerror(r));}
 static float clip(float v,float lo=0,float hi=1){return std::clamp(v,lo,hi);}
-static float lum(RGB v){return .2126f*v.r+.7152f*v.g+.0722f*v.b;}
-static RGB mul(RGB v,float f){return {v.r*f,v.g*f,v.b*f};}
 static float gammaExact(float x){x=clip(x);return x<=.0031308f?12.92f*x:1.055f*powf(x,1.f/2.4f)-.055f;}
 static float linearExact(float x){return x<=.04045f?x/12.92f:powf((x+.055f)/1.055f,2.4f);}
 #ifdef SSS_LIGHT
@@ -62,8 +65,20 @@ static float linearExact(float x){return x<=.04045f?x/12.92f:powf((x+.055f)/1.05
 // No change to default Light or production behavior.
 static const bool fastTransfer=std::getenv("SSS_LIGHT_FAST_TRANSFER")!=nullptr;
 static bool fusedKernel=true, persistentMetadata=true, bufferRaw=true;
+static std::string backend="auto",cudaDevice,cudaUnavailable;
+static void selectBackend(){
+    if(backend=="cpu")return;
+    if(!fusedKernel)cudaUnavailable="CUDA requires --kernel fused";
+#ifdef SSS_CUDA
+    else try {cudaDevice=CudaFrame::device();}
+    catch(const CudaFailure& e){cudaUnavailable=e.what();}
+#else
+    else cudaUnavailable="CUDA not built (use build-light.sh --cuda)";
+#endif
+    if(backend=="cuda"&&!cudaUnavailable.empty())throw std::runtime_error(cudaUnavailable);
+}
 struct TransferTables {
-    static constexpr int n=16384;
+    static constexpr int n=LightStyle::gammaSize;
     std::array<float,n+1> gamma,linear;
     TransferTables(){for(int i=0;i<=n;i++){float x=float(i)/n;gamma[i]=gammaExact(x);linear[i]=linearExact(x);}}
 };
@@ -88,7 +103,6 @@ static float linear(float x){
 }
 static RGB gam(RGB v){return {gamma(v.r),gamma(v.g),gamma(v.b)};}
 static RGB lin(RGB v){return {linear(v.r),linear(v.g),linear(v.b)};}
-static RGB labLinear(RGB v){float l=cbrtf(.4122214708f*v.r+.5363325363f*v.g+.0514459929f*v.b),m=cbrtf(.2119034982f*v.r+.6806995451f*v.g+.1073969566f*v.b),s=cbrtf(.0883024619f*v.r+.2817188376f*v.g+.6299787005f*v.b);return {.2104542553f*l+.7936177850f*m-.0040720468f*s,1.9779984951f*l-2.4285922050f*m+.4505937099f*s,.0259040371f*l+.7827717662f*m-.8086757660f*s};}
 static RGB lab(RGB v){return labLinear(lin(v));}
 static RGB unlab(RGB v){float l=v.r+.3963377774f*v.g+.2158037573f*v.b,m=v.r-.1055613458f*v.g-.0638541728f*v.b,s=v.r-.0894841775f*v.g-1.2914855480f*v.b;l=l*l*l;m=m*m*m;s=s*s*s;return gam({4.0767416621f*l-3.3077115913f*m+.2309699292f*s,-1.2684380046f*l+2.6097574011f*m-.3413193965f*s,-.0041960863f*l-.7034186147f*m+1.7076147010f*s});}
 static float interp(const std::vector<double>& a,const std::vector<double>& b,double x){if(x<=a.front())return b.front();if(x>=a.back())return b.back();auto it=std::upper_bound(a.begin(),a.end(),x);size_t i=it-a.begin()-1;return b[i]+(b[i+1]-b[i])*(x-a[i])/(a[i+1]-a[i]);}
@@ -97,8 +111,7 @@ static std::vector<double> curveArray(const json& v){return v.is_array()?v.get<s
 static bool any(const std::vector<float>& v){return std::any_of(v.begin(),v.end(),[](float x){return x!=0;});}
 static int even(double n,int cap){return std::max(2,std::min(int(2*nearbyint(n/2)),cap/2*2));}
 // Separable Lanczos-3 with antialiasing for downsampling.
-struct Weight{int index;float w;};
-static std::vector<std::vector<Weight>> weights(int a,int b){
+std::vector<std::vector<Weight>> weights(int a,int b){
     std::vector<std::vector<Weight>> map(b);double scale=double(a)/b,filter=std::max(1.,scale);
     auto sinc=[](double x){return fabs(x)<1e-9?1.:sin(M_PI*x)/(M_PI*x);};
     for(int j=0;j<b;j++){double center=(j+.5)*scale-.5,sum=0;for(int i=std::max(0,int(ceil(center-3*filter)));i<=std::min(a-1,int(floor(center+3*filter)));i++){double x=(i-center)/filter,v=sinc(x)*sinc(x/3);map[j].push_back({i,float(v)});sum+=v;}for(auto &w:map[j])w.w/=sum;}return map;
@@ -111,16 +124,26 @@ static PLImage *resizeImage(const PLImage *src,int w,int h){
 }
 // Match the Mac creative meter: fixed 768-edge sample, median linear
 // luminance and bright-channel P99; same absolute ±2 EV bound.
-static json meterExposure(const PLImage *full,double target,double ceiling){
+static json meterExposure(const PLImage *full,double target,double ceiling,CudaFrame *gpu){
     double scale=std::min({1.,768./full->w,768./full->h});
     auto evenSize=[](double n,int cap){return std::max(2,std::min(2*int(std::nearbyint(n/2)),cap/2*2));};
-    std::unique_ptr<PLImage> sample(resizeImage(full,evenSize(full->w*scale,std::min(full->w,768)),evenSize(full->h*scale,std::min(full->h,768))));
+    int w=evenSize(full->w*scale,std::min(full->w,768)),h=evenSize(full->h*scale,std::min(full->h,768));
     std::vector<float> luma,bright;
-    int step=std::max(1,int(std::ceil(std::sqrt(double(sample->w)*sample->h/65536.))));
-    for(int y=step/2;y<sample->h;y+=step)for(int x=step/2;x<sample->w;x+=step){
-        auto rgb=sample->pixels[size_t(y)*sample->w+x];
-        if(!std::isfinite(rgb.r)||!std::isfinite(rgb.g)||!std::isfinite(rgb.b))continue;
-        luma.push_back(clip(lum(rgb)));bright.push_back(clip(std::max({rgb.r,rgb.g,rgb.b})));
+    int step=std::max(1,int(std::ceil(std::sqrt(double(w)*h/65536.))));
+#ifdef SSS_CUDA
+    if(gpu){
+        for(auto point:gpu->meter(w,h,step)){
+            luma.push_back(point.luma);bright.push_back(point.bright);
+        }
+    }else
+#endif
+    {
+        std::unique_ptr<PLImage> sample(resizeImage(full,w,h));
+        for(int y=step/2;y<h;y+=step)for(int x=step/2;x<w;x+=step){
+            auto rgb=sample->pixels[size_t(y)*w+x];
+            if(!std::isfinite(rgb.r)||!std::isfinite(rgb.g)||!std::isfinite(rgb.b))continue;
+            luma.push_back(clip(lum(rgb)));bright.push_back(clip(std::max({rgb.r,rgb.g,rgb.b})));
+        }
     }
     if(luma.empty())throw std::runtime_error("Empty exposure sample");
     auto percentile=[](std::vector<float>& v,double q){size_t i=std::min(v.size()-1,size_t(std::ceil(q*v.size()))-1);std::nth_element(v.begin(),v.begin()+i,v.end());return double(v[i]);};
@@ -185,32 +208,27 @@ static bool canFuse(const json& p){
     for(auto k:{"exposure","warmth","tint","shadows","highlights","contrast"})if(!std::isfinite(num(l,k))||fabs(num(l,k))>3)return false;
     return num(l,"contrast")>-.95&&std::isfinite(num(s,"saturation_response"))&&std::isfinite(num(s,"vibrance_response"));
 }
-static void fusedStyle(PLImage* image,const json& p){
+static void fusedStyle(PLImage* image,const json& p,CudaFrame *gpu){
     auto l=dict(p,"live_light"),s=dict(p,"slider_approximation");
-    float ev=exp2(num(l,"exposure")),wr=exp2(num(l,"warmth")*.45),wg=exp2(-num(l,"tint")*.35),wb=exp2(-num(l,"warmth")*.45);
-    float shadow=num(l,"shadows"),highlight=num(l,"highlights"),contrast=1+num(l,"contrast"),sat=num(s,"saturation_response")*.16,vib=num(s,"vibrance_response")*.26;
-    auto ratio=[&](float y){float x=clip(y),t=y*exp2f(shadow*powf(1-x,3)+highlight*x*x);t=.18f*powf(std::max(t/.18f,1e-7f),contrast);return y>1e-7f?t/y:0.f;};
-    // Luminance mapping depends only on current exposure-adjusted luminance.
-    // Use an exact low-luminance path where derivatives become steep.
-    constexpr int n=32768;constexpr float lo=.002f;
-    float hi=std::max(1.f,lum({ev*wr,ev*wg,ev*wb})),scale=n/(hi-lo);
-    std::vector<float> map(n+1);for(int i=0;i<=n;i++)map[i]=ratio(lo+(hi-lo)*i/n);
-    const auto& gt=transferTables().gamma;
-    auto encode=[&](float x){return sampleTransfer(gt,clip(x));};
+    LightStyle style{};
+    style.ev=exp2(num(l,"exposure"));
+    style.wr=exp2(num(l,"warmth")*.45);
+    style.wg=exp2(-num(l,"tint")*.35);
+    style.wb=exp2(-num(l,"warmth")*.45);
+    style.shadow=num(l,"shadows");style.highlight=num(l,"highlights");
+    style.contrast=1+num(l,"contrast");
+    style.sat=num(s,"saturation_response")*.16;style.vib=num(s,"vibrance_response")*.26;
+    style.hi=std::max(1.f,lum({style.ev*style.wr,style.ev*style.wg,style.ev*style.wb}));
+    style.scale=style.toneSize/(style.hi-style.lo);
+    std::vector<float> map(style.toneSize+1);
+    for(int i=0;i<=style.toneSize;i++)map[i]=style.ratio(style.lo+(style.hi-style.lo)*i/style.toneSize);
+    style.tone=map.data();style.gamma=transferTables().gamma.data();
+#ifdef SSS_CUDA
+    if(gpu){gpu->render(style,image->pixels.data(),image->pixels.size());return;}
+#endif
     rows(image->h,[&](int y){for(int x=0;x<image->w;x++){
-        auto& v=image->pixels[size_t(y)*image->w+x];auto a=lum(v)>1e-7f?mul(v,ev):RGB{};
-        a={a.r*wr,a.g*wg,a.b*wb};float y0=lum(a),gain;
-        if(y0<lo||y0>=hi)gain=ratio(y0);
-        else{float u=(y0-lo)*scale;int i=std::min(n-1,int(u));gain=map[i]+(u-i)*(map[i+1]-map[i]);}
-        RGB b={clip(a.r*gain),clip(a.g*gain),clip(a.b*gain)};
-        if(sat||vib){
-            auto z=labLinear(b);float c=sqrtf(z.g*z.g+z.b*z.b),factor=1+clip(c/.018f)*(sat+vib*clip(1-c/.20f));
-            z.g*=factor;z.b*=factor;
-            float q=z.r+.3963377774f*z.g+.2158037573f*z.b,m=z.r-.1055613458f*z.g-.0638541728f*z.b,t=z.r-.0894841775f*z.g-1.2914855480f*z.b;
-            q=q*q*q;m=m*m*m;t=t*t*t;
-            b={4.0767416621f*q-3.3077115913f*m+.2309699292f*t,-1.2684380046f*q+2.6097574011f*m-.3413193965f*t,-.0041960863f*q-.7034186147f*m+1.7076147010f*t};
-        }
-        v={encode(b.r),encode(b.g),encode(b.b)};
+        auto& pixel=image->pixels[size_t(y)*image->w+x];
+        pixel=style.apply(pixel);
     }});
 }
 #endif
@@ -348,23 +366,11 @@ static json exportOne(const fs::path& source,const fs::path& out,const json& pre
 #endif
     auto rawOptions=dict(preset,"raw_options"),autoExposure=dict(preset,"auto_exposure");
     std::unique_ptr<PLImage> full(develop(source.c_str(),rawOptions,timings));
-    if(!autoExposure.empty()){
-        double target=num(autoExposure,"target",.0325),ceiling=num(autoExposure,"highlightCeiling",1.2);
-        if(!std::isfinite(target)||!std::isfinite(ceiling)||target<.005||target>.25||ceiling<.8||ceiling>1.5||autoExposure.value("raw",true)||!autoExposure.value("creative",false))throw std::runtime_error("Invalid creative auto exposure recipe");
-        auto meterStart=Clock::now();
-        auto creativeMeter=meterExposure(full.get(),target,ceiling);
-        effective["live_light"]["exposure"]=creativeMeter["ev"];
-        metering={{"raw_ev",num(rawOptions,"raw_ev")},{"raw_auto_brightness",bool(num(rawOptions,"auto_bright"))},{"creative_ev",creativeMeter["ev"]},{"creative_median",creativeMeter["median"]},{"creative_peak",creativeMeter["peak"]},{"meter_ms",ms(meterStart)},{"raw_developments",1},{"target",target},{"highlightCeiling",ceiling}};
-    }
     double scale=std::min({1.,double(bw)/full->w,double(bh)/full->h});
     int w=even(full->w*scale,std::min(full->w,bw)),h=even(full->h*scale,std::min(full->h,bh));
-    auto tick=Clock::now();std::unique_ptr<PLImage> raw(resizeImage(full.get(),w,h));full.reset();timings["resize_ms"]=ms(tick);tick=Clock::now();
-    std::unique_ptr<PLImage> tone,styled;
-    std::string selectedKernel="exact";
+    std::unique_ptr<PLImage> raw,styled;
 #ifdef SSS_LIGHT
-    // Identity curves and zero color matrix are common in production. Retain
-    // the exact gamma conversion and near-black guard, but skip interpolation
-    // and all zero coefficient multiplications.
+    // Only the neutral baseline can use the fused CPU or CUDA path.
     bool neutral=effective["tone_in"]==effective["tone_out"]&&!effective.contains("tone_bezier")&&arr(dict(effective,"chroma_refinement").value("hue_gains",json::array())).empty();
     auto knots=curveArray(effective["tone_in"]);
     neutral=neutral&&knots.size()>=2&&knots.front()==0&&knots.back()==1&&std::adjacent_find(knots.begin(),knots.end(),[](double a,double b){return !std::isfinite(a)||!std::isfinite(b)||a>=b;})==knots.end();
@@ -372,25 +378,82 @@ static json exportOne(const fs::path& source,const fs::path& out,const json& pre
     neutral=neutral&&coefficients.is_array()&&coefficients.size()==13;
     for(auto& row:coefficients)neutral=neutral&&row.is_array()&&row.size()==3&&!any(arr(row));
     neutral=neutral&&!std::getenv("SSS_LIGHT_REFERENCE_BASELINE")&&std::isfinite(num(effective,"tone_strength",1))&&std::isfinite(num(effective,"color_strength",1))&&num(effective,"residual_limit",.18)>=0;
-    if(neutral&&fusedKernel&&canFuse(effective)){
-        timings["baseline_ms"]=0;fusedStyle(raw.get(),effective);styled=std::move(raw);timings["creative_ms"]=ms(tick);selectedKernel="fused";
-    }else if(neutral){
-        tone=std::make_unique<PLImage>(w,h);
-        rows(h,[&](int y){for(int x=0;x<w;x++){size_t i=size_t(y)*w+x;auto p=raw->pixels[i];tone->pixels[i]=gam(lum(p)>1e-7f?p:RGB{});}});
-    }else tone.reset(style(raw.get(),effective,0));
-#else
-    tone.reset(style(raw.get(),effective,0));
-#endif
-    if(!styled){
-        timings["baseline_ms"]=ms(tick);tick=Clock::now();
-#ifdef SSS_LIGHT
-        raw.reset();
-#endif
-        styled.reset(style(tone.get(),effective,1));tone.reset();timings["creative_ms"]=ms(tick);
+    // The creative meter replaces exposure with an EV bounded to ±2.
+    if(!autoExposure.empty())effective["live_light"]["exposure"]=0;
+    bool fused=neutral&&fusedKernel&&canFuse(effective);
+    std::string selectedKernel="exact",engine="sss-light-cpu",fallback=cudaUnavailable;
+    if(!cudaDevice.empty()&&!fused){
+        fallback="CUDA requires a fused-compatible preset";
+        if(backend=="cuda")throw std::runtime_error(fallback);
     }
+#endif
+    auto process=[&](CudaFrame *gpu){
+        if(!autoExposure.empty()){
+            double target=num(autoExposure,"target",.0325),ceiling=num(autoExposure,"highlightCeiling",1.2);
+            if(!std::isfinite(target)||!std::isfinite(ceiling)||target<.005||target>.25||ceiling<.8||ceiling>1.5||autoExposure.value("raw",true)||!autoExposure.value("creative",false))throw std::runtime_error("Invalid creative auto exposure recipe");
+            auto meterStart=Clock::now();
+            auto creativeMeter=meterExposure(full.get(),target,ceiling,gpu);
+            effective["live_light"]["exposure"]=creativeMeter["ev"];
+            metering={{"raw_ev",num(rawOptions,"raw_ev")},{"raw_auto_brightness",bool(num(rawOptions,"auto_bright"))},{"creative_ev",creativeMeter["ev"]},{"creative_median",creativeMeter["median"]},{"creative_peak",creativeMeter["peak"]},{"meter_ms",ms(meterStart)},{"raw_developments",1},{"target",target},{"highlightCeiling",ceiling}};
+        }
+        auto tick=Clock::now();
+        std::unique_ptr<PLImage> tone;
+#ifdef SSS_CUDA
+        if(gpu){
+            gpu->prepare(w,h);
+            raw=std::make_unique<PLImage>(w,h);
+        }else
+#endif
+        {
+            raw.reset(resizeImage(full.get(),w,h));
+            full.reset();
+        }
+        timings["resize_ms"]=ms(tick);tick=Clock::now();
+#ifdef SSS_LIGHT
+        if(fused){
+            timings["baseline_ms"]=0;fusedStyle(raw.get(),effective,gpu);styled=std::move(raw);timings["creative_ms"]=ms(tick);selectedKernel="fused";
+        }else if(neutral){
+            tone=std::make_unique<PLImage>(w,h);
+            rows(h,[&](int y){for(int x=0;x<w;x++){size_t i=size_t(y)*w+x;auto p=raw->pixels[i];tone->pixels[i]=gam(lum(p)>1e-7f?p:RGB{});}});
+        }else tone.reset(style(raw.get(),effective,0));
+#else
+        tone.reset(style(raw.get(),effective,0));
+#endif
+        if(!styled){
+            timings["baseline_ms"]=ms(tick);tick=Clock::now();
+#ifdef SSS_LIGHT
+            raw.reset();
+#endif
+            styled.reset(style(tone.get(),effective,1));tone.reset();timings["creative_ms"]=ms(tick);
+        }
+    };
+#ifdef SSS_CUDA
+    if(!cudaDevice.empty()&&fused){
+        // One resident frame per process. RAW development and JPEG encoding
+        // can overlap this section on other --jobs workers.
+        static std::mutex deviceLock;
+        auto waitStart=Clock::now();
+        std::lock_guard<std::mutex> lock(deviceLock);
+        timings["cuda_wait_ms"]=ms(waitStart);
+        try {
+            auto upload=Clock::now();
+            CudaFrame frame(full->pixels.data(),full->w,full->h);
+            timings["cuda_upload_ms"]=ms(upload);
+            process(&frame);
+            engine="sss-light-cuda";
+            full.reset();
+        }catch(const CudaFailure& e){
+            if(backend=="cuda")throw;
+            raw.reset();
+            fallback=e.what();
+        }
+    }
+#endif
+    // CPU path, including retry from untouched developed pixels on CUDA failure.
+    if(!styled)process(nullptr);
     auto development=ms(start);
     fs::path folder=out/source.stem();if(!fs::create_directory(folder))throw std::runtime_error("Output stem already exists");
-    tick=Clock::now();auto icc=srgbProfile();auto base=jpeg(styled.get(),ex,icc.data(),icc.size(),nullptr,0);timings["jpeg_ms"]=ms(tick);tick=Clock::now();
+    auto tick=Clock::now();auto icc=srgbProfile();auto base=jpeg(styled.get(),ex,icc.data(),icc.size(),nullptr,0);timings["jpeg_ms"]=ms(tick);tick=Clock::now();
     fs::path scratch=folder/".base.jpg";writeBytes(scratch,base);metadata(source,scratch);
     timings["metadata_ms"]=ms(tick);
     if(fs::file_size(source)!=bytes||fs::last_write_time(source)!=modified)throw std::runtime_error("Source changed during export");
@@ -406,6 +469,9 @@ static json exportOne(const fs::path& source,const fs::path& out,const json& pre
     if(!metering.is_null())receipt["auto_exposure"]=metering;
     receipt["stage_ms"]=timings;
 #ifdef SSS_LIGHT
+    receipt["engine"]=engine;
+    if(engine=="sss-light-cuda")receipt["cuda_device"]=cudaDevice;
+    if(!fallback.empty())receipt["cpu_reason"]=fallback;
     receipt["kernel"]=selectedKernel;receipt["metadata_mode"]=persistentMetadata?"persistent":"per-file";receipt["input_buffer"]=bufferRaw&&bytes>0&&bytes<=256ull*1024*1024;
 #endif
     writeJSON(side,{{"photo_lab_sidecar_version",1},{"source_file",source.filename().string()},{"source_path",source.string()},{"output_file",file.filename().string()},{"pipeline_preset",preset},{"export_result",receipt}});
@@ -413,7 +479,8 @@ static json exportOne(const fs::path& source,const fs::path& out,const json& pre
     if(!metering.is_null())report["auto_exposure"]=metering;
     report["stage_ms"]=timings;
 #ifdef SSS_LIGHT
-    report["engine"]="sss-light-cpu";report["kernel"]=selectedKernel;report["metadata_mode"]=persistentMetadata?"persistent":"per-file";report["input_buffer"]=bufferRaw&&bytes>0&&bytes<=256ull*1024*1024;
+    for(auto key:{"engine","cuda_device","cpu_reason","kernel","metadata_mode","input_buffer"})
+        if(receipt.contains(key))report[key]=receipt[key];
 #endif
     return report;
 }
@@ -424,12 +491,18 @@ int main(int argc,char** argv){
             std::string a=argv[i];
             if(a=="--help"){
 #ifdef SSS_LIGHT
-                std::cout<<"Usage: sss-light-cli [--preset JSON] --source RAW [RAW ...] --out NEW_DIRECTORY [--threads 1-16] [--jobs 1-12] [--continue-on-error]\nLinux pilot / macOS CPU: CR2/CR3/DNG, SDR JPEG only, identity crop. [--kernel exact|fused (default)] [--metadata-process persistent (default)|per-file] [--input-buffer (default)|--input-file]\n";
+                std::cout<<"Usage: sss-light-cli [--preset JSON] --source RAW [RAW ...] --out NEW_DIRECTORY [--threads 1-16] [--jobs 1-12] [--continue-on-error]\nLinux pilot / macOS: CR2/CR3/DNG, SDR JPEG only, identity crop. [--backend auto (default)|cpu|cuda] [--kernel exact|fused (default)] [--metadata-process persistent (default)|per-file] [--input-buffer (default)|--input-file]\n";
 #else
                 std::cout<<"Usage: sss-cli [--preset JSON] --source RAW [RAW ...] --out NEW_DIRECTORY [--threads 1-16] [--jobs 1-12] [--continue-on-error]\nLinux pilot: CR2/CR3, JPEG SDR/Ultra HDR, identity crop only.\n";
 #endif
                 return 0;}
 #ifdef SSS_LIGHT
+            if(a=="--backend"){
+                if(++i==argc)throw std::runtime_error("Missing backend");
+                backend=argv[i];
+                if(backend!="auto"&&backend!="cpu"&&backend!="cuda")throw std::runtime_error("Invalid backend");
+                continue;
+            }
             if(a=="--input-buffer"||a=="--input-file"){bufferRaw=a=="--input-buffer";continue;}
             if(a=="--kernel"||a=="--metadata-process"){
                 if(++i==argc)throw std::runtime_error("Missing argument");std::string value=argv[i];
@@ -468,6 +541,7 @@ int main(int argc,char** argv){
         if(available&&uint64_t(std::min(jobs,int(sources.size())))*perJob+2ull*1024*1024*1024>available)
             throw std::runtime_error("Requested concurrency exceeds available memory budget");
 #ifdef SSS_LIGHT
+        selectBackend();
         signal(SIGPIPE,SIG_IGN);
 #endif
         omp_set_dynamic(0);omp_set_num_threads(threads);
@@ -482,7 +556,15 @@ int main(int argc,char** argv){
             while(true){
                 size_t i=next.fetch_add(1);if(i>=sources.size())break;
                 try{results[i]=exportOne(fs::absolute(sources[i]),fs::absolute(out),presets[i]);}
-                catch(const std::exception& e){results[i]={{"source_file",sources[i].filename().string()},{"error",e.what()},{"engine","sss-linux-cpu"}};}
+                catch(const std::exception& e){
+                    results[i]={{"source_file",sources[i].filename().string()},{"error",e.what()}};
+#ifdef SSS_LIGHT
+                    results[i]["engine"]="sss-light";
+                    results[i]["requested_backend"]=backend;
+#else
+                    results[i]["engine"]="sss-linux-cpu";
+#endif
+                }
             }
         });
         for(auto& worker:pool)worker.join();

@@ -1,4 +1,4 @@
-# SSS Light: LibRaw audit and SDR-only CPU pilot
+# SSS Light SDR renderer for CPU and NVIDIA CUDA
 
 The production Mac and Beelink renderers call exactly the same high-level LibRaw C++ API. On Mac the rest of the pipeline uses native Swift/Objective-C++ and Metal; Beelink uses portable C++/OpenMP. The production adaptive Q80 recipe develops RAW only once (bilinear demosaicing after the owner's later approval; earlier tests used the default):
 
@@ -22,6 +22,40 @@ On Linux/WSL install C++17/OpenMP, LibRaw, libjpeg-turbo, LittleCMS, nlohmann/js
 ```
 
 CR2/CR3/DNG and SDR JPEG only, identity crop; no HDR, HEIC, JPEG input, arbitrary crop or rotation. Same output tree and sidecar format as CPU SSS. New directory required. Stage timings are recorded in stdout and sidecar: RAW open, unpack, processing, RGB16 bitmap + float conversion, resize, baseline, creative, JPEG, metadata; creative auto-exposure receipt separately records meter time. Times exclude independent coordinator verification, transport and publication. `SSS_LIGHT_REFERENCE_BASELINE=1` is a benchmark-only control restoring the original baseline loop.
+
+## NVIDIA CUDA on Linux and WSL
+
+Use the same dependencies as the CPU build, plus a working NVIDIA driver and a CUDA toolkit with `nvcc` on PATH. The build below was tested with CUDA 12.8 on Ubuntu 24.04 under WSL.
+
+```sh
+./linux-sss/build-light.sh --cuda ./sss-light-cli
+./linux-sss/test-light.sh ./sss-light-cli
+python3 linux-sss/test-light-backends.py ./sss-light-cli --cuda
+./sss-light-cli --backend auto --preset ADAPTIVE_SDR_PRESET.json --source PHOTO.CR3 --out NEW_DIRECTORY
+```
+
+The Python test generates two Bayer DNGs in a temporary folder. Its GPU comparison uses ImageMagick and requires an accessible CUDA device. Omit `--cuda` from the test for CPU and fallback checks only. To target the RTX 5070 directly with CUDA 12.8, prefix the build command with `SSS_CUDA_ARCH=sm_120`.
+
+| Backend | Behavior |
+| --- | --- |
+| `auto` (default) | Use the first visible CUDA device for supported presets. If the binary lacks CUDA, the driver or device is unavailable, or the preset needs the exact renderer, use the CPU. On a CUDA error, repeat metering and processing on the CPU from the same developed RAW. |
+| `cpu` | Run on CPU without probing CUDA. |
+| `cuda` | Require the CUDA path. Report an error for unavailable devices, unsupported presets or CUDA failures. |
+
+The GPU handles the two Lanczos passes for both the exposure sample and output image, samples luminance and brightest channel, and applies the fused tone and OKLab adjustments. The CPU selects the meter percentiles and EV, develops the RAW with LibRaw, encodes JPEG and writes metadata. The GPU receives the developed image once. Only one photo per process holds GPU buffers at a time, so `--jobs` can overlap CPU work without multiplying GPU memory use.
+
+CUDA supports the same identity tone curve and zero color matrix presets as Light’s fused path. Custom curves, hue adjustments, sharpening, smoothing and `--kernel exact` use the CPU in automatic mode. Choose a device with `CUDA_VISIBLE_DEVICES`. Each successful JSON report and sidecar receipt names the actual `engine` (`sss-light-cpu` or `sss-light-cuda`) and includes `cuda_device` or `cpu_reason` when applicable. GPU timings include queue wait and upload. The creative stage includes the final readback.
+
+### RTX 5070 comparison, 2026-12-20
+
+Four exports per run of the same synthetic 6000 × 4000 Bayer DNG on Beelink under WSL. The test used one job, four CPU threads, the test script’s adaptive recipe with bilinear demosaicing, a 3840 px long edge and JPEG Q80. Both paths used the same CUDA-enabled binary with `SSS_CUDA_ARCH=sm_120`. Run order was CPU, CUDA, CUDA, CPU. Wall time includes process startup, RAW development, JPEG encoding and metadata.
+
+| Backend | First batch | Second batch | Mean |
+| --- | ---: | ---: | ---: |
+| CPU | 19.91 s | 20.85 s | 20.38 s |
+| RTX 5070 | 13.51 s | 13.61 s | 13.56 s |
+
+CUDA reduced elapsed time by 33.5% on this chart. Both paths chose −0.70 EV, produced 3840 × 2560 sRGB JPEGs and retained camera make and model. The decoded JPEGs differed slightly (77.8 dB PSNR). This small test used a shared machine. Performance on real camera files, other presets and larger concurrent batches remains unmeasured.
 
 ## First Pro13 benchmark, 2026-12-10
 

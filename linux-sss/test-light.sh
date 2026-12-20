@@ -11,12 +11,17 @@ if "$cli" --preset "$tmp/hdr.json" --source "$tmp/input.CR3" --out "$tmp/hdr" --
   echo "HDR unexpectedly accepted" >&2; exit 1
 fi
 grep -q 'only SDR JPEG' "$tmp/stderr"
-for option in "--kernel" "--metadata-process"; do
+for option in "--kernel" "--metadata-process" "--backend"; do
   if "$cli" "$option" invalid --preset "$tmp/hdr.json" --source "$tmp/input.CR3" --out "$tmp/options" --threads 1 >"$tmp/stdout" 2>"$tmp/stderr"; then
     echo "Invalid option unexpectedly accepted" >&2; exit 1
   fi
   test ! -e "$tmp/options"
 done
+if "$cli" --backend cuda --kernel exact --preset "$tmp/hdr.json" --source "$tmp/input.CR3" --out "$tmp/conflict" --threads 1 >"$tmp/stdout" 2>"$tmp/stderr"; then
+  echo "CUDA unexpectedly accepted the CPU-only exact kernel" >&2; exit 1
+fi
+grep -q 'CUDA requires --kernel fused' "$tmp/stderr"
+test ! -e "$tmp/conflict"
 # A malformed DNG must reach LibRaw, not be rejected by the extension allowlist.
 printf '{"output_selection":"jpeg_sdr"}\n' > "$tmp/sdr.json"
 touch "$tmp/input.DNG"
