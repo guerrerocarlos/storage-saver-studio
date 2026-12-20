@@ -53,6 +53,7 @@ import AppKit
         }
         let remaining = try fm.contentsOfDirectory(atPath: folder.path)
         precondition(Set(remaining) == [name, "DSCF0001-2.RAF"])
+        try await verifyAFC(in: folder.appendingPathComponent("AFC"))
         try await deviceCopies(folder)
         try await selectedImports(folder)
         print("Camera import tests passed")
@@ -318,5 +319,107 @@ import AppKit
         print("A visible photo with no device thumbnail recovered from its local copy")
         print("Device removal, scoped cache cleanup, carousel reuse and retained originals verified")
         print("Preview caching, selective copying, cancellation, offline prompts and reconnect verified")
+    }
+}
+
+extension CameraImportTests {
+    private final class Phone: AFCFiles {
+        var content: [String: Data] = [:]
+        var partial = false, changed = false
+        var delay: TimeInterval = 0
+        var reads = 0
+        var lists = [String: Int]()
+
+        func list(_ path: String) throws -> [String] {
+            lists[path, default: 0] += 1
+            let prefix = path + "/"
+            return Array(Set(content.keys.filter { $0.hasPrefix(prefix) }.compactMap {
+                $0.dropFirst(prefix.count).split(separator: "/").first.map(String.init)
+            }))
+        }
+
+        func info(_ path: String) throws -> [String:String] {
+            if let file = content[path] {
+                return ["st_ifmt":"S_IFREG", "st_size":String(file.count), "st_mtime":changed ? String(reads) : "1"]
+            }
+            return content.keys.contains { $0.hasPrefix(path + "/") } ? ["st_ifmt":"S_IFDIR"] : [:]
+        }
+
+        func read(_ path: String, size: Int64, consume: (Data) throws -> Void) throws {
+            let data = content[path]!
+            reads += 1
+            try consume(data.prefix(1))
+            if delay > 0 { Thread.sleep(forTimeInterval: delay) }
+            if !partial { try consume(data.dropFirst()) }
+        }
+    }
+
+    static func verifyAFC(in folder: URL) async throws {
+        let identity = AFCIdentity(identifiers: ["00008030-ab12"], location: 0)
+        precondition(identity.match(["other", "00008030AB12"]) == "00008030AB12")
+        precondition(identity.match(["other"]) == nil)
+        precondition(identity.match(["00008030AB12", "00008030-ab12"]) == nil)
+        precondition(AFCIdentity(identifiers: [], location: 0).match(["other"]) == nil)
+        let original = Data([7,8,9]), ptp = Data([1,2,3])
+        let phone = Phone()
+        phone.content = [
+            "/DCIM/100APPLE/IMG_0001.HEIC": original,
+            "/DCIM/100APPLE/IMG_0002.JPG": original,
+            "/DCIM/101APPLE/IMG_0002.JPG": Data([4,5,6]),
+            "/PhotoData/Mutations/DCIM/100APPLE/IMG_0001/Adjustments/FullSizeRender.jpeg": original
+        ]
+        let session = CameraAFC { phone }
+        func verify(_ reader: CameraAFC, _ name: String, _ parent: String, direct: Bool) async throws {
+            let url = try await CameraImport.copy(name: name, bytes: 3, to: folder) { staging in
+                try await DeviceDownload.run(timeout: .seconds(2)) { finish in
+                    reader.download(name, parent: parent, size: 3, to: staging, fallback: { done in
+                        precondition(!direct, "Unexpected PTP download")
+                        let output = staging.appendingPathComponent(name)
+                        precondition(!FileManager.default.fileExists(atPath: output.path))
+                        do { try ptp.write(to: output); done(.success(name)) }
+                        catch { done(.failure(error)) }
+                        return nil
+                    }, complete: finish)
+                }
+            }
+            let result = try Data(contentsOf: url)
+            precondition(result == (direct ? original : ptp))
+        }
+        try await verify(session, "IMG_0001.HEIC", "100APPLE", direct: true)
+        precondition(phone.lists.isEmpty)
+        try await verify(session, "IMG_0001.HEIC", "202612__", direct: true)
+        try await verify(session, "IMG_E0001.JPG", "202612__", direct: true)
+        try await verify(session, "IMG_0002.JPG", "202612__", direct: false)
+        try await verify(session, "IMG_0001.HEIC", "101APPLE", direct: false)
+        precondition(phone.lists["/DCIM"] == 1 && phone.reads == 3)
+        phone.changed = true
+        try await verify(session, "IMG_0001.HEIC", "100APPLE", direct: false)
+        phone.changed = false
+        phone.partial = true
+        try await verify(session, "IMG_0001.HEIC", "100APPLE", direct: false)
+        let unavailable = CameraAFC { throw CocoaError(.fileReadNoPermission) }
+        try await verify(unavailable, "IMG_0001.HEIC", "100APPLE", direct: false)
+        phone.partial = false
+        phone.delay = 0.35
+        let slow = CameraAFC(timeout: .milliseconds(50)) { phone }
+        try await verify(slow, "IMG_0001.HEIC", "100APPLE", direct: false)
+        try await Task.sleep(for: .milliseconds(420))
+        let interrupted = CameraAFC { phone }
+        let cancel = Task {
+            try await CameraImport.copy(name: "IMG_0001.HEIC", bytes: 3, to: folder) { staging in
+                try await DeviceDownload.run(timeout: .seconds(2)) { finish in
+                    interrupted.download("IMG_0001.HEIC", parent: "100APPLE", size: 3, to: staging,
+                                         fallback: { _ in fatalError("Stop must not request PTP") }, complete: finish)
+                }
+            }
+        }
+        try await Task.sleep(for: .milliseconds(70))
+        cancel.cancel()
+        do { _ = try await cancel.value; fatalError("Cancelled AFC copy published") }
+        catch is CancellationError {}
+        try await Task.sleep(for: .milliseconds(420))
+        let saved = try FileManager.default.contentsOfDirectory(atPath: folder.path)
+        precondition(!saved.contains(where: { $0.hasPrefix(".") }))
+        print("AFC device matching, originals, virtual folders, edits, collisions, changes, short reads, timeout fallback and cancellation verified")
     }
 }

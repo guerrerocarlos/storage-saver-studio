@@ -16,4 +16,11 @@ fi
 clang++ -std=c++17 -O3 -fobjc-arc -mmacosx-version-min=15.0 \
   -I"$raw/include" -I"$jpeg/include" -I"$avif/include" -I"$root/.deps/libultrahdr" \
   -c "$native_dir/NativeImage.mm" -o "$build_dir/NativeImage.o"
+# Older source-only installs can still build with Image Capture. setup.sh
+# installs the headers and the release check requires the bundled library.
+afc_brew="${PHOTO_LAB_HOMEBREW_PREFIX:-$(brew --prefix)}"
+afc_flags=(-I "$afc_brew/opt/libimobiledevice/include" -I "$afc_brew/opt/libplist/include")
+if [[ -f "$afc_brew/opt/libimobiledevice/include/libimobiledevice/afc.h" && -f "$afc_brew/opt/libplist/include/plist/plist.h" ]]; then
+  afc_flags+=(-I "$native_dir/afc")
+fi
 native_flags=(-import-objc-header "$native_dir/NativeImage.h" "$build_dir/NativeImage.o" -L"$raw/lib" -L"$jpeg/lib" -L"$avif/lib" -L"$uhdr" -lraw -ljpeg -lavif -luhdr -lc++ -Xlinker -rpath -Xlinker "$uhdr")

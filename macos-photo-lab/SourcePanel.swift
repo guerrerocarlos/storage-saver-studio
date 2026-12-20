@@ -718,7 +718,13 @@ struct SourceBrowserView: View {
     @ViewBuilder private func header(_ title: String, count: Int, total: Int, folder: URL?, importing: Bool) -> some View {
         HStack(spacing: 12) {
             VStack(alignment: .leading, spacing: 3) {
-                Text(title).font(.headline).lineLimit(1).truncationMode(.middle)
+                HStack(spacing: 6) {
+                    Text(title).font(.headline).lineLimit(1).truncationMode(.middle)
+                    if importing, folder == nil, sync.camera != nil, let transport = browser.lastTransport {
+                        Text(transport).font(.caption).foregroundStyle(.secondary)
+                            .help("Last photo transfer used " + (transport == "AFC" ? "Apple File Conduit" : "Image Capture"))
+                    }
+                }
                 if importing && sync.scanning && folder == nil {
                     if total > 0 {
                         CameraScanNotice(stage: browser.scanStage ?? .preparing, camera: browser.active, compact: true)

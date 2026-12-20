@@ -71,6 +71,18 @@ end
 
 executables.each { |path| bundle.call(path, false) }
 
+# Studio loads AFC on demand so a camera can still use Image Capture if the
+# service or library is unavailable. Include its own dependency tree too.
+afc = File.join(homebrew_prefix, "opt/libimobiledevice/lib/libimobiledevice-1.0.dylib")
+if File.file?(afc)
+  name = File.basename(afc)
+  sources[name] = File.realpath(afc)
+  target = File.join(frameworks, name)
+  FileUtils.cp(afc, target)
+  File.chmod(0755, target)
+  bundle.call(target, true)
+end
+
 # Ship the notices from the exact Homebrew kegs used above, including
 # transitive codec libraries. libultrahdr is built from the pinned checkout.
 notices = File.join(app, "Contents", "Resources", "ThirdPartyNotices")

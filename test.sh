@@ -27,7 +27,7 @@ run export_session VirtualPhotoCopy.swift ExportSession.swift
 run exported_photo_import OriginalDates.swift EmbeddedRecipe.swift VirtualPhotoCopy.swift ExportedPhotoImport.swift SettingsWriter.swift PhotoSettings.swift CropGeometry.swift CurveMath.swift FilmstripSession.swift EditHistory.swift
 run comparison_shortcut ComparisonShortcut.swift
 run browser_review_link BrowserReviewLink.swift
-run camera_import DeviceCopy.swift CameraImport.swift CameraSync.swift SourceCatalog.swift PhotoSettings.swift CropGeometry.swift CurveMath.swift VirtualPhotoCopy.swift AuxiliaryImage.swift OriginalDates.swift EmbeddedRecipe.swift NativeWorker.swift "${native_flags[@]}"
+run camera_import CameraAFC.swift "${afc_flags[@]}" DeviceCopy.swift CameraImport.swift CameraSync.swift SourceCatalog.swift PhotoSettings.swift CropGeometry.swift CurveMath.swift VirtualPhotoCopy.swift AuxiliaryImage.swift OriginalDates.swift EmbeddedRecipe.swift NativeWorker.swift "${native_flags[@]}"
 run source_catalog SourceCatalog.swift PhotoSettings.swift CropGeometry.swift CurveMath.swift FilmstripSession.swift VirtualPhotoCopy.swift EditHistory.swift
 run ui_theme UITheme.swift
 run app_updater UITheme.swift ApplicationsShortcut.swift AppUpdater.swift

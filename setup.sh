@@ -6,7 +6,7 @@ if ! command -v brew >/dev/null; then
   exit 1
 fi
 xcode-select -p >/dev/null
-for package in cmake libraw jpeg-turbo libavif pkgconf; do
+for package in cmake libraw jpeg-turbo libavif libimobiledevice pkgconf; do
   if ! brew list --versions "$package" >/dev/null 2>&1; then brew install "$package"; fi
 done
 mkdir -p .deps

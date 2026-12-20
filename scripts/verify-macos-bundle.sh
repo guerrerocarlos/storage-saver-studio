@@ -7,6 +7,7 @@ gui="$macos/StorageSaverStudio"
 cli="$macos/storage-saver-studio-cli"
 [[ -x "$gui" && -x "$cli" ]] || { echo "Missing app executables" >&2; exit 1; }
 codesign --verify --deep --strict "$app"
+[[ -f "$frameworks/libimobiledevice-1.0.dylib" ]] || { echo "Missing AFC library" >&2; exit 1; }
 # Detect stale builds of libultrahdr that still pull in an HEVC stack.
 for library in "$frameworks"/*.dylib; do
     case "$(basename "$library")" in

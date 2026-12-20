@@ -14,7 +14,7 @@ The optional first build argument specifies a different app bundle path.
 The bundle contains its learned baseline and native library dependencies, and a multiresolution app icon generated from the original vintage slide-carousel projector artwork in `assets/AppIcon.png`. The build creates a compatible ICNS and, when supported by the installed Xcode tools, the modern macOS Icon Composer asset catalog.
 It is locally ad-hoc signed and does not need Luminar or Python. Run
 `./setup.sh` from the repository root first to install LibRaw, libjpeg-turbo,
-libavif and build pinned libultrahdr with HEIF disabled. The app runs entirely in Swift and C/C++,
+libavif, libimobiledevice and build pinned libultrahdr with HEIF disabled. The app runs entirely in Swift and C/C++,
 using libaom for AV1 encoding. It has no interpreter or
 external rendering subprocess. Native dependency notices are in
 `Contents/Resources/ThirdPartyNotices` inside the app bundle.
@@ -47,6 +47,24 @@ blank space between its controls to drag the window. The toolbar accepts
 photo drops through the native window import target. This also covers the
 sidebar, preview footer and empty window areas. Videos and other non-photo files are silently skipped, including in mixed drops with photos.
 
+
+## Apple File Conduit
+
+Connect an iPhone or iPad by USB, unlock it and trust this Mac. Select photos
+as usual. Studio uses Image Capture for discovery, the grid and thumbnails.
+On the first original download, Studio tries Apple File Conduit (AFC) for that
+specific device. Selected imports, the manual camera importer and **Copy To…**
+share this behavior. The device header shows **AFC** or **PTP** after a transfer.
+
+Studio reads local DCIM originals and matching full-size edits in small chunks.
+It checks the size and file metadata before and after reading. If it cannot
+identify the phone, match a file unambiguously or finish the read, it falls
+back to Image Capture in a separate staging path. An unresponsive AFC connection
+is skipped for the rest of the session. Reconnect to try it again. The app
+never writes to the phone. Other cameras and mounted drives work as before.
+
+The app bundles libimobiledevice and its dependencies. For an existing
+development checkout, rerun `./setup.sh` to enable AFC before building.
 
 ## Copy all device photos
 

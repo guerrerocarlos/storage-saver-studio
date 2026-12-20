@@ -49,6 +49,7 @@ enum CameraImport {
 
 struct CameraPhoto: Identifiable {
     let file: ICCameraFile
+    private let afc: CameraAFC?
     let name: String
     let date: Date?
     let bytes: Int64
@@ -56,10 +57,11 @@ struct CameraPhoto: Identifiable {
     let parent: String
     var id: ObjectIdentifier { ObjectIdentifier(file) }
 
-    init?(_ item: ICCameraItem) {
+    init?(_ item: ICCameraItem, afc: CameraAFC?) {
         guard let file = item as? ICCameraFile, let name = file.name,
               CameraImport.accepts(name), file.fileSize > 0 else { return nil }
         self.file = file
+        self.afc = afc
         self.name = name
         parent = file.parentFolder?.name ?? ""
         date = file.fileCreationDate ?? file.fileModificationDate
@@ -68,6 +70,14 @@ struct CameraPhoto: Identifiable {
     }
 
     func download(to staging: URL, complete: @escaping DeviceDownload.Completion) -> Progress? {
+        if let afc {
+            return afc.download(name, parent: parent, size: bytes, to: staging,
+                                fallback: { downloadPTP(to: staging, complete: $0) }, complete: complete)
+        }
+        return downloadPTP(to: staging, complete: complete)
+    }
+
+    private func downloadPTP(to staging: URL, complete: @escaping DeviceDownload.Completion) -> Progress? {
         let options: [ICDownloadOption: Any] = [
             .downloadsDirectoryURL: staging, .saveAsFilename: name,
             .deleteAfterSuccessfulDownload: false, .overwrite: false, .sidecarFiles: false
@@ -159,6 +169,16 @@ final class CameraBrowser: NSObject, ObservableObject, ICDeviceBrowserDelegate, 
     private var closing = Set<ObjectIdentifier>()
     private var ready = false
     private var catalogTask: Task<Void, Never>?
+    private var afc: CameraAFC?
+    private var connectionID = UUID()
+    @Published private(set) var lastTransport: String?
+
+    private func clearAFC() {
+        connectionID = UUID()
+        afc?.invalidate()
+        afc = nil
+        lastTransport = nil
+    }
 
     func start() {
         presented = true
@@ -182,6 +202,7 @@ final class CameraBrowser: NSObject, ObservableObject, ICDeviceBrowserDelegate, 
 
     func select(_ camera: ICCameraDevice?) {
         catalogTask?.cancel()
+        clearAFC()
         finishThumbnail(nil)
         ready = false
         photos = []
@@ -238,6 +259,7 @@ final class CameraBrowser: NSObject, ObservableObject, ICDeviceBrowserDelegate, 
             return
         }
         catalogTask?.cancel()
+        clearAFC()
         finishThumbnail(nil)
         ready = false
         photos = []
@@ -264,12 +286,24 @@ final class CameraBrowser: NSObject, ObservableObject, ICDeviceBrowserDelegate, 
         catalogTask = Task { @MainActor [weak self] in
             if !immediate { try? await Task.sleep(for: .milliseconds(200)) }
             guard !Task.isCancelled, self?.active === camera else { return }
+            guard let self else { return }
+            if self.afc == nil {
+                let token = self.connectionID
+                self.afc = CameraAFC.session(for: camera) { [weak self] direct in
+                    DispatchQueue.main.async { [weak self] in
+                        let label = direct ? "AFC" : "PTP"
+                        guard let self, self.connectionID == token, self.lastTransport != label else { return }
+                        self.lastTransport = label
+                    }
+                }
+            }
+            let afc = self.afc
             let items = camera.mediaFiles ?? []
-            self?.catalogTask = Task.detached(priority: .userInitiated) { [weak self] in
+            self.catalogTask = Task.detached(priority: .userInitiated) { [weak self] in
                 var photos: [CameraPhoto] = []
                 for item in items {
                     if Task.isCancelled { return }
-                    if let photo = CameraPhoto(item) { photos.append(photo) }
+                    if let photo = CameraPhoto(item, afc: afc) { photos.append(photo) }
                 }
                 photos.sort {
                     if $0.date == $1.date { return $0.name.localizedStandardCompare($1.name) == .orderedAscending }
@@ -358,7 +392,7 @@ final class CameraBrowser: NSObject, ObservableObject, ICDeviceBrowserDelegate, 
         refresh(camera)
     }
     func cameraDeviceDidEnableAccessRestriction(_ device: ICDevice) {
-        if device === active { scanStage = .locked }
+        if device === active { clearAFC(); scanStage = .locked }
     }
 }
 

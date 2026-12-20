@@ -13,24 +13,34 @@ final class DeviceDownload: @unchecked Sendable {
     private var timer: Task<Void, Never>?
     private var cancelled = false
 
-    static func run(timeout: Duration, start: @escaping Start) async throws -> String {
+    static func run(timeout: Duration, inactivity: Bool = false, start: @escaping Start) async throws -> String {
         let request = DeviceDownload()
         return try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { continuation in
-                request.begin(continuation, timeout: timeout, start: start)
+                request.begin(continuation, timeout: timeout, inactivity: inactivity, start: start)
             }
         } onCancel: {
             request.finish(.failure(CancellationError()), cancel: true)
         }
     }
 
-    private func begin(_ waiter: CheckedContinuation<String, Error>, timeout: Duration, start: @escaping Start) {
+    private func begin(_ waiter: CheckedContinuation<String, Error>, timeout: Duration, inactivity: Bool, start: @escaping Start) {
         lock.lock()
         if cancelled { lock.unlock(); waiter.resume(throwing: CancellationError()); return }
         continuation = waiter
         timer = Task.detached { [weak self] in
-            do { try await Task.sleep(for: timeout) } catch { return }
-            self?.finish(.failure(URLError(.timedOut)), cancel: true)
+            var previous: Int64 = 0
+            while true {
+                do { try await Task.sleep(for: timeout) } catch { return }
+                guard let self else { return }
+                let handle = lock.withLock { self.progress }
+                if inactivity, let units = handle?.completedUnitCount, units > previous {
+                    previous = units
+                    continue
+                }
+                finish(.failure(URLError(.timedOut)), cancel: true)
+                return
+            }
         }
         lock.unlock()
         // A driver can also stall before returning its Progress.

@@ -1,0 +1,4 @@
+module StudioAFC {
+    header "CameraAFC.h"
+    export *
+}
