@@ -1,6 +1,22 @@
 # Storage Saver Studio
 
-Photo editor and compressor for macOS, Windows, Linux and the browser. Import camera RAW and rendered photos, including JPEG, AVIF, HEIC/HEIF, PNG, TIFF and WebP where ImageIO supports them. Export JPEG, Ultra HDR JPEG, AVIF or 10-bit PQ HDR AVIF. No Luminar required. Restores its last window size and position in the normal desktop Space (first launch maximized) with native window buttons integrated into the top toolbar; pinned live scopes include Histogram, Luma Waveform, RGB Parade and Rec.709 Vectorscope. In the carousel, press **P** or **Z** to pick, **X** to reject and **U** to unmark the selected photos. Crop and straighten non-destructively with the Tools controls beside Resolution; hold the Eye button or Space for the original RAW.
+Edit RAW photos and compress images locally on macOS, Windows, Linux or in your browser. Export JPEG, Ultra HDR JPEG, AVIF or 10-bit PQ HDR AVIF.
+
+[Open the web editor](https://carlosguerrero.com/app/storage-saver-studio) · [Download a release](https://github.com/guerrerocarlos/storage-saver-studio/releases/latest) · [Install with Homebrew](#install-with-homebrew-macos-15)
+
+[![Editing a mountain lake photo with the live histogram, light and color adjustments, and a seven-photo carousel](docs/screenshots/editing.webp)](docs/screenshots/editing.webp)
+
+| HDR | Grid |
+|:---:|:---:|
+| [![HDR mapping and gain map controls for a sunlit landscape](docs/screenshots/hdr.webp)](docs/screenshots/hdr.webp) | [![Selecting landscape photos from a folder for the editing carousel](docs/screenshots/grid.webp)](docs/screenshots/grid.webp) |
+
+*Studio for macOS with [sample photos from Unsplash](web/README.md#sources-and-credits). Click any screenshot to enlarge it.*
+
+## Editing on macOS
+
+Import camera RAW files and rendered photos, including JPEG, AVIF, HEIC/HEIF, PNG, TIFF and WebP where ImageIO supports them. No Luminar required. Studio remembers your window size and position after the first maximized launch. The toolbar includes the native window buttons.
+
+Choose Histogram, Luma Waveform, RGB Parade or Rec.709 Vectorscope to monitor edits. In the carousel, press **P** or **Z** to pick, **X** to reject and **U** to unmark the selected photos. Crop and straighten non-destructively with the Tools controls beside Resolution. Hold the Eye button or Space to compare with the original RAW.
 
 **Sharing and metering:** Cmd+C / Cmd+V transfer photo settings as complete native clipboard data and compact JSON containing only changes from neutral defaults; Shift+Cmd+V merges only those changes; `sss-cli --meter RAW [target_fraction] [highlight_ceiling]` reports RAW exposure statistics without exporting. See [RAW brightness and CLI metering](macos-photo-lab/README.md#raw-brightness-and-cli-metering). A pipeline preset containing `"auto_exposure":{"raw":false,"creative":true,"target":0.2,"highlightCeiling":1.5}` meters the already-developed RAW once and applies per-photo creative EV; RAW development options (including Auto brightness) are independent and the receipt records the measured EV. For a mixed RAW/JPEG batch with an SDR output preset, `--preserve-jpeg-sdr` retains JPEG base appearance without generating or preserving HDR gain maps; RAW inputs use the supplied preset.
 
@@ -49,7 +65,9 @@ The [optional Linux desktop app](linux-desktop/README.md) remains available from
 
 ## SSS Light CLI (SDR RAW batch renderer)
 
-A portable CPU-only CR2/CR3→SDR JPEG renderer with bounded in-memory RAW input, fused linear/OKLab processing for the neutral baseline, reusable ExifTool metadata workers, and stage-level timing. Build via `./linux-sss/build-light.sh /path/to/sss-light-cli`. See the [LibRaw audit and benchmarks](docs/SSS_LIGHT.md). The full Studio app and HDR path remain independent; production adoption requires a separately pinned and verified cutover.
+SSS Light converts CR2, CR3 and DNG files to SDR JPEG in batches. It uses bounded in-memory RAW input, fused linear/OKLab processing for the neutral baseline, reusable ExifTool workers and per-stage timings. Build it with `./linux-sss/build-light.sh /path/to/sss-light-cli`. See the [LibRaw audit and benchmarks](docs/SSS_LIGHT.md). Pin and verify the Light build separately before using it in production.
+
+**Does Light use an NVIDIA RTX GPU?** No. The [Light build](linux-sss/build-light.sh) uses C++ and OpenMP for CPU parallelism. LibRaw develops the RAW file, then [Light](linux-sss/sss_cli.cpp) resizes the image and applies color adjustments on the CPU. An RTX card could accelerate those steps with a CUDA implementation. The native macOS editor has its own [Metal implementation](macos-photo-lab/native/NativeImage.mm).
 
 ## RAW brightness and CLI metering
 
