@@ -404,7 +404,9 @@ The native close, minimize and zoom/full-screen buttons share the top toolbar, w
    read standard EXIF tags in RAW, JPEG and AVIF sources, including precise
    fractions, time zone offsets and environmental data such as camera elevation angle.
    They rebuild descriptive XMP from available fields such as rating, label,
-   keywords, title, location, credits and usage rights. Ultra HDR JPEG keeps
+   keywords, title, location, credits and usage rights. Explicit XMP creators
+   and rights take precedence over TIFF values in the rebuilt XMP, including
+   when the source wraps the XML in an XMP packet. Ultra HDR JPEG keeps
    these in the same primary packet as its new gain map description.
    Each newly encoded JPEG or AVIF carries its own Studio XMP fields
    (`https://carlosguerrero.com/ns/sss/1.0/`). `sss:SourceFile` and

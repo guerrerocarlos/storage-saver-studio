@@ -323,16 +323,19 @@ enum NativePipeline {
     // development instructions, embedded previews, orientation or gain maps.
     private static func metadataPackets(_ embedded:Data?,source:CGImageSource?)->[CGImageMetadata] {
         let packet=embedded.flatMap { data -> CGImageMetadata? in
-            // ImageIO's standalone XMP reader requires a literal opening
-            // sequence. Normalize Ultra HDR whitespace and ExifTool's single
-            // quotes only on the namespace declaration, leaving values intact.
-            if let parsed=CGImageMetadataCreateFromXMPData(data as CFData) {return parsed}
+            // Give ImageIO the same bare XML for JPEG (xpacket wrapper),
+            // Ultra HDR (extra whitespace), ExifTool and AVIF. Otherwise
+            // fallback image metadata can substitute TIFF artist/copyright.
             let header=String(decoding:data.prefix(2048),as:UTF8.self)
-            guard let match=header.range(of:#"<x:xmpmeta\s+xmlns:x\s*=\s*['"]adobe:ns:meta/['"]"#,options:.regularExpression),
-                  let range=data.range(of:Data(header[match].utf8)) else{return nil}
-            var xml=data
-            xml.replaceSubrange(range,with:#"<x:xmpmeta xmlns:x="adobe:ns:meta/""#.utf8)
-            return CGImageMetadataCreateFromXMPData(xml as CFData)
+            if let match=header.range(of:#"<x:xmpmeta\s+xmlns:x\s*=\s*['"]adobe:ns:meta/['"]"#,options:.regularExpression),
+               let start=data.range(of:Data(header[match].utf8)),
+               let end=data.range(of:Data("</x:xmpmeta>".utf8),options:.backwards),
+               start.upperBound<=end.lowerBound {
+                var xml=Data(#"<x:xmpmeta xmlns:x="adobe:ns:meta/""#.utf8)
+                xml.append(data[start.upperBound..<end.upperBound])
+                if let parsed=CGImageMetadataCreateFromXMPData(xml as CFData) {return parsed}
+            }
+            return CGImageMetadataCreateFromXMPData(data as CFData)
         }
         let image=source.flatMap{CGImageSourceCopyMetadataAtIndex($0,0,nil)}
         return [packet,image].compactMap{$0}

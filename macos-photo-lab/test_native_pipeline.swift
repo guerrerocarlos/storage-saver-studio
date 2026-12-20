@@ -228,6 +228,15 @@ import Darwin
                                0x8822:Data([3,0,3])]
         let captureMetadata=NativePipeline.captureProperties(metadataFixture,raw:[
             "Entries":extras,"XMP":sourceXMP,"{TIFF}":["Make":"Fallback"],"{Exif}":["LensMake":"Lens brand"]])
+        func checkCredits(_ packet:Data?,_ stage:String) {
+            let xml=String(decoding:packet ?? Data(),as:UTF8.self)
+            precondition(xml.contains("Studio contributor"),stage+" explicit XMP creator")
+            precondition(xml.contains("Studio rights"),stage+" explicit XMP rights")
+        }
+        checkCredits(captureMetadata["XMP"] as? Data,"RAW")
+        let wrapped=Data("<?xpacket begin=\"\u{FEFF}\" id=\"W5M0MpCehiHzreSzNTczkc9d\"?>\n".utf8)
+            + sourceXMP + Data("\n<?xpacket end=\"w\"?>".utf8)
+        checkCredits(NativePipeline.captureProperties(metadataFixture,raw:["XMP":wrapped])["XMP"] as? Data,"wrapped XMP")
         let captureExif=captureMetadata[kCGImagePropertyExifDictionary as String] as! [String:Any]
         precondition(captureExif["ExposureProgram"] as? Int==3 && captureExif["FocalLenIn35mmFilm"] as? Int==75)
         precondition(captureExif["BodySerialNumber"] as? String=="body-123" && captureExif["LensSerialNumber"] as? String=="lens-456")
@@ -282,6 +291,7 @@ import Darwin
             let ext=format.hasPrefix("jpeg") ? ".jpg":".avif"
             let original=tmp.appendingPathComponent("Cámara & "+format+ext)
             try bytes.write(to:original)
+            checkCredits(NativePipeline.captureProperties(original)["XMP"] as? Data,format+" readback")
             let copy=VirtualPhotoCopy()
             var settings=AdvancedSettings.defaults
             settings.outputFormat=format
@@ -309,8 +319,7 @@ import Darwin
             precondition(!reopened.matchesSource(wrong))
             precondition(saved.range(of:Data([0x94,5,0,10,0,0,0,1])) != nil,format+" re-export camera elevation")
             let container=pl_rendered_properties(standalone.path,ext==".avif" ? 1:0) as! [String:Any]
-            let xmp=String(decoding:container["XMP"] as! Data,as:UTF8.self)
-            precondition(xmp.contains("Studio contributor") && xmp.contains("Studio rights"),format+" explicit XMP credits")
+            checkCredits(container["XMP"] as? Data,format+" re-export")
             let again=CGImageSourceCreateWithData(saved as CFData,nil)!
             let tags=CGImageSourceCopyMetadataAtIndex(again,0,nil)!
             precondition(CGImageMetadataCopyStringValueWithPath(tags,nil,"xmp:Rating" as CFString) as String? == "4",format+" re-export rating")
