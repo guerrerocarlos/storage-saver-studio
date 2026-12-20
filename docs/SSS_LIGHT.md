@@ -1,6 +1,6 @@
 # SSS Light SDR renderer for CPU and NVIDIA CUDA
 
-The production Mac and Beelink renderers call exactly the same high-level LibRaw C++ API. On Mac the rest of the pipeline uses native Swift/Objective-C++ and Metal; Beelink uses portable C++/OpenMP. The production adaptive Q80 recipe develops RAW only once (bilinear demosaicing after the owner's later approval; earlier tests used the default):
+The Mac and Beelink renderers share the high-level LibRaw C++ API. SSS Light can also [accelerate RAW processing with CUDA](#raw-development). On Mac the rest of the pipeline uses native Swift/Objective-C++ and Metal; Beelink uses portable C++/OpenMP. The production adaptive Q80 recipe develops RAW only once (bilinear demosaicing after the owner's later approval; earlier tests used the default):
 
 1. `LibRaw::open_file`: container recognition, camera and sensor metadata, geometry/crop/orientation, color matrices and black/white calibration.
 2. Configure camera WB, output color 1 (linear sRGB working primaries), gamma 1/1, 16-bit output, auto brightness enabled, highlight mode 2, default demosaic (-1), maximum adjustment threshold 0.75. No RAW EV correction, chromatic aberration multiplier 1/1, no FBDD/median/wavelet denoise. LibRaw internally selects camera-specific decoding and demosaic path; default is not a universal fixed demosaic algorithm.
@@ -25,28 +25,55 @@ CR2/CR3/DNG and SDR JPEG only, identity crop; no HDR, HEIC, JPEG input, arbitrar
 
 ## NVIDIA CUDA on Linux and WSL
 
-Use the same dependencies as the CPU build, plus a working NVIDIA driver and a CUDA toolkit with `nvcc` on PATH. The build below was tested with CUDA 12.8 on Ubuntu 24.04 under WSL.
+Use the same dependencies as the CPU build. With `nvcc` on PATH the standard Linux build includes CUDA automatically. Without it the build produces a CPU binary. Use `--cuda` **at build time** to require the toolkit or `--cpu` to omit CUDA. A CUDA-enabled binary needs a compatible NVIDIA driver at runtime. You can move it to a matching machine without installing the compiler there.
 
 ```sh
-./linux-sss/build-light.sh --cuda ./sss-light-cli
+./linux-sss/build-light.sh ./sss-light-cli
 ./linux-sss/test-light.sh ./sss-light-cli
 python3 linux-sss/test-light-backends.py ./sss-light-cli --cuda
-./sss-light-cli --backend auto --preset ADAPTIVE_SDR_PRESET.json --source PHOTO.CR3 --out NEW_DIRECTORY
+./sss-light-cli --preset ADAPTIVE_SDR_PRESET.json --source PHOTO.CR3 --out NEW_DIRECTORY
 ```
 
-The Python test generates two Bayer DNGs in a temporary folder. Its GPU comparison uses ImageMagick and requires an accessible CUDA device. Omit `--cuda` from the test for CPU and fallback checks only. To target the RTX 5070 directly with CUDA 12.8, prefix the build command with `SSS_CUDA_ARCH=sm_120`.
+The Python test generates two Bayer DNGs in a temporary folder. Its GPU checks use ImageMagick and require an accessible CUDA device. Omit `--cuda` from the test for CPU and fallback checks only. To target the RTX 5070 directly with CUDA 12.8, prefix the build command with `SSS_CUDA_ARCH=sm_120`.
 
-| Backend | Behavior |
+| Runtime backend | Behavior |
 | --- | --- |
-| `auto` (default) | Use the first visible CUDA device for supported presets. If the binary lacks CUDA, the driver or device is unavailable, or the preset needs the exact renderer, use the CPU. On a CUDA error, repeat metering and processing on the CPU from the same developed RAW. |
+| `auto` (default) | Prefer CUDA for every supported stage on the first visible device. Use CPU for unavailable stages or when the GPU fails. |
 | `cpu` | Run on CPU without probing CUDA. |
-| `cuda` | Require the CUDA path. Report an error for unavailable devices, unsupported presets or CUDA failures. |
+| `cuda` | Require the fused CUDA renderer. Report an error for unavailable devices, incompatible presets or CUDA failures. Camera-specific operations still use LibRaw. |
 
-The GPU handles the two Lanczos passes for both the exposure sample and output image, samples luminance and brightest channel, and applies the fused tone and OKLab adjustments. The CPU selects the meter percentiles and EV, develops the RAW with LibRaw, encodes JPEG and writes metadata. The GPU receives the developed image once. Only one photo per process holds GPU buffers at a time, so `--jobs` can overlap CPU work without multiplying GPU memory use.
+Choose a device with `CUDA_VISIBLE_DEVICES`. GPU operations share a lock across `--jobs` workers to bound GPU memory. CPU work on other photos can overlap a GPU transfer.
 
-CUDA supports the same identity tone curve and zero color matrix presets as Light’s fused path. Custom curves, hue adjustments, sharpening, smoothing and `--kernel exact` use the CPU in automatic mode. Choose a device with `CUDA_VISIBLE_DEVICES`. Each successful JSON report and sidecar receipt names the actual `engine` (`sss-light-cpu` or `sss-light-cuda`) and includes `cuda_device` or `cpu_reason` when applicable. GPU timings include queue wait and upload. The creative stage includes the final readback.
+### RAW development
 
-### RTX 5070 comparison, 2026-12-20
+LibRaw reads the sensor file, chooses calibration and white balance, and controls the processing order. Light overrides three of its processing loops on the GPU. The CUDA path keeps the selected demosaicing method, highlight handling, orientation and crop.
+
+| Stage in `cuda_raw_stages` | What runs on the GPU |
+| --- | --- |
+| `scale` | Apply per-channel black offsets and white-balance multipliers. LibRaw handles repeating black-level maps. |
+| `bilinear` | Interpolate the interior of a standard Bayer mosaic when LibRaw calls its linear interpolation loop. LibRaw handles borders, other sensor patterns and other algorithms such as AHD. |
+| `camera_rgb` | Apply the three-channel camera matrix and build the histogram that LibRaw uses for auto brightness. |
+| `rgb16_to_float` | Convert the oriented, cropped bitmap to linear floating-point RGB on the GPU. |
+
+A RAW kernel publishes its result to LibRaw only after the GPU readback succeeds. Automatic mode can retry a failed loop on the CPU without unpacking the sensor file again. After development, Light keeps the RGB16 bitmap available for CPU fallback until CUDA finishes.
+
+CUDA also resizes the exposure sample and output with Lanczos, samples luminance and brightest channel, and applies fused tone and OKLab adjustments to compatible presets. Custom curves, hue adjustments, sharpening, smoothing and `--kernel exact` use CPU styling while retaining GPU development, metering and resizing in automatic mode. The CPU selects the exposure percentiles and EV, encodes JPEG and writes metadata.
+
+Each JSON report and sidecar receipt lists the completed GPU development stages in `cuda_raw_stages`. The `engine` field identifies the fused CUDA path (`sss-light-cuda`), a mix of CUDA and CPU styling or fallback (`sss-light-hybrid`), or CPU only (`sss-light-cpu`). Check `cuda_device` and `cpu_reason` when present. The `raw_process_ms` timing includes LibRaw's CUDA loops and transfers. The GPU's `cuda_upload_ms` includes RGB16 conversion.
+
+### RTX 5070 RAW comparison, 2026-12-20
+
+The test used Ubuntu 24.04 under WSL, LibRaw 0.21.2 and CUDA 12.8 on Beelink. Each run exported four copies of the same synthetic 6000 × 4000 Bayer DNG using one job and four threads. The input came from `chart` in [test-light-backends.py](../linux-sss/test-light-backends.py) with its default pattern. The preset used `recipe(3840)` with JPEG quality set to 80. Both CUDA builds used the default architecture setting.
+
+| Renderer | First batch | Second batch | Mean |
+| --- | ---: | ---: | ---: |
+| CPU | 18.01 s | 18.46 s | 18.24 s |
+| Previous CUDA build ([47d2adc](https://github.com/guerrerocarlos/storage-saver-studio/commit/47d2adc)) | 12.91 s | 13.15 s | 13.03 s |
+| Automatic CUDA with RAW development | 9.68 s | 8.77 s | 9.22 s |
+
+The second round ran in reverse order. Wall time includes startup, development, JPEG encoding and metadata. Moving the four RAW stages to CUDA reduced elapsed time by 29% over the previous GPU build and 49% over CPU on this chart. The first output of each GPU build decoded to identical pixels. CPU versus automatic CUDA measured 77.8 dB PSNR. All paths chose −0.70 EV. These are synthetic results on a shared machine. Camera files, other presets and concurrent batches may perform differently.
+
+### Earlier RTX 5070 comparison before CUDA RAW development, 2026-12-20
 
 Four exports per run of the same synthetic 6000 × 4000 Bayer DNG on Beelink under WSL. The test used one job, four CPU threads, the test script’s adaptive recipe with bilinear demosaicing, a 3840 px long edge and JPEG Q80. Both paths used the same CUDA-enabled binary with `SSS_CUDA_ARCH=sm_120`. Run order was CPU, CUDA, CUDA, CPU. Wall time includes process startup, RAW development, JPEG encoding and metadata.
 
