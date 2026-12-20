@@ -1,5 +1,15 @@
 # Changelog
 
+## [1.4.0] - 2026-12-20
+
+- On macOS, Studio now prefers Apple File Conduit (AFC) for importing selected photos and using **Copy To…** with trusted USB iPhones and iPads. The device header shows the last transfer method. Studio falls back to Image Capture if it cannot safely match or read a photo.
+- Browse external drives one folder at a time, edit photos in place, drag folders into the sidebar and eject drives from Studio. Added folders include their subfolders.
+- See progress while a phone or camera library loads. Large grids request visible thumbnails first and give the carousel priority.
+- Copy all supported device photos to a folder with progress, verification, retries and a Stop button. Originals stay on the device.
+- JPEG and AVIF exports retain more capture metadata and embed Studio edits, the original filename and source timestamps to help locate originals.
+- Choose **1K** (960 px) or **0.7K** (720 px) on the longest edge. Both preserve the aspect ratio and avoid enlarging smaller photos.
+- The macOS grid clears and disables the editing panel selector. Opening a photo restores the previous panel. The HDR switch now reads **HDR**.
+
 ## [1.3.0] - 2026-12-17
 
 - Browse local folders and connected USB cameras, including the Fujifilm X100VI and Canon EOS R. Camera previews are cached for offline browsing, while selected originals import in the background with the active photo prioritized. Locally copied CR3 files use their embedded RAW thumbnail if ImageIO cannot provide one.
