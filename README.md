@@ -242,7 +242,17 @@ The [release workflow](.github/workflows/release.yml) runs when `VERSION`
 increases on `main`. It packages and tests the installed Linux editor on Ubuntu, builds and tests Apple Silicon (arm64), creates
 a verified DMG (including standalone dylib linkage and CLI launch checks), generates release notes (using the version's changelog entry,
 or commit subjects if none exists), and publishes a `vMAJOR.MINOR.PATCH`
-GitHub release with both installers, the prebuilt macOS archive, changelog and checksums. The Homebrew job verifies the archive, builds and tests an Apple Silicon bottle, checks installation and removal of the Finder shortcut, then pins the published checksums on main. Routine commits
+GitHub release with both installers, the prebuilt macOS archive, changelog and checksums. The Homebrew job verifies the archive, builds and tests an Apple Silicon bottle, checks installation and removal of the Finder shortcut, then uploads the bottle to the release.
+
+As soon as the bottle is available, start the shared tap update.
+
+```sh
+gh workflow run releases.yml --repo guerrerocarlos/homebrew-tap -f project=storage-saver-studio
+```
+
+Wait for the [tap workflow](https://github.com/guerrerocarlos/homebrew-tap/actions/workflows/releases.yml) to succeed. Before marking any release complete, confirm the version in [Formula/storage-saver-studio.rb](https://github.com/guerrerocarlos/homebrew-tap/blob/main/Formula/storage-saver-studio.rb) and [Casks/storage-saver-studio-app.rb](https://github.com/guerrerocarlos/homebrew-tap/blob/main/Casks/storage-saver-studio-app.rb) matches the latest stable GitHub release. If the update fails, fix the cause and rerun it.
+
+Routine commits
 without a version bump do not trigger releases, except for workflow, packaging or native test fixes
 when the current version has no tag. Manual workflow dispatch can also retry
 an unpublished version from the corrected main branch without overwriting an
