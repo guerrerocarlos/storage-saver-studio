@@ -394,6 +394,13 @@ struct LearnedBaseline: Decodable, Identifiable {
 }
 
 
+// Row and output order shared by the Curves editor and embedded Studio recipes.
+enum RGBCoefficients {
+    static let terms=["Constant","Luminance","Luminance²","Red − L","Green − L","Blue − L","(Red − L) × L","(Green − L) × L","(Blue − L) × L","(Red − L)²","(Green − L)²","(Blue − L)²","(Red − L) × (Blue − L)"]
+    static let shortTerms=["1","L","L²","R−L","G−L","B−L","RL","GL","BL","R²","G²","B²","RB"]
+    static let channels=["Red","Green","Blue"]
+}
+
 // Layout policy is independent of the editable graph state. Narrow panels
 // label fewer RGB features without changing graph geometry.
 enum CurvePanelLayout {

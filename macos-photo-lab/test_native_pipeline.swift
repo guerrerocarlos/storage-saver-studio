@@ -325,7 +325,9 @@ import Darwin
             precondition(edits.contains{$0.name=="Exposure" && $0.value=="0.25 EV"})
             precondition(edits.contains{$0.name=="Saturation" && $0.value=="28.21%"})
             precondition(edits.contains{$0.name=="HDR boost"} == !format.hasSuffix("sdr"))
-            precondition(inspected.sections.contains{$0.title=="Full Studio recipe" && !$0.fields.isEmpty})
+            let recipeFields=inspected.sections.first{$0.title=="Full Studio recipe"}!.fields
+            let matrix=recipeFields.first{$0.name=="Pipeline preset › color coefficients"}?.matrix
+            precondition(matrix?.rows.count==13 && matrix?.rows.first?.count==3)
             let infoTags=inspected.sections.first{$0.title=="XMP"}!.fields
             precondition(infoTags.contains{$0.name=="sss:SourceSHA256" && $0.value==embedded.digest})
             precondition(!infoTags.contains{$0.name=="sss:Recipe"})

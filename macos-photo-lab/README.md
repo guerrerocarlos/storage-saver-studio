@@ -382,6 +382,10 @@ The native close, minimize and zoom/full-screen buttons share the top toolbar, w
    and the complete decoded Studio recipe. Binary fields show their sizes.
    Search by field name or value, or right-click a row to copy its value.
    Clearing the search restores the sections you had open for that file.
+   In **Full Studio recipe**, color coefficients appear as a 13-row matrix
+   with Red, Green and Blue columns. The row labels match **Curves → RGB**.
+   Hover over a row label for its full name or a number for its exact value.
+   **Copy matrix** copies the full-precision table with tab-separated columns.
    These are the settings recorded in the file. Unsaved adjustments appear
    here only after a new export. Metadata is read locally in the background
    while the panel is open.

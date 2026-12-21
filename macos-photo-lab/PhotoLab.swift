@@ -4606,10 +4606,7 @@ struct BaselineEditor: View {
         }
         return id.row<13 && (0..<3).contains(id.channel) ? id:nil
     }
-    let terms=["Constant","Luminance","Luminance²","Red − L","Green − L","Blue − L","(Red − L) × L","(Green − L) × L","(Blue − L) × L","(Red − L)²","(Green − L)²","(Blue − L)²","(Red − L) × (Blue − L)"]
-    let shortTerms=["1","L","L²","R−L","G−L","B−L","RL","GL","BL","R²","G²","B²","RB"]
     var colors:[Color] {["red","green","blue"].map { UITheme.color("curve."+String($0)) }}
-    let channels=["Red","Green","Blue"]
     func scaleX(_ x:Double)->Double { LuminanceKnots.scale(x,log:logarithmic) }
     func unscaleX(_ u:Double)->Double { LuminanceKnots.unscale(u,log:logarithmic) }
     private var luminance:LuminanceEdits {
@@ -4805,7 +4802,7 @@ struct BaselineEditor: View {
             let ticks=CurvePanelLayout.horizontalTicks(luminance:tab==0,width:geo.size.width)
             HStack(spacing:0) {
                 ForEach(ticks,id:\.self){i in
-                    Text(tab==0 ? unscaleX(Double(i)/4).formatted(.number.precision(.fractionLength(0...4))):shortTerms[i])
+                    Text(tab==0 ? unscaleX(Double(i)/4).formatted(.number.precision(.fractionLength(0...4))):RGBCoefficients.shortTerms[i])
                         .font(.caption2.monospaced()).foregroundStyle(UITheme.color("text.secondary")).lineLimit(1)
                         .minimumScaleFactor(0.75)
                     if i != ticks.last {Spacer(minLength:2)}
@@ -4836,7 +4833,7 @@ struct BaselineEditor: View {
             return "Point \(id.row+1) · In \(input) → Out \(output)"
         }
         let value=draft.coefficients![id.row][id.channel].formatted(.number.precision(.fractionLength(0...9)))
-        return "\(channels[id.channel]) · \(terms[id.row]) · \(value)"
+        return "\(RGBCoefficients.channels[id.channel]) · \(RGBCoefficients.terms[id.row]) · \(value)"
     }
     private var pointReadout:some View {
         HStack(spacing:6) {

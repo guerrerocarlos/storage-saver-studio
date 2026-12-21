@@ -5,7 +5,40 @@ import ImageIO
 struct PhotoInfo:Sendable {
     struct Field:Sendable {
         let name:String,value:String
-        init(_ name:String,_ value:String) {self.name=name;self.value=value}
+        let matrix:CoefficientMatrix?
+        init(_ name:String,_ value:String) {self.name=name;self.value=value;matrix=nil}
+        init(_ name:String,matrix:CoefficientMatrix) {
+            self.name=name;self.matrix=matrix
+            value=matrix.tabSeparated
+        }
+        func matches(_ query:String)->Bool {
+            name.localizedCaseInsensitiveContains(query) || value.localizedCaseInsensitiveContains(query) ||
+            matrix?.rows.contains(where:{$0.contains(where:{$0.display.contains(query)})}) == true
+        }
+    }
+    struct CoefficientMatrix:Sendable {
+        struct Cell:Sendable {
+            let exact:String,display:String
+            init(_ n:NSNumber) {
+                exact=n is NSDecimalNumber ? n.stringValue:String(n.doubleValue)
+                let v=n.doubleValue
+                display=v==0 ? "0":String(format:abs(v)<0.00001 || abs(v)>=100 ? "%.2e":"%.5f",v)
+            }
+        }
+        let rows:[[Cell]]
+        let tabSeparated:String
+
+        init?(_ value:Any) {
+            guard let numbers=value as? [[NSNumber]],numbers.count==RGBCoefficients.terms.count,
+                  numbers.allSatisfy({row in
+                      row.count==RGBCoefficients.channels.count &&
+                      row.allSatisfy{$0.doubleValue.isFinite && CFGetTypeID($0) != CFBooleanGetTypeID()}
+                  }) else{return nil}
+            rows=numbers.map{$0.map(Cell.init)}
+            let header=["Term"]+RGBCoefficients.channels
+            let lines=zip(RGBCoefficients.terms,rows).map{[$0]+$1.map(\.exact)}
+            tabSeparated=([header]+lines).map{$0.joined(separator:"\t")}.joined(separator:"\n")
+        }
     }
     struct Section:Sendable {
         let title:String,icon:String,fields:[Field],expanded:Bool
@@ -52,7 +85,7 @@ struct PhotoInfo:Sendable {
                 for group in summary.groups {edits.append(contentsOf:group.map(Field.init))}
                 info.add("Studio edits","slider.horizontal.3",edits,expanded:true)
             }
-            recipeFields=fields(doc)
+            recipeFields=fields(doc,recipe:true)
         }
         info.add("File","doc",file)
         var image=[String:Any]()
@@ -116,11 +149,20 @@ struct PhotoInfo:Sendable {
         return rows
     }
 
-    private static func fields(_ dictionary:[String:Any])->[Field] {
+    static func fields(_ dictionary:[String:Any],recipe:Bool=false)->[Field] {
         var result=[Field]()
         func visit(_ key:String,_ value:Any) {
             if let dict=value as? [String:Any],!dict.isEmpty {
                 for name in dict.keys.sorted() {visit(key.isEmpty ? name:key+" › "+name,dict[name]!)}
+                return
+            }
+            let label=key.replacingOccurrences(of:"_",with:" ")
+                .replacingOccurrences(of:"([a-z])([A-Z])",with:"$1 $2",options:.regularExpression)
+            let title=label.prefix(1).uppercased()+label.dropFirst()
+            if recipe,let leaf=key.components(separatedBy:" › ").last,
+               ["color_coefficients","coefficients","defaultCoefficients"].contains(leaf),
+               let matrix=CoefficientMatrix(value) {
+                result.append(Field(title,matrix:matrix))
                 return
             }
             let text:String
@@ -132,9 +174,7 @@ struct PhotoInfo:Sendable {
             case is NSNull: text="—"
             default: text=String(describing:value)
             }
-            let label=key.replacingOccurrences(of:"_",with:" ")
-                .replacingOccurrences(of:"([a-z])([A-Z])",with:"$1 $2",options:.regularExpression)
-            result.append(Field(label.prefix(1).uppercased()+label.dropFirst(),text))
+            result.append(Field(title,text))
         }
         if !dictionary.isEmpty {visit("",dictionary)}
         return result

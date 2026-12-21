@@ -68,7 +68,7 @@ struct PhotoInfoSections:View {
                     if let message=info.message {Text(message)}
                     let sections=info.sections.compactMap { section -> PhotoInfo.Section? in
                         if query.isEmpty || section.title.localizedCaseInsensitiveContains(query) {return section}
-                        let matches=section.fields.filter{$0.name.localizedCaseInsensitiveContains(query) || $0.value.localizedCaseInsensitiveContains(query)}
+                        let matches=section.fields.filter{$0.matches(query)}
                         return matches.isEmpty ? nil:PhotoInfo.Section(title:section.title,icon:section.icon,fields:matches,expanded:true)
                     }
                     if sections.isEmpty && !query.isEmpty {Text("No matching metadata")}
@@ -108,20 +108,77 @@ private struct PhotoInfoCard:View {
                 Divider()
                 ForEach(section.fields.indices,id:\.self) {index in
                     let field=section.fields[index]
-                    HStack(alignment:.firstTextBaseline,spacing:8) {
-                        Text(verbatim:field.name).foregroundStyle(UITheme.color("text.secondary"))
-                            .frame(width:110,alignment:.leading)
-                        Text(verbatim:field.value).monospacedDigit().textSelection(.enabled)
-                            .frame(maxWidth:.infinity,alignment:.trailing).multilineTextAlignment(.trailing)
-                    }.font(.system(size:12)).fixedSize(horizontal:false,vertical:true)
-                     .contextMenu {
-                         Button("Copy value") {
-                             NSPasteboard.general.clearContents()
-                             NSPasteboard.general.setString(field.value,forType:.string)
+                    if let matrix=field.matrix {
+                        CoefficientTable(title:field.name,matrix:matrix)
+                    } else {
+                        HStack(alignment:.firstTextBaseline,spacing:8) {
+                            Text(verbatim:field.name).foregroundStyle(UITheme.color("text.secondary"))
+                                .frame(width:110,alignment:.leading)
+                            Text(verbatim:field.value).monospacedDigit().textSelection(.enabled)
+                                .frame(maxWidth:.infinity,alignment:.trailing).multilineTextAlignment(.trailing)
+                        }.font(.system(size:12)).fixedSize(horizontal:false,vertical:true)
+                         .contextMenu {
+                             Button("Copy value") {
+                                 NSPasteboard.general.clearContents()
+                                 NSPasteboard.general.setString(field.value,forType:.string)
+                             }
                          }
-                     }
+                    }
                 }
             }
         }.padding(10).background(UITheme.color("window.card"),in:RoundedRectangle(cornerRadius:9))
+    }
+}
+
+struct CoefficientTable:View {
+    let title:String
+    let matrix:PhotoInfo.CoefficientMatrix
+
+    private func copyMatrix() {
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(matrix.tabSeparated,forType:.string)
+    }
+
+    var body:some View {
+        VStack(alignment:.leading,spacing:4) {
+            HStack {
+                Text(verbatim:title).font(.system(size:12,weight:.medium))
+                Spacer(minLength:4)
+                Button(action:copyMatrix) {Image(systemName:"doc.on.doc")}
+                    .buttonStyle(.plain).focusEffectDisabled()
+                    .accessibilityLabel("Copy matrix")
+                    .help("Copy full-precision coefficients as a tab-separated table")
+            }
+            VStack(spacing:0) {
+                HStack(spacing:4) {
+                    Text("Term").frame(width:36,alignment:.leading)
+                    ForEach(RGBCoefficients.channels,id:\.self) {channel in
+                        Text(channel).frame(maxWidth:.infinity,alignment:.trailing)
+                    }
+                }.font(.caption.weight(.semibold)).foregroundStyle(UITheme.color("text.secondary"))
+                 .padding(.horizontal,6).padding(.vertical,4)
+                Divider()
+                ForEach(matrix.rows.indices,id:\.self) {row in
+                    HStack(spacing:4) {
+                        Text(RGBCoefficients.shortTerms[row])
+                            .frame(width:36,alignment:.leading)
+                            .foregroundStyle(UITheme.color("text.secondary"))
+                            .help(RGBCoefficients.terms[row])
+                        ForEach(matrix.rows[row].indices,id:\.self) {column in
+                            let cell=matrix.rows[row][column]
+                            Text(verbatim:cell.display)
+                                .lineLimit(1).minimumScaleFactor(0.8)
+                                .frame(maxWidth:.infinity,alignment:.trailing)
+                                .help(cell.exact)
+                                .accessibilityLabel("\(RGBCoefficients.terms[row]), \(RGBCoefficients.channels[column]), \(cell.exact)")
+                        }
+                    }.font(.system(size:11,design:.monospaced))
+                     .padding(.horizontal,6).padding(.vertical,2)
+                     .background(UITheme.color("overlay.ink").opacity(row.isMultiple(of:2) ? 0.045:0))
+                }
+            }.background(UITheme.color("window.chrome"),in:RoundedRectangle(cornerRadius:6))
+        }.contextMenu {
+            Button("Copy matrix",action:copyMatrix)
+        }
     }
 }
