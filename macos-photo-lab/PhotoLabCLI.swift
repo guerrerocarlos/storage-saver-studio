@@ -55,6 +55,7 @@ import Foundation
         func readRecipe(_ url:URL,source:URL)throws->(preset:[String:Any],editor:Any) {
             let data=try EmbeddedRecipe.settingsData(url)
             guard let doc=try JSONSerialization.jsonObject(with:data) as? [String:Any] else{throw invalid("Invalid preset")}
+            try RecipeVersions.validate(doc)
             if let preset=doc["pipeline_preset"] as? [String:Any] {return (preset,doc["editor_settings"] ?? NSNull())}
             if doc["tone_in"] != nil {return (doc,NSNull())}
             let snapshot=try FolderPhotoDefaults.decode(data)

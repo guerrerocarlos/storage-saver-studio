@@ -1,6 +1,33 @@
 import Foundation
 import UniformTypeIdentifiers
 
+/// The app release identifies the writer. Only the document format and
+/// processing semantics determine whether this reader can apply the edits.
+enum RecipeVersions {
+    static let schema=1
+    static let engine=1
+
+    static func stamp(_ document:[String:Any],studio:String)->[String:Any] {
+        var result=document
+        result["sss_version"]=studio
+        result["photo_lab_sidecar_version"]=schema
+        result["processing_engine_version"]=engine
+        return result
+    }
+
+    static func validate(_ document:[String:Any])throws {
+        // Legacy sidecars and bare presets can omit these markers.
+        for (key,label,supported) in [("photo_lab_sidecar_version","recipe",schema),
+                                      ("processing_engine_version","processing engine",engine)] {
+            guard let raw=document[key] else{continue}
+            guard let n=raw as? NSNumber,CFGetTypeID(n) != CFBooleanGetTypeID(),n==NSNumber(value:supported) else {
+                throw NSError(domain:"PhotoLab",code:12,userInfo:[NSLocalizedDescriptionKey:
+                    "Unsupported Studio \(label) version. Check for a newer version of Storage Saver Studio."])
+            }
+        }
+    }
+}
+
 enum PhotoSource {
     private enum Kind {case raw,rendered}
 

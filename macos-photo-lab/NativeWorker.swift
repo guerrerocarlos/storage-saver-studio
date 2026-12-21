@@ -990,7 +990,7 @@ final class Worker {
         let digest=try EmbeddedRecipe.fingerprint(source)
         let result=try ExportPairWriter.publish(source:source,folder:folder,stem:source.deletingPathExtension().lastPathComponent,ext:".jpg",image:original,overwrite:nil){file in
             let receipt:[String:Any]=["selected_file":file,"selected_format":"jpeg_original_container","selected_bytes":original.count,"width":w,"height":h,"original_hdr_gain_map":true,"hdr_source":"uncalibrated_original_preserved","raw_bytes":before]
-            var document:[String:Any]=["photo_lab_sidecar_version":1,"source_file":source.lastPathComponent,"source_path":source.path,"output_file":file,"editor_settings":NSNull(),"pipeline_preset":preset,"export_result":receipt,"source_sha256":digest,"source_bytes":before]
+            var document=RecipeVersions.stamp(["source_file":source.lastPathComponent,"source_path":source.path,"output_file":file,"editor_settings":NSNull(),"pipeline_preset":preset,"export_result":receipt,"source_sha256":digest,"source_bytes":before],studio:StudioBuild.version)
             for (key,value) in dates {document[key]=value}
             return try JSONSerialization.data(withJSONObject:document,options:[.prettyPrinted,.sortedKeys])
         }
@@ -1045,8 +1045,8 @@ final class Worker {
         var metadata=NativePipeline.captureProperties(source,opened:rendered,raw:rawInfo)
         var capture:[String:Any]=["width":w,"height":h,"selected_format":format]
         if let metering {capture["auto_exposure"]=metering.filter{$0.key != "meter_ms"}}
-        var recipe:[String:Any]=["photo_lab_sidecar_version":1,"source_file":source.lastPathComponent,
-            "source_bytes":before,"editor_settings":editor,"pipeline_preset":effective,"export_result":capture]
+        var recipe=RecipeVersions.stamp(["source_file":source.lastPathComponent,
+            "source_bytes":before,"editor_settings":editor,"pipeline_preset":effective,"export_result":capture],studio:StudioBuild.version)
         if let virtualCopy {recipe["virtual_copy"]=try JSONSerialization.jsonObject(with:JSONEncoder().encode(virtualCopy))}
         if (editor as? [String:Any])?.isEmpty==true {recipe["editor_settings"]=NSNull()}
         for (key,value) in metadata["SourceDates"] as? [String:String] ?? [:] {recipe[key]=value}

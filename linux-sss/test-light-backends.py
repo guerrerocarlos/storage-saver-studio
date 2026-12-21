@@ -97,7 +97,10 @@ def check(cli, root, backend, nvjpeg):
         reports = [json.loads(line) for line in run.stdout.splitlines()]
         assert len(reports) == 2
         for report in reports:
-            receipt = json.loads(Path(report["sidecar"]).read_text())["export_result"]
+            sidecar = json.loads(Path(report["sidecar"]).read_text())
+            assert sidecar["sss_version"] == (Path(__file__).resolve().parents[1] / "VERSION").read_text().strip()
+            assert sidecar["photo_lab_sidecar_version"] == sidecar["processing_engine_version"] == 1
+            receipt = sidecar["export_result"]
             assert report["engine"] == receipt["engine"]
             for key in ("gpu_raw_stages", "raw_direct", "jpeg_encoder"):
                 assert report[key] == receipt[key]

@@ -6,6 +6,9 @@ case ${1:-} in
 esac
 [[ $# == 1 && "$1" != --* ]] || { echo "Usage: $0 [--cuda|--metal|--cpu] OUTPUT_BINARY" >&2; exit 2; }
 here="$(cd "$(dirname "$0")" && pwd)"
+source "$here/../scripts/version.sh"
+studio_version="$(read_version "$here/../VERSION")"
+version_flag="-DSSS_VERSION=\"$studio_version\""
 tmp="$(mktemp -d)"
 trap 'rm -rf -- "$tmp"' EXIT
 if [[ $backend == auto ]]; then
@@ -28,7 +31,7 @@ if [[ $backend == cuda ]]; then
       break
     fi
   done
-  c++ -std=c++17 -O3 -DSSS_LIGHT "${flags[@]}" -fopenmp -march=native -c "$here/sss_cli.cpp" -o "$tmp/cli.o"
+  c++ -std=c++17 -O3 -DSSS_LIGHT "${flags[@]}" -fopenmp -march=native -c "$version_flag" "$here/sss_cli.cpp" -o "$tmp/cli.o"
   nvcc -std=c++17 -O3 --fmad=false -arch="${SSS_CUDA_ARCH:-sm_75}" -Xcompiler -fopenmp \
     "${flags[@]}" "$here/light_cuda.cu" "$tmp/cli.o" "${libs[@]}" -o "$1"
 elif [[ "$(uname -s)" == Darwin ]]; then
@@ -40,9 +43,9 @@ elif [[ "$(uname -s)" == Darwin ]]; then
     clang++ -std=c++17 -fobjc-arc -O3 -DSSS_METAL -I"$tmp" -c "$here/light_metal.mm" -o "$tmp/metal.o"
     args+=(-DSSS_METAL "$tmp/metal.o" -framework Metal -framework Foundation)
   fi
-  clang++ -std=c++17 -O3 "${args[@]}" -Xpreprocessor -fopenmp -I"$raw/include" -I"$jpeg/include" -I"$lcms/include" -I"$omp/include" -I"$json/include" "$here/sss_cli.cpp" -L"$raw/lib" -L"$jpeg/lib" -L"$lcms/lib" -L"$omp/lib" -lraw_r -ljpeg -llcms2 -lomp -o "$1"
+  clang++ -std=c++17 -O3 "${args[@]}" -Xpreprocessor -fopenmp -I"$raw/include" -I"$jpeg/include" -I"$lcms/include" -I"$omp/include" -I"$json/include" "$version_flag" "$here/sss_cli.cpp" -L"$raw/lib" -L"$jpeg/lib" -L"$lcms/lib" -L"$omp/lib" -lraw_r -ljpeg -llcms2 -lomp -o "$1"
 elif [[ $backend == metal ]]; then
   echo "Metal builds require macOS" >&2; exit 2
 else
-  c++ -std=c++17 -O3 -DSSS_LIGHT -fopenmp -march=native "$here/sss_cli.cpp" -ljpeg -lraw_r -llcms2 -o "$1"
+  c++ -std=c++17 -O3 -DSSS_LIGHT -fopenmp -march=native "$version_flag" "$here/sss_cli.cpp" -ljpeg -lraw_r -llcms2 -o "$1"
 fi

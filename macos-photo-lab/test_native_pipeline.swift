@@ -348,6 +348,16 @@ import Darwin
             precondition(CGImageMetadataCopyStringValueWithPath(tags,nil,"dc:subject[0]" as CFString) as String? == "Asunción & river",format+" re-export keywords")
             let embeddedJSON=try JSONSerialization.jsonObject(with:embedded.data) as! [String:Any]
             let local=try JSONSerialization.jsonObject(with:Data(contentsOf:URL(fileURLWithPath:report["sidecar"] as! String))) as! [String:Any]
+            for document in [embeddedJSON,local] {
+                precondition(document["sss_version"] as? String==StudioBuild.version)
+                precondition(document["photo_lab_sidecar_version"] as? Int==1)
+                precondition(document["processing_engine_version"] as? Int==1)
+            }
+            precondition(edits.contains{$0.name=="SSS version" && $0.value==StudioBuild.version})
+            precondition(edits.contains{$0.name=="Recipe version" && $0.value=="1"})
+            precondition(edits.contains{$0.name=="Engine version" && $0.value=="1"})
+            let oldFields=PhotoInfo.versionFields(["photo_lab_sidecar_version":1])
+            precondition(oldFields.map(\.value)==["Unknown","1","Unknown"])
             for (key,field) in OriginalDates.xmpNames {
                 let value=CGImageMetadataCopyStringValueWithPath(tags,nil,("sss:"+field) as CFString) as String?
                 precondition(value != nil && value==embeddedJSON[key] as? String && value==local[key] as? String,field)

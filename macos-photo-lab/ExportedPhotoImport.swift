@@ -99,6 +99,7 @@ struct ExportedPhotoImport {
         let url=settings.url,embedded=settings.embedded
         let data=try url.map({try Data(contentsOf:$0)}) ?? embedded?.data
         let doc=try data.flatMap{try JSONSerialization.jsonObject(with:$0) as? [String:Any]}
+        if let document=doc ?? settings.folder {try RecipeVersions.validate(document)}
         sourceDigest=embedded?.digest ?? doc?["source_sha256"] as? String
         archiveDay=ArchiveDay(doc?["source_archive_date"] as? String)
         let bytes=embedded?.sourceBytes ?? (doc?["source_bytes"] as? NSNumber)?.int64Value
@@ -107,12 +108,12 @@ struct ExportedPhotoImport {
                 sidecar=decoded;useOutputReference=false;mapped=false;sourceBytes=bytes
             } else {
                 guard let doc,
-                      doc["photo_lab_sidecar_version"] as? Int==1,
+                      doc["photo_lab_sidecar_version"] as? Int==RecipeVersions.schema,
                       let preset=doc["pipeline_preset"] as? [String:Any],
                       let name=doc["source_file"] as? String else{throw Self.failure("Invalid export settings.")}
                 let receipt=doc["export_result"] as? [String:Any]
                 let state=try FolderPhotoDefaults.recipeSnapshot(preset,meter:receipt?["auto_exposure"] as? [String:Any],requireMeter:true)
-                sidecar=PhotoLabSidecar(photoLabSidecarVersion:1,editorSettings:state,sourceFile:name,sourcePath:doc["source_path"] as? String,outputFile:doc["output_file"] as? String,virtualCopy:nil)
+                sidecar=PhotoLabSidecar(photoLabSidecarVersion:RecipeVersions.schema,editorSettings:state,sourceFile:name,sourcePath:doc["source_path"] as? String,outputFile:doc["output_file"] as? String,virtualCopy:nil)
                 useOutputReference=true;mapped=false;sourceBytes=bytes
             }
         } else if let doc=settings.folder,
@@ -126,7 +127,7 @@ struct ExportedPhotoImport {
             let source=root.appendingPathComponent(relative).standardizedFileURL
             guard source.resolvingSymlinksInPath().path.hasPrefix(root.resolvingSymlinksInPath().path+"/") else{throw Self.failure("Original path escapes its recorded folder.")}
             let state=try FolderPhotoDefaults.recipeSnapshot(preset,meter:entry["auto_exposure"] as? [String:Any],requireMeter:true)
-            sidecar=PhotoLabSidecar(photoLabSidecarVersion:1,editorSettings:state,sourceFile:source.lastPathComponent,sourcePath:source.path,outputFile:image.lastPathComponent,virtualCopy:nil)
+            sidecar=PhotoLabSidecar(photoLabSidecarVersion:RecipeVersions.schema,editorSettings:state,sourceFile:source.lastPathComponent,sourcePath:source.path,outputFile:image.lastPathComponent,virtualCopy:nil)
             useOutputReference=true;mapped=true;sourceBytes=(entry["source_bytes"] as? NSNumber)?.int64Value
         } else if let doc=settings.folder,doc["originals"]==nil,
                   let folder=doc["original_folder"] as? String,
@@ -136,10 +137,10 @@ struct ExportedPhotoImport {
             let adaptive=(preset["auto_exposure"] as? [String:Any])?["creative"] as? Bool == true
             let measured=adaptive ? try meter?(source,preset):nil
             let state=try FolderPhotoDefaults.recipeSnapshot(preset,meter:measured,requireMeter:true)
-            sidecar=PhotoLabSidecar(photoLabSidecarVersion:1,editorSettings:state,sourceFile:source.lastPathComponent,sourcePath:source.path,outputFile:image.lastPathComponent,virtualCopy:nil)
+            sidecar=PhotoLabSidecar(photoLabSidecarVersion:RecipeVersions.schema,editorSettings:state,sourceFile:source.lastPathComponent,sourcePath:source.path,outputFile:image.lastPathComponent,virtualCopy:nil)
             useOutputReference=true;mapped=true;sourceBytes=nil
         } else {throw Self.failure("No matching settings file: "+Self.sidecarURL(for:image).lastPathComponent)}
-        guard sidecar.photoLabSidecarVersion==1,
+        guard sidecar.photoLabSidecarVersion==RecipeVersions.schema,
               let name=sidecar.sourceFile,!name.isEmpty,name==URL(fileURLWithPath:name).lastPathComponent else {
             throw Self.failure("The settings do not identify an original source photo.")
         }

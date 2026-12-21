@@ -386,6 +386,9 @@ The native close, minimize and zoom/full-screen buttons share the top toolbar, w
    with Red, Green and Blue columns. The row labels match **Curves → RGB**.
    Hover over a row label for its full name or a number for its exact value.
    **Copy matrix** copies the full-precision table with tab-separated columns.
+   **Studio edits** lists the SSS release, recipe format and processing engine
+   recorded in the selected file. Older recipes show **Unknown** for missing
+   versions. Opening an old photo leaves its metadata untouched.
    These are the settings recorded in the file. Unsaved adjustments appear
    here only after a new export. Metadata is read locally in the background
    while the panel is open.
@@ -437,6 +440,15 @@ The native close, minimize and zoom/full-screen buttons share the top toolbar, w
    Studio recipes on re-encoding. The local sidecar retains the absolute path,
    final filename, file size and timings. Byte-for-byte HDR passthrough keeps
    the original metadata unchanged and records the new recipe only in the sidecar.
+   The embedded recipe, export sidecar and newly saved folder defaults use
+   three separate version fields. `sss_version` identifies the release that
+   wrote the settings. `photo_lab_sidecar_version` (currently 1) identifies
+   the JSON format. `processing_engine_version` (currently 1) identifies the
+   rendering behavior. The XMP `v1` prefix describes the compression wrapper.
+   Studio accepts compatible settings from other releases and keeps reading
+   older settings without engine information. It refuses to apply unsupported
+   recipe or engine versions. A future breaking change needs an explicit
+   migration or a compatible rendering path before raising either version.
    The native app and CLI also write a readable summary of the applied
    settings to EXIF User Comment on new JPEG and AVIF encodes. In Preview,
    press **⌘I**, choose the **ⓘ** tab and expand **Exif**. Re-export replaces

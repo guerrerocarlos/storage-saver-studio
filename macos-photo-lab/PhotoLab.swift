@@ -1860,7 +1860,8 @@ final class Model: ObservableObject {
                 guard info.isDirectory==true,info.isSymbolicLink != true else{throw CocoaError(.fileWriteInvalidFileName)}
                 let pipeline=NativePipeline.preset(settings:snapshot.controls.dictionary,advanced:snapshot.advanced.dictionary,baseline:try NativePipeline.loadBaseline())
                 let editor=try JSONSerialization.jsonObject(with:JSONEncoder().encode(snapshot))
-                let data=try JSONSerialization.data(withJSONObject:["editor_settings":editor,"pipeline_preset":pipeline],options:[.prettyPrinted,.sortedKeys])
+                let document=RecipeVersions.stamp(["editor_settings":editor,"pipeline_preset":pipeline],studio:StudioBuild.version)
+                let data=try JSONSerialization.data(withJSONObject:document,options:[.prettyPrinted,.sortedKeys])
                 if fm.fileExists(atPath:file.path) || (try? fm.destinationOfSymbolicLink(atPath:file.path)) != nil {
                     let info=try file.resourceValues(forKeys:[.isRegularFileKey,.isSymbolicLinkKey])
                     guard info.isRegularFile==true,info.isSymbolicLink != true else{throw CocoaError(.fileWriteInvalidFileName)}

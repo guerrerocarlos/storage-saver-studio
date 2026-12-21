@@ -378,13 +378,11 @@ enum FolderPhotoDefaults {
     }
     static func decode(_ data:Data)throws->UnsavedSettings {
         let object=try JSONSerialization.jsonObject(with:data) as? [String:Any] ?? [:]
+        try RecipeVersions.validate(object)
         var snapshot:UnsavedSettings
         if object["photo_settings_version"] as? Int==2 {
             snapshot=try CompactPhotoSettings.decode(data)
         } else if let editor=object["editor_settings"] as? [String:Any] {
-            if let version=object["photo_lab_sidecar_version"] as? Int,version != 1 {
-                throw CocoaError(.coderInvalidValue)
-            }
             let settingsData=try JSONSerialization.data(withJSONObject:editor)
             snapshot=try JSONDecoder().decode(UnsavedSettings.self,from:settingsData)
         } else if let preset=object["pipeline_preset"] as? [String:Any] {

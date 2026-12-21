@@ -80,11 +80,13 @@ struct PhotoInfo:Sendable {
         if let metadata,let recipe=EmbeddedRecipe.read(metadata),
            let doc=(try? JSONSerialization.jsonObject(with:recipe.data)) as? [String:Any] {
             let comment=exif["UserComment"] as? String ?? ""
+            var edits=versionFields(doc)
             if let summary=EmbeddedRecipe.summary(doc,sourceHDR:comment.hasPrefix("SSS [") && comment.contains(", original gain")) {
-                var edits=[Field("Original",summary.source),Field("Output",summary.output),Field("Exposure",summary.exposure)]
+                edits.insert(contentsOf:[Field("Original",summary.source),Field("Output",summary.output)],at:0)
+                edits.append(Field("Exposure",summary.exposure))
                 for group in summary.groups {edits.append(contentsOf:group.map(Field.init))}
-                info.add("Studio edits","slider.horizontal.3",edits,expanded:true)
             }
+            info.add("Studio edits","slider.horizontal.3",edits,expanded:true)
             recipeFields=fields(doc,recipe:true)
         }
         info.add("File","doc",file)
@@ -114,6 +116,17 @@ struct PhotoInfo:Sendable {
         }
         info.add("Full Studio recipe","slider.horizontal.3",recipeFields)
         return info
+    }
+
+    static func versionFields(_ doc:[String:Any])->[Field] {
+        let studio=(doc["sss_version"] as? String)?.trimmingCharacters(in:.whitespacesAndNewlines) ?? ""
+        func number(_ key:String)->String {
+            guard let n=doc[key] as? NSNumber,CFGetTypeID(n) != CFBooleanGetTypeID(),let v=n as? Int,v>0 else{return "Unknown"}
+            return String(v)
+        }
+        return [Field("SSS version",studio.isEmpty ? "Unknown":studio),
+                Field("Recipe version",number("photo_lab_sidecar_version")),
+                Field("Engine version",number("processing_engine_version"))]
     }
 
     private static func capture(_ props:[String:Any],_ exif:[String:Any])->[Field] {

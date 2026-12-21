@@ -51,6 +51,7 @@ class GpuFrame;
 #include "ultrahdr_api.h"
 #endif
 using json=nlohmann::json;
+static constexpr int recipeSchema=1,processingEngine=1;
 using Clock=std::chrono::steady_clock;
 static long ms(Clock::time_point t){return std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now()-t).count();}
 namespace fs=std::filesystem;
@@ -629,7 +630,8 @@ static json exportOne(const fs::path& source,const fs::path& out,const json& pre
     if(!fallback.empty())receipt["cpu_reason"]=fallback;
     receipt["kernel"]=selectedKernel;receipt["metadata_mode"]=persistentMetadata?"persistent":"per-file";receipt["input_buffer"]=bufferRaw&&bytes>0&&bytes<=256ull*1024*1024;
 #endif
-    writeJSON(side,{{"photo_lab_sidecar_version",1},{"source_file",source.filename().string()},{"source_path",source.string()},{"output_file",file.filename().string()},{"pipeline_preset",preset},{"export_result",receipt}});
+    writeJSON(side,{{"sss_version",SSS_VERSION},{"photo_lab_sidecar_version",recipeSchema},
+                    {"processing_engine_version",processingEngine},{"source_file",source.filename().string()},{"source_path",source.string()},{"output_file",file.filename().string()},{"pipeline_preset",preset},{"export_result",receipt}});
     json report={{"file",file.string()},{"sidecar",side.string()},{"folder",folder.string()},{"sizes",{{format,resultSize}}},{"development_ms",development},{"export_ms",ms(start)},{"original_bytes",bytes},{"target_width",w},{"target_height",h},{"engine","sss-linux-cpu"}};
     if(!metering.is_null())report["auto_exposure"]=metering;
     report["stage_ms"]=timings;
@@ -680,7 +682,12 @@ int main(int argc,char** argv){
         if(out.empty()||sources.empty()||threads<1||threads>16||jobs<1||jobs>12||jobs*threads>std::max(1,omp_get_num_procs()))throw std::runtime_error("Missing/invalid arguments; use --help");
         auto readPreset=[](const fs::path& path){
             std::ifstream f(path);if(!f)throw std::runtime_error("Cannot read preset: "+path.string());
-            json doc;f>>doc;return doc.contains("pipeline_preset")?doc["pipeline_preset"]:doc;
+            json doc;f>>doc;
+            if(doc.contains("photo_lab_sidecar_version") && doc["photo_lab_sidecar_version"]!=recipeSchema)
+                throw std::runtime_error("Unsupported Studio recipe version");
+            if(doc.contains("processing_engine_version") && doc["processing_engine_version"]!=processingEngine)
+                throw std::runtime_error("Unsupported Studio processing engine version");
+            return doc.contains("pipeline_preset")?doc["pipeline_preset"]:doc;
         };
         std::vector<json> presets;
         for(const auto& source:sources)

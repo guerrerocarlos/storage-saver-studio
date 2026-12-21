@@ -51,6 +51,9 @@ On the Mac, click **ⓘ** beside **Edit** to inspect the selected photo. Search
 metadata by name or value, expand a section, or right-click a value to copy
 it. If a saved export is linked, switch between **Saved export** and
 **Original** to compare the embedded Studio edits and capture details.
+Under **Studio edits**, you can see which SSS release exported the photo,
+the recipe format version and the processing engine version. A missing
+version on an older export appears as **Unknown**.
 
 To read a summary of the edits in macOS Preview, open a new Studio JPEG or
 AVIF export, press **⌘I**, select the **ⓘ** tab and expand **Exif → User Comment**.

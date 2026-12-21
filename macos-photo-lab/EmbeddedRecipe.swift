@@ -172,7 +172,7 @@ struct EmbeddedRecipe {
         }}
         guard result==Z_OK,size==length,
               let doc=(try? JSONSerialization.jsonObject(with:json)) as? [String:Any],
-              doc["photo_lab_sidecar_version"] as? Int==1,doc["source_path"]==nil,doc["output_file"]==nil,
+              doc["photo_lab_sidecar_version"] as? Int==RecipeVersions.schema,doc["source_path"]==nil,doc["output_file"]==nil,
               let name=doc["source_file"] as? String,!name.isEmpty,name != ".",name != "..",
               !name.contains("/"),!name.contains("\0"),name==field("SourceFile"),
               let bytes=(doc["source_bytes"] as? NSNumber)?.int64Value,bytes>0,

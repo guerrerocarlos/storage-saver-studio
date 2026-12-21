@@ -23,4 +23,8 @@ afc_flags=(-I "$afc_brew/opt/libimobiledevice/include" -I "$afc_brew/opt/libplis
 if [[ -f "$afc_brew/opt/libimobiledevice/include/libimobiledevice/afc.h" && -f "$afc_brew/opt/libplist/include/plist/plist.h" ]]; then
   afc_flags+=(-I "$native_dir/afc")
 fi
-native_flags=(-import-objc-header "$native_dir/NativeImage.h" "$build_dir/NativeImage.o" -L"$raw/lib" -L"$jpeg/lib" -L"$avif/lib" -L"$uhdr" -lraw -ljpeg -lavif -luhdr -lc++ -Xlinker -rpath -Xlinker "$uhdr")
+# Stamp the GUI, CLI and test worker from VERSION, including standalone CLI launches.
+source "$root/scripts/version.sh"
+studio_version="$(read_version "$root/VERSION")"
+printf 'enum StudioBuild { static let version = "%s" }\n' "$studio_version" > "$build_dir/StudioBuild.swift"
+native_flags=("$build_dir/StudioBuild.swift" -import-objc-header "$native_dir/NativeImage.h" "$build_dir/NativeImage.o" -L"$raw/lib" -L"$jpeg/lib" -L"$avif/lib" -L"$uhdr" -lraw -ljpeg -lavif -luhdr -lc++ -Xlinker -rpath -Xlinker "$uhdr")

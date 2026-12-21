@@ -25,5 +25,8 @@ fail "$cli" --preset "$tmp/heic.json" --source "$tmp/input.CR3" --out "$tmp/heic
 grep -q 'JPEG SDR/Ultra HDR only' "$tmp/stderr"
 fail "$cli" --preset "$tmp/preset.json" --source "$tmp/input.JPG" --out "$tmp/jpeg"
 grep -Eq 'CR2/CR3(/DNG)? only' "$tmp/stderr"
+printf '{"processing_engine_version":2,"pipeline_preset":{}}\n' > "$tmp/future.json"
+fail "$cli" --preset "$tmp/future.json" --source "$tmp/input.CR3" --out "$tmp/future"
+grep -q 'Unsupported Studio processing engine version' "$tmp/stderr"
 test ! -s "$tmp/input.CR3"
 echo "Linux CLI guard and unsupported-input tests passed"

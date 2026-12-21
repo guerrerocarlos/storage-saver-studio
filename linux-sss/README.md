@@ -6,6 +6,13 @@ The pilot deliberately accepts CR2/CR3 with identity crop and JPEG SDR/Ultra HDR
 
 ## Build and run
 
+The CLI and SSS Light write the release from the repository's `VERSION` file
+as `sss_version` in each export sidecar. The recipe format
+(`photo_lab_sidecar_version`) and rendering behavior
+(`processing_engine_version`) are versioned independently. Both start at 1.
+Legacy presets without version fields remain supported. The CLI rejects
+explicitly unsupported format or engine versions before rendering.
+
 Install the C++ compiler/OpenMP, LibRaw, libjpeg-turbo, LittleCMS and nlohmann/json development headers, plus ExifTool. Build the same pinned libultrahdr 2.0.2 source used by Studio with static libraries (see root setup). Pass its source directory, static build directory and a new output executable path:
 
 ```sh

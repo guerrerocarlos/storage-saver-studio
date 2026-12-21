@@ -60,6 +60,18 @@ import Foundation
         precondition(legacy.resolve(known:[raw,other],associated:[])==nil)
         precondition(legacy.resolve(known:[raw,other],associated:[other])==other.standardizedFileURL)
         precondition(legacy.state.controls.exposure==0.5)
+        json["sss_version"]="99.0.0"
+        json["processing_engine_version"]=1
+        try write(to:adjacent)
+        let compatible=try ExportedPhotoImport(image:image)
+        precondition(compatible.sidecar.editorSettings==legacy.sidecar.editorSettings)
+        json["processing_engine_version"]=2
+        try write(to:adjacent)
+        precondition((try? ExportedPhotoImport(image:image))==nil)
+        precondition((try? FolderPhotoDefaults.decode(Data(contentsOf:adjacent)))==nil)
+        json.removeValue(forKey:"processing_engine_version")
+        json.removeValue(forKey:"sss_version")
+        try write(to:adjacent)
         let hiddenLegacy=sidecar.deletingLastPathComponent().appendingPathComponent(adjacent.lastPathComponent)
         json["source_path"]=raw.path;try write(to:hiddenLegacy)
         let hidden=try ExportedPhotoImport(image:image)
