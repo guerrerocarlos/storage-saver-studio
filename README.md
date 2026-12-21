@@ -54,6 +54,9 @@ it. If a saved export is linked, switch between **Saved export** and
 Under **Studio edits**, you can see which SSS release exported the photo,
 the recipe format version and the processing engine version. A missing
 version on an older export appears as **Unknown**.
+Open **Full Studio recipe** to inspect the saved tone curve. Hover over the
+graph or step through the input and output pairs with the arrows. **Copy tone
+curve** copies every pair at full precision.
 
 To read a summary of the edits in macOS Preview, open a new Studio JPEG or
 AVIF export, press **⌘I**, select the **ⓘ** tab and expand **Exif → User Comment**.

@@ -328,6 +328,12 @@ import Darwin
             let recipeFields=inspected.sections.first{$0.title=="Full Studio recipe"}!.fields
             let matrix=recipeFields.first{$0.name=="Pipeline preset › color coefficients"}?.matrix
             precondition(matrix?.rows.count==13 && matrix?.rows.first?.count==3)
+            let tone=recipeFields.first{$0.name=="Pipeline preset › tone curve"}!.curve!
+            let inputs=job["tone_in"] as! [Double],outputs=job["tone_out"] as! [Double]
+            precondition(tone.points.count==inputs.count && inputs.count==outputs.count)
+            for (i,p) in tone.points.enumerated() {
+                precondition(abs(Double(p.x)-inputs[i])<1e-14 && abs(Double(p.y)-outputs[i])<1e-14)
+            }
             let infoTags=inspected.sections.first{$0.title=="XMP"}!.fields
             precondition(infoTags.contains{$0.name=="sss:SourceSHA256" && $0.value==embedded.digest})
             precondition(!infoTags.contains{$0.name=="sss:Recipe"})

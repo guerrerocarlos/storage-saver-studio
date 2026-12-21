@@ -74,7 +74,7 @@ struct PhotoInfoSections:View {
                     if sections.isEmpty && !query.isEmpty {Text("No matching metadata")}
                     ForEach(sections,id:\.title) {section in
                         let open=section.expanded != toggled.contains(section.title)
-                        PhotoInfoCard(section:section,searching:!query.isEmpty,expanded:open) {
+                        PhotoInfoCard(section:section,query:query,expanded:open) {
                             toggled.formSymmetricDifference([section.title])
                         }
                     }
@@ -88,7 +88,8 @@ struct PhotoInfoSections:View {
 
 private struct PhotoInfoCard:View {
     let section:PhotoInfo.Section
-    let searching:Bool
+    let query:String
+    private var searching:Bool {!query.isEmpty}
     let expanded:Bool
     let toggle:()->Void
 
@@ -110,6 +111,8 @@ private struct PhotoInfoCard:View {
                     let field=section.fields[index]
                     if let matrix=field.matrix {
                         CoefficientTable(title:field.name,matrix:matrix)
+                    } else if let curve=field.curve {
+                        RecipeToneCurve(title:field.name,curve:curve,query:query).id(field.name)
                     } else {
                         HStack(alignment:.firstTextBaseline,spacing:8) {
                             Text(verbatim:field.name).foregroundStyle(UITheme.color("text.secondary"))
@@ -127,6 +130,89 @@ private struct PhotoInfoCard:View {
                 }
             }
         }.padding(10).background(UITheme.color("window.card"),in:RoundedRectangle(cornerRadius:9))
+    }
+}
+
+struct RecipeToneCurve:View {
+    let title:String
+    let curve:PhotoInfo.ToneCurve
+    var query=""
+    @State private var selected:Int?
+    private let inset:CGFloat=8
+
+    private func copyPairs() {
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(curve.tabSeparated,forType:.string)
+    }
+
+    var body:some View {
+        let index=min(selected ?? curve.matchingPoint(query) ?? curve.nearest(to:0.5),curve.points.count-1)
+        let pair=curve.pairs[index]
+        VStack(alignment:.leading,spacing:5) {
+            HStack {
+                Text(verbatim:title).font(.system(size:12,weight:.medium))
+                Spacer(minLength:4)
+                Button(action:copyPairs) {Image(systemName:"doc.on.doc")}
+                    .buttonStyle(.plain).focusEffectDisabled()
+                    .accessibilityLabel("Copy tone curve")
+                    .help("Copy all tone input and output pairs at full precision as a tab-separated table")
+            }
+            VStack(spacing:0) {
+                GeometryReader {geo in
+                    Canvas {context,size in
+                        let box=CGRect(origin:.zero,size:size).insetBy(dx:inset,dy:inset)
+                        let transform=CGAffineTransform(a:box.width,b:0,c:0,d:-box.height,tx:box.minX,ty:box.maxY)
+                        let ink=UITheme.color("text.primary")
+                        var grid=Path()
+                        for i in 0...4 {
+                            let t=CGFloat(i)/4
+                            grid.move(to:CGPoint(x:t,y:0));grid.addLine(to:CGPoint(x:t,y:1))
+                            grid.move(to:CGPoint(x:0,y:t));grid.addLine(to:CGPoint(x:1,y:t))
+                        }
+                        context.stroke(grid.applying(transform),with:.color(ink.opacity(0.12)),lineWidth:0.7)
+                        var identity=Path()
+                        identity.move(to:.zero);identity.addLine(to:CGPoint(x:1,y:1))
+                        context.stroke(identity.applying(transform),with:.color(ink.opacity(0.45)),style:StrokeStyle(lineWidth:1,dash:[4,4]))
+                        context.stroke(curve.path.applying(transform),with:.color(ink),lineWidth:1.6)
+                        let p=curve.points[index].applying(transform)
+                        var guides=Path()
+                        guides.move(to:CGPoint(x:box.minX,y:p.y));guides.addLine(to:p)
+                        guides.addLine(to:CGPoint(x:p.x,y:box.maxY))
+                        context.stroke(guides,with:.color(ink.opacity(0.5)),lineWidth:1)
+                        context.fill(Path(ellipseIn:CGRect(x:p.x-3.5,y:p.y-3.5,width:7,height:7)),with:.color(ink))
+                    }
+                    .contentShape(Rectangle())
+                    .onContinuousHover {phase in
+                        if case .active(let point)=phase {
+                            let next=curve.nearest(to:(point.x-inset)/max(1,geo.size.width-2*inset))
+                            if next != selected {selected=next}
+                        }
+                    }
+                    .help("Input runs left to right. Output runs bottom to top. The dashed line shows unchanged tones.")
+                }.frame(height:136)
+                Divider()
+                HStack(spacing:4) {
+                    reading("Tone in",pair.input)
+                    Image(systemName:"arrow.right").foregroundStyle(UITheme.color("text.secondary"))
+                    reading("Tone out",pair.output)
+                    Button {selected=index-1} label:{Image(systemName:"chevron.left")}
+                        .disabled(index==0).accessibilityLabel("Previous tone point")
+                    Text("\(index+1)/\(curve.points.count)").monospacedDigit()
+                    Button {selected=index+1} label:{Image(systemName:"chevron.right")}
+                        .disabled(index==curve.points.count-1).accessibilityLabel("Next tone point")
+                }.font(.caption).buttonStyle(.plain).focusEffectDisabled()
+                 .padding(.horizontal,8).padding(.vertical,6)
+            }.background(UITheme.color("window.chrome"),in:RoundedRectangle(cornerRadius:6))
+        }.contextMenu {Button("Copy tone curve",action:copyPairs)}
+         .onChange(of:query) {selected=nil}
+    }
+
+    private func reading(_ label:String,_ cell:PhotoInfo.Cell)->some View {
+        VStack(spacing:2) {
+            Text(label).foregroundStyle(UITheme.color("text.secondary"))
+            Text(verbatim:cell.display).font(.system(size:11,design:.monospaced))
+                .lineLimit(1).minimumScaleFactor(0.8).accessibilityLabel(cell.exact)
+        }.frame(maxWidth:.infinity).help(cell.exact)
     }
 }
 

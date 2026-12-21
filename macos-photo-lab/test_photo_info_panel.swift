@@ -30,13 +30,47 @@ import SwiftUI
         }
         precondition(PhotoInfo.fields(["coefficients":numbers])[0].matrix==nil)
         precondition(PhotoInfo.fields(["color_coefficients":[[1,2]]],recipe:true)[0].matrix==nil)
+        let inputs=[0.0,0.00034535591839812696,0.25,1.0]
+        let outputs=[0.0,0.0039663356728851795,0.375,1.0]
+        let preset=["tone_in":inputs,"tone_out":outputs]
+        let tones=PhotoInfo.fields(["pipeline_preset":preset,"editor_settings":["advanced":[
+            "toneIn":inputs,"toneOut":outputs,"defaultToneIn":inputs,"defaultToneOut":outputs]]],recipe:true)
+        precondition(tones.count==3 && tones.allSatisfy{$0.curve != nil})
+        let tone=tones.first{$0.name=="Pipeline preset › tone curve"}!
+        let curve=tone.curve!
+        for query in ["tone_in","tone_out","Tone in","Pipeline preset › tone out","0.00396633567","0.00397"] {
+            precondition(tone.matches(query))
+        }
+        let pairs=curve.tabSeparated.split(separator:"\n")
+        precondition(pairs.count==inputs.count+1 && pairs.first=="Tone in\tTone out")
+        for (i,row) in pairs.dropFirst().enumerated() {
+            precondition(row.split(separator:"\t").compactMap{Double($0)}==[inputs[i],outputs[i]])
+            precondition(curve.nearest(to:inputs[i])==i)
+        }
+        precondition(curve.nearest(to:-1)==0 && curve.nearest(to:1.1)==3 && curve.nearest(to:0.24)==2)
+        precondition(curve.matchingPoint("0.00397")==1 && curve.matchingPoint("0.375")==2)
+        let spline:[String:Any]=["tone_in":[0,1],"tone_out":[0,1],"tone_bezier":[[0.25,0.1,0.75,0.9]]]
+        let splinePath=PhotoInfo.fields(spline,recipe:true).compactMap(\.curve).first!.path
+        var cubic=false
+        splinePath.forEach {if case .curve=$0 {cubic=true}}
+        precondition(cubic)
+        precondition(PhotoInfo.fields(preset).count==2)
+        for invalid:[String:Any] in [["tone_in":inputs],["tone_in":inputs,"tone_out":[0,1]],
+            ["tone_in":[0,0],"tone_out":[0,1]],["tone_in":[0,1],"tone_out":[true,false]],
+            ["tone_in":[0,1],"tone_out":[0,1.1]]] {
+            let rows=PhotoInfo.fields(invalid,recipe:true)
+            precondition(rows.count==invalid.count && rows.allSatisfy{$0.curve==nil})
+        }
         for width in [280.0,420.0] {
             let table=CoefficientTable(title:field.name,matrix:matrix).frame(width:width)
             let size=NSHostingView(rootView:table).fittingSize
             precondition(size.width<=width+1 && (220...330).contains(size.height),"Unexpected matrix size \(size)")
+            let graph=RecipeToneCurve(title:tone.name,curve:curve).frame(width:width)
+            let graphSize=NSHostingView(rootView:graph).fittingSize
+            precondition(graphSize.width<=width+1 && (180...240).contains(graphSize.height),"Unexpected graph size \(graphSize)")
         }
         let recipe=PhotoInfo.Section(title:"Full Studio recipe",icon:"tag",
-            fields:section("Recipe",161).fields+[field],expanded:false)
+            fields:section("Recipe",161).fields+[field,tone],expanded:false)
         let info=PhotoInfo(sections:[section("Camera & capture",9,open:true),section("Studio edits",12,open:true),
                                      section("File",4),section("EXIF",43),section("XMP",75),recipe])
         let host=NSHostingView(rootView:PhotoInfoSections(filename:"Sample.jpg",info:info,query:"",toggled:.constant([])))
@@ -71,6 +105,8 @@ import SwiftUI
         precondition(doc.frame.height>initial+2000)
         layout([],query:"color coefficients")
         precondition(doc.frame.height<initial)
+        layout([],query:"tone out")
+        precondition(doc.frame.height>180 && doc.frame.height<initial)
         layout([],query:"Field 1")
         layout([])
         precondition(abs(doc.frame.height-initial)<1)

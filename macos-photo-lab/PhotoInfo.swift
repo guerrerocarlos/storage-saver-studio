@@ -1,30 +1,92 @@
 import Foundation
 import ImageIO
+import struct SwiftUI.Path
 
 /// Read the file's metadata independently of preview development and unsaved edits.
 struct PhotoInfo:Sendable {
     struct Field:Sendable {
         let name:String,value:String
         let matrix:CoefficientMatrix?
-        init(_ name:String,_ value:String) {self.name=name;self.value=value;matrix=nil}
+        let curve:ToneCurve?
+        init(_ name:String,_ value:String) {self.name=name;self.value=value;matrix=nil;curve=nil}
         init(_ name:String,matrix:CoefficientMatrix) {
-            self.name=name;self.matrix=matrix
+            self.name=name;self.matrix=matrix;curve=nil
             value=matrix.tabSeparated
+        }
+        init(_ name:String,curve:ToneCurve) {
+            self.name=name;self.curve=curve;matrix=nil
+            value=curve.tabSeparated
         }
         func matches(_ query:String)->Bool {
             name.localizedCaseInsensitiveContains(query) || value.localizedCaseInsensitiveContains(query) ||
+            curve?.matches(query) == true ||
             matrix?.rows.contains(where:{$0.contains(where:{$0.display.contains(query)})}) == true
         }
     }
-    struct CoefficientMatrix:Sendable {
-        struct Cell:Sendable {
-            let exact:String,display:String
-            init(_ n:NSNumber) {
-                exact=n is NSDecimalNumber ? n.stringValue:String(n.doubleValue)
-                let v=n.doubleValue
-                display=v==0 ? "0":String(format:abs(v)<0.00001 || abs(v)>=100 ? "%.2e":"%.5f",v)
+    struct Cell:Sendable {
+        let exact:String,display:String
+        init(_ n:NSNumber) {
+            exact=n is NSDecimalNumber ? n.stringValue:String(n.doubleValue)
+            let v=n.doubleValue
+            display=v==0 ? "0":String(format:abs(v)<0.00001 || abs(v)>=100 ? "%.2e":"%.5f",v)
+        }
+    }
+    struct ToneCurve:Sendable {
+        let points:[CGPoint]
+        let pairs:[(input:Cell,output:Cell)]
+        let path:Path
+        let tabSeparated:String
+
+        let aliases:[String]
+        init?(_ dict:[String:Any],input:String,output:String,bezier:String,aliases:[String]) {
+            guard let xs=dict[input] as? [NSNumber],let ys=dict[output] as? [NSNumber],
+                  xs.count>=2,xs.count==ys.count,
+                  (xs+ys).allSatisfy({CFGetTypeID($0) != CFBooleanGetTypeID()}) else{return nil}
+            let knots=LuminanceKnots(inputs:xs.map(\.doubleValue),outputs:ys.map(\.doubleValue))
+            guard knots.valid else{return nil}
+            self.aliases=aliases+[input,output]
+            points=zip(knots.inputs,knots.outputs).map{CGPoint(x:$0,y:$1)}
+            pairs=zip(xs,ys).map{(Cell($0),Cell($1))}
+            tabSeparated=(["Tone in\tTone out"]+pairs.map{$0.input.exact+"\t"+$0.output.exact}).joined(separator:"\n")
+
+            // Build the normalized path during the background metadata read.
+            var line=Path()
+            line.move(to:points[0])
+            if let handles=dict[bezier] as? [[Double]],handles.count==points.count-1,
+               handles.allSatisfy({$0.count==4 && $0.allSatisfy{(0...1).contains($0)}}) {
+                let spline=BezierCurve(x:knots.inputs,y:knots.outputs,handles:handles)
+                for i in handles.indices {
+                    let c=spline.control(i)
+                    line.addCurve(to:points[i+1],control1:c[1],control2:c[2])
+                }
+            } else {
+                for p in points.dropFirst() {line.addLine(to:p)}
+            }
+            path=line
+        }
+
+        func nearest(to input:Double)->Int {
+            var low=0,high=points.count-1
+            while low<high {
+                let mid=(low+high)/2
+                if points[mid].x<input {low=mid+1} else {high=mid}
+            }
+            return low>0 && input-points[low-1].x<points[low].x-input ? low-1:low
+        }
+
+        func matchingPoint(_ query:String)->Int? {
+            guard !query.isEmpty,query.contains(where:\.isNumber) else{return nil}
+            return pairs.firstIndex {pair in
+                pair.input.exact.contains(query) || pair.output.exact.contains(query) ||
+                pair.input.display.contains(query) || pair.output.display.contains(query)
             }
         }
+
+        func matches(_ query:String)->Bool {
+            aliases.contains{$0.localizedCaseInsensitiveContains(query)} || matchingPoint(query) != nil
+        }
+    }
+    struct CoefficientMatrix:Sendable {
         let rows:[[Cell]]
         let tabSeparated:String
 
@@ -164,14 +226,31 @@ struct PhotoInfo:Sendable {
 
     static func fields(_ dictionary:[String:Any],recipe:Bool=false)->[Field] {
         var result=[Field]()
+        let toneKeys=[
+            "tone_in":("tone_out","tone_bezier","tone curve"),
+            "toneIn":("toneOut","toneBezier","tone curve"),
+            "defaultToneIn":("defaultToneOut","defaultToneBezier","default tone curve")
+        ]
+        func label(_ key:String)->String {
+            let text=key.replacingOccurrences(of:"_",with:" ")
+                .replacingOccurrences(of:"([a-z])([A-Z])",with:"$1 $2",options:.regularExpression)
+            return text.prefix(1).uppercased()+text.dropFirst()
+        }
         func visit(_ key:String,_ value:Any) {
             if let dict=value as? [String:Any],!dict.isEmpty {
-                for name in dict.keys.sorted() {visit(key.isEmpty ? name:key+" › "+name,dict[name]!)}
+                let prefix=key.isEmpty ? "":key+" › "
+                var paired=Set<String>()
+                for name in dict.keys.sorted() where !paired.contains(name) {
+                    if recipe,let (output,bezier,title)=toneKeys[name],
+                       let curve=ToneCurve(dict,input:name,output:output,bezier:bezier,
+                                           aliases:[label(prefix+name),label(prefix+output)]) {
+                        result.append(Field(label(prefix+title),curve:curve))
+                        paired.insert(output)
+                    } else {visit(prefix+name,dict[name]!)}
+                }
                 return
             }
-            let label=key.replacingOccurrences(of:"_",with:" ")
-                .replacingOccurrences(of:"([a-z])([A-Z])",with:"$1 $2",options:.regularExpression)
-            let title=label.prefix(1).uppercased()+label.dropFirst()
+            let title=label(key)
             if recipe,let leaf=key.components(separatedBy:" › ").last,
                ["color_coefficients","coefficients","defaultCoefficients"].contains(leaf),
                let matrix=CoefficientMatrix(value) {

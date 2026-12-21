@@ -386,6 +386,13 @@ The native close, minimize and zoom/full-screen buttons share the top toolbar, w
    with Red, Green and Blue columns. The row labels match **Curves → RGB**.
    Hover over a row label for its full name or a number for its exact value.
    **Copy matrix** copies the full-precision table with tab-separated columns.
+   **Pipeline preset › tone curve** pairs `tone_in` with `tone_out` on a
+   read-only graph. Input increases to the right and output increases upward.
+   The dashed diagonal marks unchanged luminance. Hover to inspect the nearest
+   saved input or use the arrows to step through every point. Hover over a
+   number for its exact value. **Copy tone curve** copies all pairs as two
+   full-precision, tab-separated columns. Search for either field name or a
+   number to find the curve. Matching editor curves use the same display.
    **Studio edits** lists the SSS release, recipe format and processing engine
    recorded in the selected file. Older recipes show **Unknown** for missing
    versions. Opening an old photo leaves its metadata untouched.
