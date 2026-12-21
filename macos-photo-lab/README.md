@@ -378,6 +378,7 @@ The native close, minimize and zoom/full-screen buttons share the top toolbar, w
    dimensions, EXIF, GPS, IPTC, XMP, manufacturer fields exposed by ImageIO
    and the complete decoded Studio recipe. Binary fields show their sizes.
    Search by field name or value, or right-click a row to copy its value.
+   Clearing the search restores the sections you had open for that file.
    These are the settings recorded in the file. Unsaved adjustments appear
    here only after a new export. Metadata is read locally in the background
    while the panel is open.
@@ -573,6 +574,9 @@ proxies, reconstructed highlights, metadata, dimensions and export pairs.
 Historical results for retired encoders are in the benchmark record.
 
 Run the native codec, adjustment, export-pair and UI state checks with `./test.sh` from the repository root.
+The windowed tests exercise Photo Info while scrolled down, repeatedly
+opening and closing File and EXIF and checking the layout after search
+and a long Studio recipe.
 
 Slider numeric fields accept typed values in their displayed units; Return or leaving the field applies the value. Readouts display at most two decimal places without reducing the stored adjustment precision. Enter a value beyond a slider’s usual range to extend both endpoints to the entered value and its opposite, wherever the native value domain permits. Existing endpoints never shrink. The extended range remains available for mouse, scroll and keyboard adjustment, including after changing photos or relaunching the app. Each slider’s reset arrow restores its default value and original range independently. Actual native processing and codec constraints still apply; invalid entries show a notice instead of being silently clamped. Left/right adjusts the selected slider by ten displayed increments, Shift+left/right by one (0.01 for fractional units). The Curves segment opens the curve and RGB editor.
 

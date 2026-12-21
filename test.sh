@@ -49,6 +49,7 @@ else
   run selectable_slider UITheme.swift SelectableSlider.swift PreviewDebouncer.swift PreviewZoom.swift ComparisonShortcut.swift
   run flat_switch UITheme.swift FlatSwitch.swift
   run preview_notice UITheme.swift PreviewNotice.swift
+  run photo_info_panel UITheme.swift PhotoInfo.swift PhotoInfoPanel.swift OriginalDates.swift EmbeddedRecipe.swift PhotoSettings.swift CropGeometry.swift CurveMath.swift
   run encoder_checkbox UITheme.swift EncoderCheckbox.swift PhotoSettings.swift CropGeometry.swift CurveMath.swift
   run slider_hit_regions SliderHitRegions.swift
   run window_file_drop WindowFileDrop.swift

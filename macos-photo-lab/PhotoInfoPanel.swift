@@ -38,11 +38,31 @@ private struct PhotoInfoDetails:View {
     let url:URL
     let query:String
     @State private var info:PhotoInfo?
+    @State private var toggled:Set<String>=[]
+
+    var body:some View {
+        PhotoInfoSections(filename:url.lastPathComponent,info:info,query:query,toggled:$toggled)
+        .task {
+            try? await Task.sleep(for:.milliseconds(70))
+            guard !Task.isCancelled,let result=await PhotoInfoReader.shared.read(url),!Task.isCancelled else{return}
+            info=result
+        }
+    }
+}
+
+struct PhotoInfoSections:View {
+    let filename:String
+    let info:PhotoInfo?
+    let query:String
+    @Binding var toggled:Set<String>
 
     var body:some View {
         ScrollView {
-            LazyVStack(alignment:.leading,spacing:8) {
-                Text(verbatim:url.lastPathComponent).font(.headline).textSelection(.enabled)
+            // LazyVStack can repeatedly invalidate its scroll placement when a
+            // card grows across the viewport edge. Lay out the few section
+            // headers directly and only construct rows for open sections.
+            VStack(alignment:.leading,spacing:8) {
+                Text(verbatim:filename).font(.headline).textSelection(.enabled)
                 if let info {
                     Text(info.subtitle).foregroundStyle(UITheme.color("text.secondary")).monospacedDigit()
                     if let message=info.message {Text(message)}
@@ -53,16 +73,15 @@ private struct PhotoInfoDetails:View {
                     }
                     if sections.isEmpty && !query.isEmpty {Text("No matching metadata")}
                     ForEach(sections,id:\.title) {section in
-                        PhotoInfoCard(section:section,searching:!query.isEmpty)
+                        let open=section.expanded != toggled.contains(section.title)
+                        PhotoInfoCard(section:section,searching:!query.isEmpty,expanded:open) {
+                            toggled.formSymmetricDifference([section.title])
+                        }
                     }
                 } else {
                     ProgressView("Reading metadata…").controlSize(.small)
                 }
             }.frame(maxWidth:.infinity,alignment:.leading)
-        }.task {
-            try? await Task.sleep(for:.milliseconds(70))
-            guard !Task.isCancelled,let result=await PhotoInfoReader.shared.read(url),!Task.isCancelled else{return}
-            info=result
         }
     }
 }
@@ -70,14 +89,12 @@ private struct PhotoInfoDetails:View {
 private struct PhotoInfoCard:View {
     let section:PhotoInfo.Section
     let searching:Bool
-    @State private var expanded:Bool
-    init(section:PhotoInfo.Section,searching:Bool) {
-        self.section=section;self.searching=searching
-        _expanded=State(initialValue:section.expanded && !searching)
-    }
+    let expanded:Bool
+    let toggle:()->Void
+
     var body:some View {
         VStack(alignment:.leading,spacing:8) {
-            Button {expanded.toggle()} label:{
+            Button(action:toggle) {
                 HStack(spacing:6) {
                     Image(systemName:section.icon).frame(width:16)
                     Text(section.title).fontWeight(.semibold)
