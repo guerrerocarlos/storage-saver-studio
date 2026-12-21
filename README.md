@@ -100,6 +100,12 @@ ad-hoc signed and are not Apple-notarized. Public downloads do not require a Git
 
 ### In-app updates
 
+Click the installed version beside **HDR display** to check the latest stable
+GitHub release. This manual check works without the GitHub CLI. If a newer
+version is available, choose **View changelog on GitHub** to open its release
+page or **Copy Command** to copy the Homebrew upgrade command for Terminal.
+Studio also confirms when you are up to date and lets you retry a failed check.
+
 Standalone, writable app installations check GitHub Releases at launch
 and hourly, using the authenticated GitHub CLI (`brew install gh`, then
 `gh auth login` with an account that has repository access). When a newer stable

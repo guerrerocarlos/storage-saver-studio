@@ -3552,6 +3552,9 @@ struct ContentView: View {
          .onChange(of:m.historyRevision){_,_ in graphRevision+=1}
          .environmentObject(navigation)
          .focusedSceneObject(m)
+         .sheet(item:$updater.releaseDialog) {status in
+             ReleaseDialog(status:status)
+         }
          .sheet(isPresented:$m.showingCameraImport) {
              CameraImportSheet(finish:m.finishCameraImport,sync:m.cameraSync,browser:m.cameraBrowser)
          }
@@ -4009,10 +4012,14 @@ struct ContentView: View {
         HStack(spacing:12) {
             if let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String,
                !version.isEmpty {
-                Text("v\(version)")
-                    .font(.caption.monospacedDigit())
-                    .foregroundStyle(UITheme.color("text.secondary"))
-                    .accessibilityLabel("Installed version \(version)")
+                Button {updater.releaseDialog = .checking(version)} label:{
+                    Text("v\(version)")
+                        .font(.caption.monospacedDigit())
+                        .foregroundStyle(UITheme.color("text.secondary"))
+                        .frame(height:28).contentShape(Rectangle())
+                }.buttonStyle(.plain).focusEffectDisabled().pointingCursor()
+                 .accessibilityLabel("Installed version \(version), check for updates")
+                 .help("Check GitHub for a newer version of Storage Saver Studio")
             }
             FlatSwitch(title:"HDR display",isOn:Binding(get:{m.effectiveHDRDisplay},set:{m.hdrDisplay=$0}),showsTitle:true).pointingCursor()
                 .help("Hold H to temporarily disable HDR display; release to restore the previous setting.")

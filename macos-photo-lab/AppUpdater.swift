@@ -3,6 +3,7 @@ import SwiftUI
 import CryptoKit
 
 struct UpdateRelease: Decodable {
+    static let repository = "guerrerocarlos/storage-saver-studio"
     struct Asset: Decodable {
         let name: String
         let size: Int64
@@ -54,6 +55,105 @@ enum HomebrewUpdate {
     }
 }
 
+// A manual check always goes to GitHub, independent of the installer,
+// the Homebrew publication schedule, and the background updater's phase.
+enum ReleaseCheck: Hashable, Identifiable {
+    case checking(String), available(String), current(String), failed(String)
+    var id: Self { self }
+
+    static let endpoint = URL(string: "https://api.github.com/repos/\(UpdateRelease.repository)/releases/latest")!
+
+    static func changelog(_ version: String) -> URL {
+        URL(string: "https://github.com/\(UpdateRelease.repository)/releases/tag/v\(version)")!
+    }
+
+    static func result(data: Data, status: Int, installed: String) -> Self {
+        struct Release: Decodable {
+            let tagName: String
+            let draft: Bool
+            let prerelease: Bool
+        }
+        let decoder = JSONDecoder()
+        decoder.keyDecodingStrategy = .convertFromSnakeCase
+        guard status == 200, let release = try? decoder.decode(Release.self, from: data),
+              !release.draft, !release.prerelease, release.tagName.hasPrefix("v"),
+              let old = UpdateRelease.version(installed),
+              let new = UpdateRelease.version(String(release.tagName.dropFirst())) else { return .failed(installed) }
+        let version = String(release.tagName.dropFirst())
+        return old.lexicographicallyPrecedes(new) ? .available(version) : .current(installed)
+    }
+
+    static func latest(installed: String) async -> Self {
+        var request = URLRequest(url: endpoint, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 15)
+        request.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
+        request.setValue("StorageSaverStudio/\(installed)", forHTTPHeaderField: "User-Agent")
+        do {
+            let (data, response) = try await URLSession.shared.data(for: request)
+            return result(data: data, status: (response as? HTTPURLResponse)?.statusCode ?? 0, installed: installed)
+        } catch {
+            return .failed(installed)
+        }
+    }
+}
+
+struct ReleaseDialog: View {
+    @Environment(\.dismiss) private var dismiss
+    @State var status: ReleaseCheck
+    @State private var copied = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            switch status {
+            case .checking:
+                HStack {
+                    ProgressView().controlSize(.small)
+                    Text("Checking GitHub for updates…").font(.headline)
+                }
+            case .available(let version):
+                Text("Version \(version) available").font(.title2.bold())
+                Link(destination: ReleaseCheck.changelog(version)) {
+                    Label("View changelog on GitHub", systemImage: "arrow.up.right.square")
+                }
+                Divider()
+                Text("Update with Homebrew").font(.headline)
+                Text("Run this command in Terminal, then reopen Storage Saver Studio.")
+                Text(verbatim: HomebrewUpdate.command)
+                    .font(.system(.body, design: .monospaced))
+                    .textSelection(.enabled)
+                    .padding(12)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(.quaternary, in: RoundedRectangle(cornerRadius: 8))
+            case .current(let version):
+                Text("You’re up to date").font(.title2.bold())
+                Text("Storage Saver Studio \(version) is installed.")
+            case .failed:
+                Text("Couldn’t check for updates").font(.title2.bold())
+                Text("GitHub’s latest release is unavailable. Check your connection or try again later.")
+            }
+            HStack {
+                if case .available = status {
+                    Button(copied ? "Copied" : "Copy Command") {
+                        NSPasteboard.general.clearContents()
+                        copied = NSPasteboard.general.setString(HomebrewUpdate.command, forType: .string)
+                    }
+                } else if case .failed(let version) = status {
+                    Button("Try Again") { status = .checking(version) }
+                }
+                Spacer()
+                Button("Close") { dismiss() }.keyboardShortcut(.cancelAction)
+            }
+        }
+        .padding(24)
+        .frame(width: 480, alignment: .leading)
+        .fixedSize(horizontal: false, vertical: true)
+        .task(id: status) {
+            guard case .checking(let installed) = status else { return }
+            let result = await ReleaseCheck.latest(installed: installed)
+            if !Task.isCancelled { status = result }
+        }
+    }
+}
+
 private struct UpdateFailure: LocalizedError {
     let message: String
     var errorDescription: String? { message }
@@ -65,7 +165,8 @@ final class AppUpdater: ObservableObject {
     }
     @Published private(set) var phase: Phase = .idle
     private let queue = DispatchQueue(label: "studio.updater", qos: .utility)
-    private let repo = "guerrerocarlos/storage-saver-studio"
+    @Published var releaseDialog: ReleaseCheck?
+    private let repo = UpdateRelease.repository
     private var release: UpdateRelease?
     private var asset: UpdateRelease.Asset?
     private var staged: URL?
@@ -267,7 +368,6 @@ private struct UpdatePillStyle: ButtonStyle {
 
 struct UpdateToolbarButton: View {
     @ObservedObject var updater: AppUpdater
-    @State private var showingHomebrewInstructions = false
     let canRestart: Bool
     let flush: () -> Void
 
@@ -279,17 +379,8 @@ struct UpdateToolbarButton: View {
                 Button("⬇️ \(version)") { updater.download() }
                     .help("Download Storage Saver Studio \(version)")
             case .homebrewAvailable(let version):
-                Button("Update to v\(version)") { showingHomebrewInstructions = true }
-                    .help("Show the Homebrew upgrade command")
-                    .alert("Storage Saver Studio v\(version) is available", isPresented: $showingHomebrewInstructions) {
-                        Button("Copy Command") {
-                            NSPasteboard.general.clearContents()
-                            NSPasteboard.general.setString(HomebrewUpdate.command, forType: .string)
-                        }
-                        Button("Close", role: .cancel) {}
-                    } message: {
-                        Text("Run this command in Terminal, then reopen Storage Saver Studio.\n\n\(HomebrewUpdate.command)")
-                    }
+                Button("Update to v\(version)") { updater.releaseDialog = .available(version) }
+                    .help("View the GitHub changelog and Homebrew upgrade command")
             case .downloading(let percent):
                 Button("Downloading \(percent)%") {}.disabled(true)
             case .verifying:
