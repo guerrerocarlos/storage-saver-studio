@@ -480,6 +480,7 @@ final class Model: ObservableObject {
         var preview:NSImage?
         var exported:NSImage?
         var exportedURL:URL?
+        var exportRevision=0
         var renderState=ThumbnailRenderState()
         var aspectRatio:CGFloat?
         mutating func rememberAspect() {
@@ -1196,6 +1197,7 @@ final class Model: ObservableObject {
             filmstrip.applyImportedState(state,to:id,at:ProcessInfo.processInfo.systemUptime)
             if imported.useOutputReference { _=filmstrip.setReference(PhotoReference(source:imported.image),for:id) }
             filmstripThumbnails[id,default:FilmstripThumbnail()].exportedURL=imported.image
+            filmstripThumbnails[id,default:FilmstripThumbnail()].exportRevision+=1
             filmstripThumbnails[id,default:FilmstripThumbnail()].renderState.restorePreviouslyRendered()
             filmstripThumbnails[id,default:FilmstripThumbnail()].preview=nil
             filmstripThumbnails[id,default:FilmstripThumbnail()].exported=nil
@@ -2964,6 +2966,7 @@ final class Model: ObservableObject {
                         DispatchQueue.main.async {
                             self.exportSession.remember(source:job.source,folder:url,family:job.family,copyID:job.virtualCopy?.id,file:exportedURL,sidecar:URL(fileURLWithPath:sidecar))
                             self.filmstripThumbnails[job.id,default:FilmstripThumbnail()].exportedURL=exportedURL
+                            self.filmstripThumbnails[job.id,default:FilmstripThumbnail()].exportRevision+=1
                             self.filmstripThumbnails[job.id,default:FilmstripThumbnail()].renderState.exported()
                             if self.wantedThumbnail(job.id) {self.queueStoredExportThumbnail(id:job.id,url:exportedURL)}
                             self.persistSettings()
@@ -3663,10 +3666,15 @@ struct ContentView: View {
             .padding(.trailing,EditorPanelSizing.viewerTrailingPadding(sidebarVisible:rightPanelVisible,presentation:m.imageFullscreen))
             .frame(minHeight:140)
     }
-    private func pillSegment(_ title:String,selected:Bool,action:@escaping()->Void)->some View {
+    private func pillSegment(_ title:String,symbol:String?=nil,selected:Bool,action:@escaping()->Void)->some View {
         Button(action:action) {
-            Text(title).font(.system(size:12,weight:selected ? .semibold:.regular))
-                .lineLimit(1).frame(maxWidth:.infinity)
+            Group {
+                if let symbol {
+                    Image(systemName:symbol).font(.system(size:14)).accessibilityLabel(title)
+                } else {
+                    Text(title).font(.system(size:12,weight:selected ? .semibold:.regular))
+                }
+            }.lineLimit(1).frame(maxWidth:.infinity)
                 .padding(.vertical,5)
                 .background {
                     if selected {Capsule().fill(UITheme.color("overlay.ink").opacity(0.19))}
@@ -3694,9 +3702,11 @@ struct ContentView: View {
             panelSegment(!m.browsingSources && m.curvesTouched ? "Curves •":"Curves",mode:.curves)
             panelSegment(!m.browsingSources && m.advanced.outputIsHDR ? "HDR •":"HDR",mode:.hdr)
             panelSegment(!m.browsingSources && m.advanced.hasEditAdjustments(m.controls) ? "Edit •":"Edit",mode:.edit)
+            pillSegment("Photo info",symbol:"info.circle",selected:displayedSidebarMode == .info){selectSidebar(.info)}
+                .frame(width:31).help("Show photo metadata and saved Studio settings")
         }.padding(2)
          .background(UITheme.color("overlay.ink").opacity(0.075),in:Capsule())
-         .frame(width:192)
+         .frame(width:225)
          .accessibilityElement(children:.contain)
          .accessibilityLabel("Panel")
          .help(m.browsingSources ? "Open a photo for editing to use these panels." :
@@ -3787,7 +3797,12 @@ struct ContentView: View {
                     scopeResizeHandle(height:plotHeight,available:geo.size.height)
                 }
                 Divider()
-                if sidebarMode == .curves,let learned=learned {
+                if sidebarMode == .info {
+                    let id=m.filmstripCenterID
+                    let thumbnail=id.flatMap{m.filmstripThumbnails[$0]}
+                    PhotoInfoPanel(original:m.filmstrip.entry(id:id)?.source,export:thumbnail?.exportedURL,
+                                   revision:thumbnail?.exportRevision ?? 0).id(id)
+                } else if sidebarMode == .curves,let learned=learned {
                     if remaining<340 {
                         ScrollView(.vertical,showsIndicators:false) {
                             curvesPanel(learned).frame(height:340)

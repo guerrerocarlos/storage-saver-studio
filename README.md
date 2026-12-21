@@ -47,6 +47,11 @@ to reuse edits on another photo. The full source path stays in the local
 `.sss.json` sidecar. Review the filename, dates, settings, location and serial
 numbers before sharing.
 
+On the Mac, click **ⓘ** beside **Edit** to inspect the selected photo. Search
+metadata by name or value, expand a section, or right-click a value to copy
+it. If a saved export is linked, switch between **Saved export** and
+**Original** to compare the embedded Studio edits and capture details.
+
 To read a summary of the edits in macOS Preview, open a new Studio JPEG or
 AVIF export, press **⌘I**, select the **ⓘ** tab and expand **Exif → User Comment**.
 The summary shows the source filename, output size and quality, exposure,

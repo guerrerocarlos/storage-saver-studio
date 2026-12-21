@@ -406,7 +406,7 @@ enum CurvePanelLayout {
 
 /// A second click on the active editing mode hides the whole sidebar.
 enum EditorSidebarMode:Hashable {
-    case curves,hdr,edit,hidden
+    case curves,hdr,edit,info,hidden
     func toggling(_ requested:Self)->Self {self==requested ? .hidden:requested}
     // Browsing temporarily masks the selection without changing the editor preference.
     func displayed(browsingSources:Bool)->Self {browsingSources ? .hidden:self}

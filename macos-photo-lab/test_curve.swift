@@ -144,16 +144,16 @@ import Foundation
         precondition(EditorPanelSizing.clamped(900,available:1100)==777)
         precondition(EditorPanelSizing.clamped(900,available:1440)==900)
         precondition(EditorPanelSizing.clamped(.nan,available:1440)==340)
-        for choice in [EditorSidebarMode.curves,.hdr,.edit,.hidden] {
+        for choice in [EditorSidebarMode.curves,.hdr,.edit,.info,.hidden] {
             precondition(choice.displayed(browsingSources:true) == .hidden)
             precondition(choice.displayed(browsingSources:false) == choice)
         }
         // Any active pill can be deselected; no separate None pill is needed.
-        for active in [EditorSidebarMode.curves,.hdr,.edit] {
+        for active in [EditorSidebarMode.curves,.hdr,.edit,.info] {
             precondition(active.toggling(active) == .hidden)
             precondition(!active.toggling(active).isVisible)
             precondition(EditorSidebarMode.hidden.toggling(active)==active)
-            for other in [EditorSidebarMode.curves,.hdr,.edit] where other != active {
+            for other in [EditorSidebarMode.curves,.hdr,.edit,.info] where other != active {
                 precondition(active.toggling(other)==other && active.toggling(other).isVisible)
             }
         }

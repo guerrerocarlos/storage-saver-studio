@@ -213,6 +213,15 @@ import Darwin
         ]
         CGImageDestinationAddImage(metaDest,metadataImage,inputMetadata as CFDictionary)
         precondition(CGImageDestinationFinalize(metaDest))
+        let originalInfo=PhotoInfo.read(metadataFixture)
+        precondition(originalInfo.message==nil && !originalInfo.sections.contains{$0.title=="Studio edits"})
+        let camera=originalInfo.sections.first{$0.title=="Camera & capture"}!.fields
+        precondition(camera.contains{$0.name=="Shutter" && $0.value=="1/100 s"})
+        precondition(camera.contains{$0.name=="ISO" && $0.value=="200"})
+        precondition(camera.contains{$0.name=="Lens" && $0.value=="Capture lens"})
+        precondition(originalInfo.sections.contains{$0.title.hasPrefix("GPS")})
+        let absent=PhotoInfo.read(tmp.appendingPathComponent("missing.jpg"))
+        precondition(absent.message != nil && absent.sections.isEmpty)
         let sourceXMP=Data("""
         <x:xmpmeta xmlns:x='adobe:ns:meta/'><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">
         <rdf:Description rdf:about="" xmlns:xmp="http://ns.adobe.com/xap/1.0/" xmp:Rating="4"
@@ -309,6 +318,17 @@ import Darwin
             precondition((estimate["sizes"] as? [String:Int64])?[format]==Int64(saved.count),format+" exact size with settings")
             guard let embedded=EmbeddedRecipe.read(standalone) else{fatalError(format+" missing recipe")}
             precondition(!String(decoding:embedded.data,as:UTF8.self).contains("source_path"))
+            let inspected=PhotoInfo.read(standalone)
+            precondition(inspected.message==nil && inspected.subtitle.contains("320 × 240"))
+            let edits=inspected.sections.first{$0.title=="Studio edits"}!.fields
+            precondition(edits.contains{$0.name=="Original" && $0.value==original.lastPathComponent})
+            precondition(edits.contains{$0.name=="Exposure" && $0.value=="0.25 EV"})
+            precondition(edits.contains{$0.name=="Saturation" && $0.value=="28.21%"})
+            precondition(edits.contains{$0.name=="HDR boost"} == !format.hasSuffix("sdr"))
+            precondition(inspected.sections.contains{$0.title=="Full Studio recipe" && !$0.fields.isEmpty})
+            let infoTags=inspected.sections.first{$0.title=="XMP"}!.fields
+            precondition(infoTags.contains{$0.name=="sss:SourceSHA256" && $0.value==embedded.digest})
+            precondition(!infoTags.contains{$0.name=="sss:Recipe"})
             let reopened=try ExportedPhotoImport(image:standalone)
             precondition(reopened.sidecar.virtualCopy==copy && reopened.sidecar.editorSettings==snapshot)
             precondition(reopened.sidecar.sourcePath==nil && reopened.sourceName==original.lastPathComponent)

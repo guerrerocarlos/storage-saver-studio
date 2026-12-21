@@ -10,7 +10,7 @@ source macos-photo-lab/native/build-native.sh
 cd macos-photo-lab
 native_optimization=(-O)
 if [[ "${SSS_HEADLESS_CI:-0}" == 1 ]]; then native_optimization=(-Onone -g); fi
-swiftc -parse-as-library -swift-version 5 "${native_optimization[@]}" -target "$(uname -m)-apple-macosx15.0" VirtualPhotoCopy.swift ExportedPhotoImport.swift SettingsWriter.swift FilmstripSession.swift EditHistory.swift OriginalDates.swift EmbeddedRecipe.swift NativeWorker.swift AuxiliaryImage.swift PhotoSettings.swift CropGeometry.swift CurveMath.swift test_native_pipeline.swift "${native_flags[@]}" -o "$tmp/native_pipeline"
+swiftc -parse-as-library -swift-version 5 "${native_optimization[@]}" -target "$(uname -m)-apple-macosx15.0" VirtualPhotoCopy.swift ExportedPhotoImport.swift SettingsWriter.swift FilmstripSession.swift EditHistory.swift OriginalDates.swift EmbeddedRecipe.swift NativeWorker.swift AuxiliaryImage.swift PhotoSettings.swift CropGeometry.swift CurveMath.swift PhotoInfo.swift test_native_pipeline.swift "${native_flags[@]}" -o "$tmp/native_pipeline"
 PHOTO_LAB_PROFILE="$root/profiles/manual-look-v1-experimental.json" "$tmp/native_pipeline"
 run() {
   local name="$1"; shift
