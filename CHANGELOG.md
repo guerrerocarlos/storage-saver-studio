@@ -1,5 +1,14 @@
 # Changelog
 
+## [1.5.0] - 2026-12-21
+
+- SSS Light now selects Metal on macOS or CUDA on Linux and WSL when available. Supported RAW processing, exposure sampling, resizing, tone, color, sharpening and smoothing run on the GPU, with automatic CPU fallback.
+- Compatible RAW files skip an intermediate bitmap copy. NVIDIA builds with nvJPEG can keep the image on the GPU through baseline JPEG encoding. Use `--jpeg-encoder cpu` to retain libjpeg-turbo while accelerating image processing.
+- Export reports and sidecars show which GPU, RAW stages and JPEG encoder ran. The [GPU guide](https://github.com/guerrerocarlos/storage-saver-studio/blob/v1.5.0/docs/SSS_LIGHT.md#gpu-acceleration) includes setup instructions and measurements on Apple M2 and GeForce RTX 5070.
+- The [README](https://github.com/guerrerocarlos/storage-saver-studio/blob/v1.5.0/README.md) now shows Studio’s Editing, HDR and Grid views.
+
+**SSS Light CLI** is a separate build. Download the [v1.5.0 source](https://github.com/guerrerocarlos/storage-saver-studio/archive/refs/tags/v1.5.0.tar.gz), install the [build dependencies](https://github.com/guerrerocarlos/storage-saver-studio/blob/v1.5.0/docs/SSS_LIGHT.md#build-and-run) and run `./linux-sss/build-light.sh ./sss-light-cli` from the extracted directory. The desktop installers and Homebrew package contain Studio and do not install SSS Light.
+
 ## [1.4.0] - 2026-12-20
 
 - On macOS, Studio now prefers Apple File Conduit (AFC) for importing selected photos and using **Copy To…** with trusted USB iPhones and iPads. The device header shows the last transfer method. Studio falls back to Image Capture if it cannot safely match or read a photo.
