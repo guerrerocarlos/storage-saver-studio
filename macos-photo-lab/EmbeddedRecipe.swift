@@ -14,6 +14,80 @@ struct EmbeddedRecipe {
     let sourceBytes:Int64
     let digest:String
 
+    // Preview exposes EXIF User Comment but collapses line breaks. Use short,
+    // separated groups and the effective preset (including bypass and metering).
+    static func userComment(_ original:String,document:[String:Any],sourceHDR:Bool)->String {
+        guard let preset=document["pipeline_preset"] as? [String:Any],
+              let result=document["export_result"] as? [String:Any],
+              let format=result["selected_format"] as? String,
+              let w=result["width"] as? Int,let h=result["height"] as? Int,
+              let source=document["source_file"] as? String else{return original}
+        func values(_ key:String)->[String:Any] {preset[key] as? [String:Any] ?? [:]}
+        func n(_ fields:[String:Any],_ key:String,_ fallback:Double=0)->Double {
+            (fields[key] as? NSNumber)?.doubleValue ?? fallback
+        }
+        func display(_ value:Double)->String {
+            var s=String(format:"%.2f",locale:Locale(identifier:"en_US_POSIX"),value)
+            if s.contains(".") {
+                while s.last=="0" {s.removeLast()}
+                if s.last=="." {s.removeLast()}
+            }
+            return s=="-0" ? "0":s
+        }
+        func percent(_ value:Double)->String {display(value*100)+"%"}
+        let light=values("live_light"),color=values("slider_approximation"),detail=values("detail_options")
+        let output=values("export_options"),hdr=values("hdr_options")
+        let formats=["jpeg_hdr":"Ultra HDR JPEG","jpeg_sdr":"JPEG SDR","avif_pq":"AVIF HDR PQ","avif_sdr":"AVIF SDR"]
+        let quality:String
+        if format.hasPrefix("jpeg") {
+            quality="Q"+display(n(output,"jpeg_quality",40))
+        } else if format=="avif_sdr" && n(output,"avif_lossless") != 0 {
+            quality="lossless"
+        } else {
+            let q=Int(max(0,min(100,n(output,"avif_quality",40))))
+            quality="QP"+String(((100-q)*63+50)/100)
+        }
+        let filename=(source as NSString).lastPathComponent.components(separatedBy:.controlCharacters).joined(separator:" ")
+        let name=filename.utf16.count>44 ? String(filename.unicodeScalars.prefix(20))+"...":filename
+        let prefix="SSS [Source "
+        // Preview truncates the displayed comment at 256 characters. Keep the
+        // summary first, adding optional groups only if the whole group fits.
+        var summary=prefix+name+" | \(formats[format] ?? format) \(w)x\(h) \(quality)"
+        summary+=" | Exposure \(display(n(light,"exposure"))) EV"
+        func add(_ group:String) {
+            let next=summary+" | "+group
+            if next.utf16.count<255 {summary=next}
+        }
+        if format=="jpeg_hdr" || format=="avif_pq" {
+            let gain=sourceHDR ? "original gain":"headroom \(display(n(hdr,"headroom",4)))x"
+            add("HDR boost \(percent(n(preset,"hdr_strength",1))), "+gain)
+        }
+        add("Highlights \(display(n(light,"highlights"))) EV, shadows \(display(n(light,"shadows"))) EV")
+        add("Saturation \(percent(n(color,"saturation_response")*0.16)), vibrance \(percent(n(color,"vibrance_response")*0.26))")
+        add("Warmth \(percent(n(light,"warmth"))), tint \(percent(n(light,"tint")))")
+        add("Contrast "+percent(n(light,"contrast")))
+        let crop=CropSettings(dictionary:values("crop"))
+        if !crop.isIdentity {
+            add("Crop \(percent(crop.width)) x \(percent(crop.height)), rotation \(display(crop.totalAngle)) deg")
+        }
+        if n(detail,"sharpen") != 0 || n(detail,"smooth") != 0 {
+            add("Sharpen \(percent(n(detail,"sharpen"))), smoothing \(percent(n(detail,"smooth")))")
+        }
+        if let date=document["source_archive_date"] as? String {add(date)}
+        summary+="]"
+
+        // Keep a camera note verbatim after the summary. Strip only a complete
+        // Studio block on re-export, even when the filename contains brackets.
+        var note=original
+        if note.hasPrefix(prefix),let exposure=note.range(of:" | Exposure "),
+           let end=note[exposure.upperBound...].firstIndex(of:"]") {
+            let rest=note[note.index(after:end)...]
+            if rest.isEmpty {note=""}
+            else if rest.hasPrefix("\n\n") {note=String(rest.dropFirst(2))}
+        }
+        return note.isEmpty ? summary:summary+"\n\n"+note
+    }
+
     static func fingerprint(_ url:URL)throws->String {
         let file=try FileHandle(forReadingFrom:url)
         defer {try? file.close()}

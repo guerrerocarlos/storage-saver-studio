@@ -295,7 +295,7 @@ import Darwin
             let copy=VirtualPhotoCopy()
             var settings=AdvancedSettings.defaults
             settings.outputFormat=format
-            var controls=Controls();controls.exposure=0.25
+            var controls=Controls();controls.exposure=0.25;controls.saturation=0.2821;controls.warmth = -0.8993
             let snapshot=UnsavedSettings(controls:controls,advanced:settings,editTouched:true,curvesTouched:false)
             let editor=try JSONSerialization.jsonObject(with:JSONEncoder().encode(snapshot))
             let engine=try Worker()
@@ -348,6 +348,19 @@ import Darwin
             try fm.copyItem(at:archived,to:duplicate.appendingPathComponent(original.lastPathComponent))
             precondition(reopened.locate(in:OriginalArchive(roots:[archiveRoot]))==nil)
             let properties=CGImageSourceCopyPropertiesAtIndex(again,0,nil) as! [String:Any]
+            let note=(properties[kCGImagePropertyExifDictionary as String] as? [String:Any])?["UserComment"] as? String ?? ""
+            precondition(note.hasPrefix("SSS [Source "+original.lastPathComponent) && note.hasSuffix("]\n\nCapture note"),format+" note: "+note)
+            precondition(note.prefix(while:{$0 != "\n"}).utf16.count<=255)
+            if format.hasSuffix("sdr") {precondition(note.contains("2026-12-09"))}
+            precondition(note.contains("Exposure 0.25 EV") && note.contains("Saturation 28.21%") && note.contains("Warmth -89.93%"))
+            precondition(note.contains(format.hasPrefix("jpeg") ? "320x240 Q40":"320x240 QP38"))
+            precondition(note.contains("HDR boost")==(!format.hasSuffix("sdr")))
+            precondition(!note.contains(tmp.path))
+            var updated=embeddedJSON
+            updated["pipeline_preset"]=["live_light":["exposure":-0.5]]
+            let replacement=EmbeddedRecipe.userComment(note,document:updated,sourceHDR:false)
+            precondition(replacement.hasSuffix("\n\nCapture note") && replacement.contains("Exposure -0.5 EV"))
+            precondition(!replacement.contains("Exposure 0.25 EV") && replacement.components(separatedBy:"SSS [Source ").count==2)
             let lens=(properties[kCGImagePropertyExifDictionary as String] as? [String:Any])?["LensModel"] as? String
             precondition(lens=="Capture lens" && properties[kCGImagePropertyGPSDictionary as String] != nil)
             let tiff=properties[kCGImagePropertyTIFFDictionary as String] as! [String:Any]
@@ -537,6 +550,10 @@ import Darwin
             let settingsURL=URL(fileURLWithPath:output["sidecar"] as! String)
             precondition(settingsURL.lastPathComponent==outputURL.lastPathComponent+".sss.json")
             let originalExport=try Data(contentsOf:outputURL)
+            let jpegProperties=NativePipeline.captureProperties(outputURL)
+            let summary=(jpegProperties["{Exif}"] as? [String:Any])?["UserComment"] as? String ?? ""
+            precondition(summary.contains("SSS [Source "+jpegSource.lastPathComponent))
+            precondition(summary.contains("JPEG SDR") && !summary.contains("HDR boost"))
             let copy=VirtualPhotoCopy(createdAt:Date(timeIntervalSince1970:1_765_000_000.123))
             precondition((measured["sizes"] as? [String:Int64]) == (output["sizes"] as? [String:Int64]),"Measured export bytes must match published export")
             var variantRequest:[String:Any]=["op":"export","path":jpegSource.path,"advanced":jpegAdvanced.dictionary,"settings":changed.dictionary,"destination":tmp.path,"editor_settings":[:],"virtual_copy":copy]

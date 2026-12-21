@@ -418,6 +418,15 @@ The native close, minimize and zoom/full-screen buttons share the top toolbar, w
    Studio recipes on re-encoding. The local sidecar retains the absolute path,
    final filename, file size and timings. Byte-for-byte HDR passthrough keeps
    the original metadata unchanged and records the new recipe only in the sidecar.
+   The native app and CLI also write a readable summary of the applied
+   settings to EXIF User Comment on new JPEG and AVIF encodes. In Preview,
+   press **⌘I**, choose the **ⓘ** tab and expand **Exif**. Re-export replaces
+   the previous Studio summary and retains the original camera note after it.
+   The summary uses the source basename with no folder path. It fits within 255
+   characters for Preview. Longer filenames are shortened and optional fields
+   such as crop, detail and archive date are included as space permits.
+   Values are rounded to two decimal places. Studio omits the summary if
+   adding it would exceed the 60 KiB EXIF budget.
    If descriptive XMP and settings together exceed the 60 KiB JPEG packet
    budget, Studio prioritizes the settings. Review filename, edits, location
    and serial numbers before sharing. EXIF output dimensions

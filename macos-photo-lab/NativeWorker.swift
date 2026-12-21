@@ -375,7 +375,7 @@ enum NativePipeline {
     /// ImageIO overwrites EXIF dimensions with the placeholder raster's 1×1
     /// dimensions. Fix the generated TIFF's geometry in-place, leaving its
     /// byte order, offsets, capture metadata and the actual encoded pixels intact.
-    static func finalizeEXIF(_ payload:Data,width:Int,height:Int,entries:[Int:Data],jpeg:Bool)->Data {
+    static func finalizeEXIF(_ payload:Data,width:Int,height:Int,entries:[Int:Data],jpeg:Bool,comment:String?)->Data {
         var bytes=[UInt8](payload)
         let base=6
         guard bytes.count>=14,Array(bytes.prefix(base))==[69,120,105,102,0,0],
@@ -471,14 +471,26 @@ enum NativePipeline {
                 }
             }
         }
-        if let pointer {merge(exifIFD,pointer:pointer,entries:entries)}
+        var fields=entries
+        if let comment {
+            // ImageIO's EXIF writer substitutes '?' for non-ASCII text. Write
+            // UserComment (UNDEFINED) with its standard eight-byte charset ID.
+            let ascii=comment.utf8.allSatisfy{$0<128}
+            let encoding:String.Encoding=ascii ? .ascii:(little ? .utf16LittleEndian:.utf16BigEndian)
+            guard let text=comment.data(using:encoding) else{return Data()}
+            let charset=ascii ? "ASCII\0\0\0":"UNICODE\0"
+            fields[0x9286]=Data([7])+Data(charset.utf8)+text
+        }
+        let initialCount=bytes.count
+        if let pointer {merge(exifIFD,pointer:pointer,entries:fields)}
+        if comment != nil && bytes.count==initialCount {return Data()}
         // libjpeg uses centered chroma. ImageIO omits this tag on its own.
         if jpeg {merge(first,pointer:base+4,entries:[0x0213:Data([3,0,1])])}
         return Data(bytes)
     }
     /// Serialize capture metadata into a compact EXIF APP1 payload for the
     /// native JPEG and AVIF encoders without generating another full-size raster.
-    static func exif(_ properties:[String:Any],width:Int,height:Int,format:String)->Data {
+    static func exif(_ properties:[String:Any],width:Int,height:Int,format:String,comment:String?=nil)->Data {
         guard !properties.isEmpty,let provider=CGDataProvider(data:Data([0,0,0]) as CFData),
               let im=CGImage(width:1,height:1,bitsPerComponent:8,bitsPerPixel:24,bytesPerRow:3,space:srgb,bitmapInfo:CGBitmapInfo(rawValue:0),provider:provider,decode:nil,shouldInterpolate:false,intent:.defaultIntent) else{return Data()}
         let out=NSMutableData()
@@ -486,6 +498,7 @@ enum NativePipeline {
         var imageProperties=properties
         let jpeg=format.hasPrefix("jpeg")
         var tags=dictionary(properties,kCGImagePropertyExifDictionary as String)
+        if comment != nil {tags.removeValue(forKey:"UserComment")}
         if jpeg {tags["ComponentsConfiguration"]=[1,2,3,0]}
         tags["ColorSpace"]=format=="avif_pq" ? 65535 : 1
         imageProperties[kCGImagePropertyExifDictionary as String]=tags
@@ -500,7 +513,7 @@ enum NativePipeline {
             guard n>=2,i+2+n<=b.count else{break}
             if b[i+1]==225,n>=8,Array(b[i+4..<i+10])==[69,120,105,102,0,0] {
                 return finalizeEXIF(Data(b[i+4..<i+2+n]),width:width,height:height,
-                                    entries:properties["Entries"] as? [Int:Data] ?? [:],jpeg:jpeg)
+                                    entries:properties["Entries"] as? [Int:Data] ?? [:],jpeg:jpeg,comment:comment)
             }
             i+=2+n
         }
@@ -558,12 +571,20 @@ enum NativePipeline {
         output.replaceSubrange(xmp,with:replacement)
         return output
     }
-    static func encode(raw:NativePixels,styled:NativePixels,preset:[String:Any],format:String,metadata:[String:Any]=[:],sourceHDR:NativePixels?=nil)throws->(Data,String) {
+    static func encode(raw:NativePixels,styled:NativePixels,preset:[String:Any],format:String,metadata:[String:Any]=[:],sourceHDR:NativePixels?=nil,recipe:[String:Any]?=nil)throws->(Data,String) {
         guard ["jpeg_sdr","jpeg_hdr","avif_sdr","avif_pq"].contains(format) else{throw nativeFailure("Invalid output format")}
         let properties=outputMetadata(metadata,width:styled.width,height:styled.height)
-        let text=try jsonString(preset),exif=exif(properties,width:styled.width,height:styled.height,format:format)
+        let note=dictionary(properties,kCGImagePropertyExifDictionary as String)["UserComment"] as? String ?? ""
+        let comment=recipe.map{EmbeddedRecipe.userComment(note,document:$0,sourceHDR:sourceHDR != nil)}
+        var payload=exif(properties,width:styled.width,height:styled.height,format:format,comment:comment)
+        // The intermediate EXIF writer uses JPEG APP1 even for AVIF. Prioritize
+        // the original capture metadata if the packet is near its size limit.
+        if recipe != nil && (payload.isEmpty || payload.count>60*1024) {
+            payload=exif(properties,width:styled.width,height:styled.height,format:format)
+        }
+        let text=try jsonString(preset)
         let packet=metadata["XMP"] as? Data ?? Data()
-        let base=try data(text.withCString{p in format.withCString{f in icc.withUnsafeBytes{ic in exif.withUnsafeBytes{ex in packet.withUnsafeBytes{xm in
+        let base=try data(text.withCString{p in format.withCString{f in icc.withUnsafeBytes{ic in payload.withUnsafeBytes{ex in packet.withUnsafeBytes{xm in
             if let hdr=sourceHDR {return pl_encode_preserved_hdr(raw.pointer,styled.pointer,hdr.pointer,p,f,ic.baseAddress,ic.count,ex.baseAddress,ex.count,xm.baseAddress,xm.count)}
             return pl_encode(raw.pointer,styled.pointer,p,f,ic.baseAddress,ic.count,ex.baseAddress,ex.count,xm.baseAddress,xm.count)
         }}}}})
@@ -1032,7 +1053,7 @@ final class Worker {
         let packet=try EmbeddedRecipe.packet(metadata["XMP"] as? Data,document:recipe,source:source,
             jpeg:format.hasPrefix("jpeg"),measureOnly:measureOnly)
         metadata["XMP"]=packet.data
-        let (image,selected)=try NativePipeline.encode(raw:a,styled:b,preset:effective,format:format,metadata:metadata,sourceHDR:hdr)
+        let (image,selected)=try NativePipeline.encode(raw:a,styled:b,preset:effective,format:format,metadata:metadata,sourceHDR:hdr,recipe:recipe)
         guard selected==format,try size(source)==before,
               let decoded=CGImageSourceCreateWithData(image as CFData,nil),
               let props=CGImageSourceCopyPropertiesAtIndex(decoded,0,nil) as? [String:Any],

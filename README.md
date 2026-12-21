@@ -47,6 +47,12 @@ to reuse edits on another photo. The full source path stays in the local
 `.sss.json` sidecar. Review the filename, dates, settings, location and serial
 numbers before sharing.
 
+To read a summary of the edits in macOS Preview, open a new Studio JPEG or
+AVIF export, press **⌘I**, select the **ⓘ** tab and expand **Exif → User Comment**.
+The summary shows the source filename, output size and quality, exposure,
+HDR settings when applicable, and other adjustments as space permits.
+The full Studio recipe remains available in XMP.
+
 ## Browser edition
 
 [Storage Saver Studio Web](https://carlosguerrero.com/app/storage-saver-studio) runs offline in one HTML file. Develop RAW photos, compare edits and export JPEG, Ultra HDR JPEG, 10-bit SDR AVIF or PQ HDR AVIF. Choose **Session → Remember session** to keep local copies and edits between visits. The web and native apps share C++ color and highlight processing. Each has its own settings format.
